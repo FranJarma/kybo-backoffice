@@ -769,8 +769,23 @@ export function SalesManager({
   const surfaceClassName = `pos-surface ${fontClassName}`;
   const orderActions = (
     <>
+      <LocatorPicker
+        compact
+        surfaceClassName={surfaceClassName}
+        value={displayedLocator}
+        automatic={locatorMode === "automatic"}
+        onAutomatic={() => setLocatorMode("automatic")}
+        onChange={(number) => {
+          setLocatorNumber(number);
+          setLocatorMode(number === null ? "automatic" : "manual");
+        }}
+        disabled={locked}
+        fleet={locatorFleet}
+        issue={locatorIssue}
+      />
       {!isAppend && (
         <CustomerPicker
+          compact
           key={draftGeneration}
           id={customerId}
           name={customerName}
@@ -784,19 +799,6 @@ export function SalesManager({
           }}
         />
       )}
-      <LocatorPicker
-        surfaceClassName={surfaceClassName}
-        value={displayedLocator}
-        automatic={locatorMode === "automatic"}
-        onAutomatic={() => setLocatorMode("automatic")}
-        onChange={(number) => {
-          setLocatorNumber(number);
-          setLocatorMode(number === null ? "automatic" : "manual");
-        }}
-        disabled={locked}
-        fleet={locatorFleet}
-        issue={locatorIssue}
-      />
     </>
   );
   const workspace = (
@@ -1082,6 +1084,7 @@ export function SalesManager({
               refresh={catalogueRefresh}
               onCatalogueLoaded={warmConfigurations}
               quantities={quantities}
+              resetToken={draftGeneration}
             />
           </div>
           <div

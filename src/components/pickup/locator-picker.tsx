@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { Radio } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { ChevronDown, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldCaption } from "@/components/ui/field-caption";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,7 @@ export function LocatorPicker({
   automatic = false,
   onAutomatic,
   surfaceClassName,
+  compact = false,
 }: {
   value: number | null;
   onChange: (number: number | null) => void;
@@ -32,8 +33,95 @@ export function LocatorPicker({
   automatic?: boolean;
   onAutomatic?: () => void;
   surfaceClassName?: string;
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  function closeInline() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  if (compact) {
+    const label =
+      value !== null
+        ? `Localizador ${value}`
+        : !fleet
+          ? "Localizador automático"
+          : "Sin localizador";
+    return (
+      <>
+        <Button
+          ref={trigger}
+          type="button"
+          variant="outline"
+          className="pos-setup-locator-trigger"
+          disabled={disabled || !fleet}
+          aria-label={`${label}${automatic ? " · Automático" : ""} · Cambiar`}
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-describedby={`${panelId}-hint`}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Radio size={17} aria-hidden="true" />
+          <span className="pos-locator-label">{label}</span>
+          <span className="pos-locator-label-short" aria-hidden="true">
+            {value !== null
+              ? `Loc. ${value}`
+              : automatic
+                ? "Automático"
+                : "Sin loc."}
+          </span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </Button>
+        <span id={`${panelId}-hint`} className="sr-only">
+          {automatic
+            ? "Asignación automática. Se confirma al guardar el pedido."
+            : "Asignación manual. Se reserva al guardar el pedido."}
+        </span>
+        {open && (
+          <section
+            id={panelId}
+            className="pos-setup-details pos-locator-details"
+            aria-label="Localizador del pedido"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-semibold">Localizador del pedido</h3>
+              <Button type="button" variant="ghost" onClick={closeInline}>
+                Listo
+              </Button>
+            </div>
+            <p className="text-sm text-muted">
+              Elegí el equipo que entregarás. Se reserva al guardar el pedido.
+            </p>
+            <LocatorChoices
+              value={value}
+              fleet={fleet}
+              automatic={automatic}
+              onAutomatic={
+                onAutomatic
+                  ? () => {
+                      onAutomatic();
+                      closeInline();
+                    }
+                  : undefined
+              }
+              onChange={(number) => {
+                onChange(number);
+                closeInline();
+              }}
+              disabled={disabled}
+            />
+          </section>
+        )}
+        {issue && (
+          <p role="status" className="pos-setup-details text-sm text-muted">
+            {issue}
+          </p>
+        )}
+      </>
+    );
+  }
   return (
     <div className="min-w-0">
       <p className="mb-1.5 text-xs font-semibold text-brand">
@@ -164,31 +252,62 @@ function PickerDialog({
           </DialogDescription>
         </DialogHeader>
         {issue && <p className="text-sm text-muted-foreground">{issue}</p>}
-        {onAutomatic && (
-          <Button
-            variant="outline"
-            className={`min-h-12 border-orange-300 ${automatic ? "bg-orange-50" : "bg-white"}`}
-            onClick={onAutomatic}
-          >
-            <Radio className="size-4" aria-hidden="true" />
-            {automatic
-              ? "Mantener asignación automática"
-              : "Volver a asignación automática"}
-          </Button>
-        )}
-        <LocatorGrid
-          fleet={fleet}
-          requireWhenAvailable
+        <LocatorChoices
           value={value}
+          fleet={fleet}
+          automatic={automatic}
+          onAutomatic={onAutomatic}
           onChange={onChange}
         />
-        <p className="text-xs text-muted">
-          {fleet && !locatorSelection(fleet, null).required
-            ? "Todos están ocupados. Podés registrar este pedido sin localizador. "
-            : "La selección es obligatoria mientras haya equipos disponibles. "}
-          Los ocupados se liberan al confirmar su devolución.
-        </p>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function LocatorChoices({
+  value,
+  fleet,
+  automatic,
+  onAutomatic,
+  onChange,
+  disabled = false,
+}: {
+  value: number | null;
+  fleet?: LocatorFleet;
+  automatic: boolean;
+  onAutomatic?: () => void;
+  onChange: (number: number | null) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <>
+      {onAutomatic && (
+        <Button
+          type="button"
+          variant="outline"
+          className={`min-h-12 border-orange-300 ${automatic ? "bg-orange-50" : "bg-white"}`}
+          disabled={disabled}
+          onClick={onAutomatic}
+        >
+          <Radio className="size-4" aria-hidden="true" />
+          {automatic
+            ? "Mantener asignación automática"
+            : "Volver a asignación automática"}
+        </Button>
+      )}
+      <LocatorGrid
+        fleet={fleet}
+        requireWhenAvailable
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+      />
+      <p className="text-xs text-muted">
+        {fleet && !locatorSelection(fleet, null).required
+          ? "Todos están ocupados. Podés registrar este pedido sin localizador. "
+          : "La selección es obligatoria mientras haya equipos disponibles. "}
+        Los ocupados se liberan al confirmar su devolución.
+      </p>
+    </>
   );
 }

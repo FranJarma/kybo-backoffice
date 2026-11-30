@@ -73,7 +73,6 @@ beforeAll(async () => {
     logLevel: "silent",
   });
   bundle = built.outputFiles[0].text;
-  browser = await chromium.launch({ executablePath: chrome, headless: true });
 }, 60000);
 
 afterAll(async () => browser?.close());
@@ -104,7 +103,12 @@ async function harness(
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const context = await browser!.newContext();
+  const sessionBrowser = await chromium.launch({
+    executablePath: chrome,
+    headless: true,
+  });
+  browser = sessionBrowser;
+  const context = await sessionBrowser.newContext();
   // Every browser request stays on this disposable local HTTP server.
   await context.route("**/*", (route) => {
     if (new URL(route.request().url()).hostname === "127.0.0.1")
@@ -122,6 +126,7 @@ async function harness(
     errors,
     async close() {
       await context.close();
+      await sessionBrowser.close();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
@@ -200,6 +205,9 @@ it.skipIf(!chrome)(
         });
     });
     try {
+      await app.page
+        .getByRole("button", { name: "Ver productos de Sin categoría" })
+        .click();
       await app.page
         .getByRole("button", { name: "Agregar Té temprano" })
         .waitFor({ timeout: 3000 });
