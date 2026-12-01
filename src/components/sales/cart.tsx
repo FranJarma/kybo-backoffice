@@ -1,14 +1,20 @@
 "use client";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { ProductCard } from "./product-card";
+import { CategoryCard } from "./category-card";
+import { categoryCardModels } from "./category-presentation";
 import { productCardModel } from "./pos-presentation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { filterCatalogue } from "./touch-selection";
 export { appendCartLine } from "./touch-selection";
-import { Coffee, Search } from "lucide-react";
+import { ArrowLeft, Coffee, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { createCatalogueLoader, emptyCatalogue } from "./catalogue-loader";
+import {
+  createCatalogueLoader,
+  emptyCatalogue,
+  type CatalogueState,
+} from "./catalogue-loader";
 import { inputDecimal } from "@/components/recipes/shared";
 import { cents, decimal, integer } from "@/modules/inventory/decimal";
 import type { SaleChannel, SaleLookup } from "@/modules/sales/types";
@@ -49,6 +55,7 @@ export function ProductPicker({
   refresh,
   onCatalogueLoaded,
   quantities = {},
+  resetToken = 0,
 }: {
   channel: SaleChannel;
   locked: boolean;
@@ -56,11 +63,9 @@ export function ProductPicker({
   refresh: number;
   onCatalogueLoaded?: (rows: SaleLookup["rows"]) => void;
   quantities?: Readonly<Record<string, number>>;
+  resetToken?: number;
 }) {
-  const [category, setCategory] = useState("");
-  const [q, setQ] = useState("");
   const [catalogue, setCatalogue] = useState(emptyCatalogue);
-  const { data, loading, error, errorAttempt, complete } = catalogue;
   const resource = useRef<ReturnType<typeof createCatalogueLoader> | null>(
     null,
   );
@@ -81,13 +86,65 @@ export function ProductPicker({
       if (resource.current === loader) resource.current = null;
     };
   }, [channel, refresh]);
+  return (
+    <CatalogueBrowser
+      key={resetToken}
+      catalogue={catalogue}
+      locked={locked}
+      onAdd={onAdd}
+      quantities={quantities}
+      onRetry={() => void resource.current?.load()}
+    />
+  );
+}
+
+function CatalogueBrowser({
+  catalogue,
+  locked,
+  onAdd,
+  quantities,
+  onRetry,
+}: {
+  catalogue: CatalogueState;
+  locked: boolean;
+  onAdd: (row: SaleLookup["rows"][number]) => void;
+  quantities: Readonly<Record<string, number>>;
+  onRetry: () => void;
+}) {
+  const { data, loading, error, errorAttempt, complete } = catalogue;
+  const [category, setCategory] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const categories = useMemo(() => categoryCardModels(data), [data]);
+  const searching = !!q.trim();
+  const browsingCategories = category === null && !searching;
+  const selectedCategory = categories.find((item) => item.id === category);
+  const scroll = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const focusAfterNavigation = useRef<string | null>(null);
+  const viewKey = searching ? `search:${q}` : (category ?? "categories");
+  useLayoutEffect(() => {
+    if (!scroll.current) return;
+    scroll.current.scrollTop = scrollPositions.current.get(viewKey) ?? 0;
+    const target = focusAfterNavigation.current;
+    focusAfterNavigation.current = null;
+    if (target === "back") back.current?.focus({ preventScroll: true });
+    else if (target)
+      scroll.current
+        .querySelectorAll<HTMLButtonElement>("[data-pos-category]")
+        .forEach((button) => {
+          if (button.dataset.posCategory === target)
+            button.focus({ preventScroll: true });
+        });
+  }, [viewKey]);
   const rows = useMemo(
-    () => filterCatalogue(data.rows, q, category),
-    [data.rows, q, category],
+    () => filterCatalogue(data.rows, q, searching ? "" : (category ?? "")),
+    [data.rows, q, category, searching],
   );
   return (
     <section className="pos-catalog flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="pos-catalog-header shrink-0 space-y-3">
+      <div className="pos-catalog-header shrink-0">
         <div className="flex items-center gap-3">
           <div className="relative min-w-0 flex-1">
             <Search
@@ -95,39 +152,70 @@ export function ProductPicker({
               className="pointer-events-none absolute left-3.5 top-4 text-muted"
             />
             <Input
-              className="min-h-12 pl-10"
+              ref={searchInput}
+              className="min-h-12 pr-12 pl-10"
               aria-label="Buscar productos"
               value={q}
-              placeholder="Buscar un producto…"
+              placeholder="Buscar en toda la carta…"
               onChange={(e) => setQ(e.target.value)}
             />
+            {q && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="pos-search-clear"
+                aria-label="Limpiar búsqueda"
+                onClick={() => {
+                  setQ("");
+                  searchInput.current?.focus();
+                }}
+              >
+                <X size={17} />
+              </Button>
+            )}
           </div>
           <span className="sr-only">{rows.length} productos</span>
         </div>
-        <div
-          role="group"
-          aria-label="Categorías de productos"
-          className="pos-category-filter flex gap-2 overflow-x-auto pb-1"
-        >
-          {[
-            { id: "", name: "Todas" },
-            ...(data.categories ?? []),
-            { id: "none", name: "Sin categoría" },
-          ].map((c) => (
+        <div className="pos-catalog-navigation">
+          {browsingCategories ? (
+            <h2>Elegí una categoría</h2>
+          ) : (
             <Button
-              key={c.id}
+              ref={back}
               type="button"
-              aria-pressed={category === c.id}
-              variant={category === c.id ? "secondary" : "outline"}
-              className="shrink-0 px-4"
-              onClick={() => setCategory(c.id)}
+              variant="ghost"
+              onClick={() => {
+                focusAfterNavigation.current = category;
+                setCategory(null);
+                setQ("");
+              }}
             >
-              {c.name}
+              <ArrowLeft size={17} aria-hidden="true" />
+              Categorías
             </Button>
-          ))}
+          )}
+          {!browsingCategories && (
+            <span className="pos-catalog-context">
+              {searching
+                ? "Toda la carta"
+                : (selectedCategory?.name ?? "Productos")}
+            </span>
+          )}
+          <span role="status" className="sr-only">
+            {browsingCategories
+              ? `${categories.length} categorías`
+              : `${rows.length} productos${!complete ? ", carta en carga" : ""}`}
+          </span>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3">
+      <div
+        ref={scroll}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        onScroll={(event) =>
+          scrollPositions.current.set(viewKey, event.currentTarget.scrollTop)
+        }
+      >
         {error && (
           <div className="space-y-3 pb-4 text-sm">
             <OperationAlert
@@ -144,7 +232,7 @@ export function ProductPicker({
               type="button"
               variant="outline"
               className="min-h-12"
-              onClick={() => void resource.current?.load()}
+              onClick={onRetry}
             >
               Reintentar carta
             </Button>
@@ -160,7 +248,25 @@ export function ProductPicker({
           <p className="py-12 text-center text-sm text-muted" role="status">
             Cargando carta…
           </p>
-        ) : error && data.rows.length === 0 ? null : rows.length === 0 ? (
+        ) : error && data.rows.length === 0 ? null : browsingCategories &&
+          categories.length > 0 ? (
+          <div
+            className="pos-product-grid"
+            role="group"
+            aria-label="Categorías de productos"
+          >
+            {categories.map((item) => (
+              <CategoryCard
+                key={item.id}
+                category={item}
+                onSelect={() => {
+                  focusAfterNavigation.current = "back";
+                  setCategory(item.id);
+                }}
+              />
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
           <div className="py-12 text-center">
             <Coffee size={30} className="mx-auto mb-3 text-muted" />
             <p className="text-sm font-semibold text-brand">

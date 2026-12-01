@@ -8,6 +8,16 @@ El POS aplica Barlow, azul #013E5E, naranja #FF8000, tarjetas #FFFAF0, superfici
 
 Se reutilizan Button, Dialog, Input, SearchCombobox, formato monetario y avisos existentes. Los controles mantienen 44 px como mínimo; las acciones principales usan 48–56 px. Un único catálogo y pedido permanecen montados al cambiar ancho o vista.
 
+## Navegación por categorías
+
+La carta comienza con tarjetas de categorías del mismo tamaño que las de productos. Cada una tiene un color y una foto representativa del catálogo; las asociaciones aprobadas usan identidades persistentes y las categorías nuevas tienen un color determinista. Los productos sin clasificación siguen disponibles en «Sin categoría».
+
+Elegir una categoría reemplaza la grilla por sus productos. Agregar un producto conserva esa vista; «Categorías» vuelve al listado sin alterar el pedido y recupera el foco. Se conserva el desplazamiento de cada categoría. La búsqueda consulta toda la carta, incluso al entrar desde una categoría; limpiarla recupera la selección anterior.
+
+Cambiar categoría, buscar y comenzar el siguiente borrador no vuelven a cargar el catálogo. El nuevo borrador reinicia únicamente la navegación. Se conservan carga progresiva, recuperación ante errores, versiones de precios, productos agotados y configuraciones.
+
+Mostrador/Mesa/Delivery y forma de consumo se muestran en selectores compactos con sus restricciones existentes. Cliente y localizador se expanden en línea; el cliente reutiliza SearchCombobox y se consulta al abrirlo. Los errores del cliente permanecen visibles. Los localizadores ocupados siguen bloqueados y la asignación se confirma al guardar.
+
 ## Reglas que prevalecen sobre el prototipo
 
 - Cupón de tarjeta requerido por política del servidor.
