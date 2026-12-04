@@ -77,7 +77,7 @@ const enabled = z.preprocess(
 );
 const optionalId = z.preprocess(
   (v) => (v === "" ? null : v),
-  z.uuid().nullable(),
+  z.uuid().toLowerCase().nullable(),
 );
 const setupCommon = {
   branchId: z.uuid(),
@@ -122,7 +122,13 @@ export const productSetupSchema = z.discriminatedUnion("mode", [
 ]);
 export type ProductSetup = z.infer<typeof productSetupSchema>;
 const schemas = {
-  categories: z.object({ name, sortOrder: order.optional() }).strict(),
+  categories: z
+    .object({
+      name,
+      imageAssetId: optionalId.optional(),
+      sortOrder: order.optional(),
+    })
+    .strict(),
   suppliers: z
     .object({ name, email, phone, notes: optionalText(2000) })
     .strict(),

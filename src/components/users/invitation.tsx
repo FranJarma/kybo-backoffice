@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useRef, useState, type FormEvent } from "react";
 import { Copy, MessageCircle, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -182,7 +183,7 @@ export function UserInvitation({
                   <Label htmlFor="invite-role" required>
                     Rol
                   </Label>
-                  <select
+                  <Select
                     id="invite-role"
                     className="form-control"
                     value={role}
@@ -190,7 +191,7 @@ export function UserInvitation({
                   >
                     <option value="staff">Personal</option>
                     <option value="manager">Encargado</option>
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <Label htmlFor="invite-branch" required>
@@ -311,7 +312,8 @@ function Validity({
   return (
     <div>
       <Label htmlFor="invite-validity">Vigencia de la invitación</Label>
-      <select
+      <Select
+        optionOrder="preserve"
         id="invite-validity"
         className="form-control"
         value={value}
@@ -321,7 +323,7 @@ function Validity({
         <option value={48}>48 horas</option>
         <option value={72}>3 días</option>
         <option value={168}>7 días</option>
-      </select>
+      </Select>
     </div>
   );
 }

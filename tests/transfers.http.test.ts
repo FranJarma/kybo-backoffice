@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createDataModelTestContext } from "./helpers/data-model-database";
 import { user, operationalUsers } from "@/db/auth-schema";
-import { locations } from "@/db/branch-schema";
+import { branches, locations } from "@/db/branch-schema";
+import { stockDocuments } from "@/db/inventory-document-schema";
+import { stockReservations } from "@/db/reservation-schema";
+import { stockOperations } from "@/db/stock-schema";
 import { stockTransfers, transferAllocations } from "@/db/transfer-schema";
 import { items } from "@/db/item-schema";
 import { inventoryLots } from "@/db/inventory-schema";
@@ -143,4 +146,69 @@ it("the batch HTTP endpoint completes a transfer through the real stock service"
   expect(response.status).toBe(200);
   const body = await response.json();
   expect(body.result.transfers).toHaveLength(1);
+});
+
+it("sorts completed transfers by their confirmation time before pagination", async () => {
+  const [branch] = await ctx.db
+    .insert(branches)
+    .values({ code: "HISTORY", name: "Prueba de historial", timeZone: "UTC" })
+    .returning();
+  const branchId = branch.id;
+  mocks.actor.mockResolvedValue({
+    id: "transfer-admin",
+    role: "admin",
+    branchId,
+  });
+  const [origin] = await ctx.db
+    .insert(locations)
+    .values({ branchId, code: "HISTORY-ORIGIN", name: "Origen" })
+    .returning();
+  const [bar] = await ctx.db
+    .insert(locations)
+    .values({ branchId, code: "HISTORY-BAR", name: "Historia" })
+    .returning();
+  const ids = [
+    "00000000-0000-4000-8000-000000000003",
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+  ];
+  for (const [i, id] of ids.entries()) {
+    await ctx.db.insert(stockTransfers).values({
+      id,
+      originBranchId: branchId,
+      destinationBranchId: branchId,
+      originLocationId: origin.id,
+      destinationLocationId: bar.id,
+      state: "received",
+      reason: "Prueba",
+    });
+    const [doc] = await ctx.db
+      .insert(stockDocuments)
+      .values({ branchId, kind: "transfer", transferId: id })
+      .returning();
+    const [op] = await ctx.db
+      .insert(stockOperations)
+      .values({
+        requestId: crypto.randomUUID(),
+        branchId,
+        actorId: "transfer-admin",
+        action: "transfer-confirm",
+        fingerprint: "fixture",
+        createdAt: new Date(Date.UTC(2026, 0, i + 1)),
+      })
+      .returning();
+    await ctx.db.insert(stockReservations).values({
+      documentId: doc.id,
+      operationId: op.id,
+      branchId,
+      state: "settled",
+    });
+  }
+  const response = await GET(
+    new Request("https://kybo.example/api/transfers?scope=history&offset=1"),
+  );
+  expect(response.status).toBe(200);
+  expect(
+    (await response.json()).rows.map((row: { id: string }) => row.id),
+  ).toEqual([ids[1], ids[0]]);
 });

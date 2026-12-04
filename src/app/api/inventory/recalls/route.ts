@@ -73,15 +73,13 @@ export async function POST(request: Request) {
           .set({ blocked: input.blocked, revision: lot.revision + 1 })
           .where(eq(inventoryLots.id, lot.id));
         for (const row of rows) {
-          await tx
-            .insert(stockBlockEvents)
-            .values({
-              operationId,
-              lotId: lot.id,
-              locationId: row.locationId,
-              blocked: input.blocked,
-              reason: input.reason,
-            });
+          await tx.insert(stockBlockEvents).values({
+            operationId,
+            lotId: lot.id,
+            locationId: row.locationId,
+            blocked: input.blocked,
+            reason: input.reason,
+          });
           await tx
             .update(lotLocationBalances)
             .set({ revision: row.revision + 1 })
@@ -142,7 +140,11 @@ export async function GET(request: Request) {
       })
       .from(inventoryLots)
       .where(eq(inventoryLots.itemId, itemId))
-      .orderBy(inventoryLots.id)
+      .orderBy(
+        inventoryLots.expiresOn,
+        inventoryLots.receivedOn,
+        inventoryLots.id,
+      )
       .limit(101)
       .offset(offset);
     return { rows: page.slice(0, 100), hasMore: page.length > 100 };

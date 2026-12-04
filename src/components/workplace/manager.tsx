@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, ShieldCheck, Trash2, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -615,7 +616,7 @@ export function WorkplaceManager({
               <Label htmlFor="manual-kind" required>
                 Marca
               </Label>
-              <select
+              <Select
                 id="manual-kind"
                 className="form-control mt-2"
                 value={manualKind}
@@ -628,7 +629,7 @@ export function WorkplaceManager({
                     {name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <Label htmlFor="manual-time" required>

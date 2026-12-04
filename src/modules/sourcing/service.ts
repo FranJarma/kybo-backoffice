@@ -1,5 +1,6 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { randomUUID } from "node:crypto";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
@@ -40,7 +41,10 @@ export function createSourcingService(db: AppDb) {
           .select()
           .from(purchasePresentations)
           .where(eq(purchasePresentations.itemId, id))
-          .orderBy(asc(purchasePresentations.name)),
+          .orderBy(
+            nameOrderKeySql(purchasePresentations.name),
+            purchasePresentations.id,
+          ),
         db
           .selectDistinctOn([supplierQuotes.presentationId])
           .from(supplierQuotes)
@@ -73,7 +77,7 @@ export function createSourcingService(db: AppDb) {
             })
             .from(suppliers)
             .where(inArray(suppliers.id, ids))
-            .orderBy(asc(suppliers.name))
+            .orderBy(nameOrderKeySql(suppliers.name), suppliers.id)
         : [];
       return {
         item: {

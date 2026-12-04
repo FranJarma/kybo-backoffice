@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import { Button } from "@/components/ui/button";
@@ -97,31 +98,37 @@ export function ProductSetupFields({
         const saved = result.current;
         setData(result);
         setError("");
-        onChange({
-          branchId: result.branch.id,
-          mode: (saved?.mode ??
-            (initialKind === "combo" ? "combo" : "recipe")) as ProductMode,
-          branchRevision: saved?.branchRevision ?? 0,
-          enabled: saved?.enabled ?? true,
-          expectedVersion: saved?.expectedVersion ?? 0,
-          dispatchLocationId:
-            saved?.dispatchLocationId ||
-            (result.locations.length === 1 ? result.locations[0].id : ""),
-          stationId:
-            saved?.stationId ||
-            (result.stations.length === 1 ? result.stations[0].id : ""),
-          preparationRevision: saved?.preparationRevision ?? 0,
-          quantity: (saved?.quantity ?? "1")
-            .replace(/(\.\d*?)0+$/, "$1")
-            .replace(/\.$/, "")
-            .replace(".", ","),
-          sourceMode: "existing",
-          itemId: saved?.itemId ?? "",
-          itemName: saved?.itemName ?? "",
-          newItemName: "",
-          newItemClass: "beverage",
-          newItemCost: "",
-        });
+        onChange((current) =>
+          current?.branchId === result.branch.id
+            ? current
+            : {
+                branchId: result.branch.id,
+                mode: (saved?.mode ??
+                  (initialKind === "combo"
+                    ? "combo"
+                    : "recipe")) as ProductMode,
+                branchRevision: saved?.branchRevision ?? 0,
+                enabled: saved?.enabled ?? true,
+                expectedVersion: saved?.expectedVersion ?? 0,
+                dispatchLocationId:
+                  saved?.dispatchLocationId ||
+                  (result.locations.length === 1 ? result.locations[0].id : ""),
+                stationId:
+                  saved?.stationId ||
+                  (result.stations.length === 1 ? result.stations[0].id : ""),
+                preparationRevision: saved?.preparationRevision ?? 0,
+                quantity: (saved?.quantity ?? "1")
+                  .replace(/(\.\d*?)0+$/, "$1")
+                  .replace(/\.$/, "")
+                  .replace(".", ","),
+                sourceMode: "existing",
+                itemId: saved?.itemId ?? "",
+                itemName: saved?.itemName ?? "",
+                newItemName: "",
+                newItemClass: "beverage",
+                newItemCost: "",
+              },
+        );
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -146,7 +153,9 @@ export function ProductSetupFields({
           class: string;
           unitCost: string | null;
         }[];
-      }>(`/api/catalog/items?q=${encodeURIComponent(query)}`)
+      }>(
+        `/api/catalog/items?q=${encodeURIComponent(query)}&sort=name&itemScope=direct`,
+      )
         .then((result) => {
           if (live) {
             setArticles(
@@ -211,7 +220,7 @@ export function ProductSetupFields({
         <fieldset disabled={disabled} className="space-y-5">
           <label className="block text-sm font-medium">
             <FieldCaption required>Tipo de producto</FieldCaption>
-            <select
+            <Select
               className="form-control mt-2"
               value={value.mode}
               required
@@ -245,13 +254,13 @@ export function ProductSetupFields({
               >
                 Es un combo
               </option>
-            </select>
+            </Select>
           </label>
           {value.mode === "direct" && (
             <>
               <label className="block text-sm font-medium">
                 <FieldCaption required>Artículo de inventario</FieldCaption>
-                <select
+                <Select
                   className="form-control mt-2"
                   value={value.sourceMode}
                   required
@@ -261,7 +270,7 @@ export function ProductSetupFields({
                 >
                   <option value="existing">Usar un artículo existente</option>
                   <option value="new">Crear el artículo al guardar</option>
-                </select>
+                </Select>
               </label>
               {value.sourceMode === "existing" ? (
                 <div className="space-y-2">
@@ -307,7 +316,7 @@ export function ProductSetupFields({
                   </label>
                   <label className="block text-sm font-medium">
                     <FieldCaption required>Clase del artículo</FieldCaption>
-                    <select
+                    <Select
                       className="form-control mt-2"
                       value={value.newItemClass}
                       required
@@ -317,7 +326,7 @@ export function ProductSetupFields({
                       <option value="food">Alimento</option>
                       <option value="packaging">Descartable</option>
                       <option value="other">Otro</option>
-                    </select>
+                    </Select>
                   </label>
                   <label className="block text-sm font-medium sm:col-span-2">
                     <FieldCaption optional>
@@ -355,7 +364,7 @@ export function ProductSetupFields({
                 </label>
                 <label className="block text-sm font-medium">
                   <FieldCaption required>Dónde está el stock</FieldCaption>
-                  <select
+                  <Select
                     className="form-control mt-2"
                     required
                     value={value.dispatchLocationId}
@@ -369,7 +378,7 @@ export function ProductSetupFields({
                         {l.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               </div>
               <p className="text-sm text-muted">
@@ -382,7 +391,7 @@ export function ProductSetupFields({
             <>
               <label className="block text-sm font-medium">
                 <FieldCaption required>Dónde se prepara</FieldCaption>
-                <select
+                <Select
                   className="form-control mt-2"
                   required
                   value={value.stationId}
@@ -394,7 +403,7 @@ export function ProductSetupFields({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <p className="text-sm text-muted">
                 Después de guardar, cargá la receta en esta misma ficha. Los

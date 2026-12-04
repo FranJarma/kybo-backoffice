@@ -1,6 +1,7 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { verifyPassword } from "better-auth/crypto";
-import { and, asc, eq, isNull, or, sql, lte, gt } from "drizzle-orm";
+import { desc, and, asc, eq, isNull, or, sql, lte, gt } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
@@ -417,7 +418,7 @@ export async function getManagementSnapshot(
           ),
         ),
       )
-      .orderBy(asc(user.name));
+      .orderBy(nameOrderKeySql(user.name), user.id);
     const shifts = await tx
       .select()
       .from(attendanceShifts)
@@ -437,7 +438,10 @@ export async function getManagementSnapshot(
           isNull(preparationStations.archivedAt),
         ),
       )
-      .orderBy(asc(preparationStations.name));
+      .orderBy(
+        nameOrderKeySql(preparationStations.name),
+        preparationStations.id,
+      );
     const assignments = await tx
       .select()
       .from(attendanceAssignments)
@@ -486,7 +490,10 @@ export async function getManagementSnapshot(
           eq(attendanceManualRequests.requestedBy, manager.actor.id),
         ),
       )
-      .orderBy(asc(attendanceManualRequests.requestedAt));
+      .orderBy(
+        desc(attendanceManualRequests.requestedAt),
+        desc(attendanceManualRequests.id),
+      );
     return {
       managerId: manager.actor.id,
       managerName: manager.profile.name,

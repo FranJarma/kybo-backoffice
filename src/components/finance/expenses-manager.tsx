@@ -1,4 +1,8 @@
 "use client";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum, queryString } from "@/lib/query-state";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
+import { Select } from "@/components/ui/select";
 import { useEffect, useRef, useState } from "react";
 import { Tabs } from "radix-ui";
 import { Plus, RefreshCw, Trash2, LockKeyhole } from "lucide-react";
@@ -36,9 +40,15 @@ const editable = (entries: ExpenseEntry[]): DraftEntry[] =>
     actual: e.actual?.replace(".", ",") ?? "",
   }));
 export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
-  const [view, setView] = useState("expenses");
-  const [analysisVisited, setAnalysisVisited] = useState(false);
-  const [month, setMonth] = useState(initialMonth),
+  const [view, setView] = useQueryState(
+    "selectedTab",
+    queryEnum<string>(["expenses", "break-even"], "expenses"),
+  );
+  const visited = useVisitedTabs(view);
+  const [queryMonth, setMonth] = useQueryState(
+      "month",
+      queryString(initialMonth),
+    ),
     [generation, setGeneration] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [entries, setEntries] = useState<DraftEntry[]>([]),
@@ -55,6 +65,13 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
     [revising, setRevising] = useState(false),
     [confirmed, setConfirmed] = useState(false),
     [reason, setReason] = useState("");
+  const requestedMonth = /^20\d\d-(0[1-9]|1[0-2])$/.test(queryMonth)
+    ? queryMonth
+    : initialMonth;
+  const month =
+    (dirty || busy || revising || closing) && snapshot
+      ? snapshot.month
+      : requestedMonth;
   const retry = useRef<{ payload: string; requestId: string }>(null);
   useEffect(() => {
     let live = true;
@@ -230,6 +247,8 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
             max="2099-12"
             onChange={(e) => {
               if (e.target.value && discard()) {
+                setDirty(false);
+                setRevising(false);
                 setMonth(e.target.value);
                 setNotice("");
               }
@@ -241,7 +260,6 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
         value={view}
         onValueChange={(value) => {
           setView(value);
-          if (value === "break-even") setAnalysisVisited(true);
         }}
       >
         <Tabs.List
@@ -261,7 +279,7 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
             Punto de equilibrio
           </Tabs.Trigger>
         </Tabs.List>
-        {analysisVisited && (
+        {visited.has("break-even") && (
           <Tabs.Content
             value="break-even"
             forceMount
@@ -485,7 +503,7 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
                         <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_auto]">
                           <label className="grid gap-2 text-sm">
                             <FieldCaption required>Tipo de gasto</FieldCaption>
-                            <select
+                            <Select
                               {...invalidField(`entries.${i}.category`)}
                               required
                               aria-label={`Tipo de gasto ${i + 1}`}
@@ -509,7 +527,7 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
                                   </option>
                                 ),
                               )}
-                            </select>
+                            </Select>
                           </label>
                           <label className="grid gap-2 text-sm">
                             <FieldCaption optional>Presupuesto</FieldCaption>

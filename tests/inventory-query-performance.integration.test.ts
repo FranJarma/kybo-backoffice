@@ -647,3 +647,17 @@ it("keeps standalone lot reads scoped to both branch and location with the exist
     ),
   ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
 });
+
+it("orders stock by the physical balances displayed for this branch", async () => {
+  const result = await stockByBranch(
+    fixture.db,
+    ctx,
+    "Inventory perf",
+    now,
+    "physicalQuantity",
+    "desc",
+  );
+  const quantities = result.rows.map((row) => Number(row.physicalQuantity));
+  expect(quantities).toEqual([...quantities].sort((a, b) => b - a));
+  expect(new Set(quantities).size).toBeGreaterThan(1);
+});

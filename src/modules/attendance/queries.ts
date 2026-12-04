@@ -1,4 +1,5 @@
-import { and, eq, isNull, asc } from "drizzle-orm";
+import { nameOrderKeySql } from "@/db/name-order";
+import { and, eq, isNull, desc } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import { user, operationalUsers } from "@/db/auth-schema";
@@ -107,7 +108,7 @@ export async function getAttendanceSnapshot(
           eq(attendanceParticipants.branchId, ctx.branchId),
         ),
       )
-      .orderBy(asc(user.name));
+      .orderBy(nameOrderKeySql(user.name), user.id);
     const people = profiles
       .filter(
         (p) =>
@@ -220,7 +221,11 @@ export async function getAttendanceSnapshot(
     const allRequests = await tx
       .select()
       .from(attendanceManualRequests)
-      .where(eq(attendanceManualRequests.branchId, ctx.branchId));
+      .where(eq(attendanceManualRequests.branchId, ctx.branchId))
+      .orderBy(
+        desc(attendanceManualRequests.requestedAt),
+        desc(attendanceManualRequests.id),
+      );
     const manualRequests = allRequests
       .filter((r) => ctx.role !== "staff" || r.userId === actor.id)
       .map((r) => {

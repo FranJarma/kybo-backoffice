@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -193,7 +194,8 @@ function ReservationRow({
         <fieldset disabled={locked} className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="text-sm">
             <FieldCaption required>Lote de reemplazo</FieldCaption>
-            <select
+            <Select
+              optionOrder="preserve"
               required
               className="block rounded border p-2"
               value={selected}
@@ -220,7 +222,7 @@ function ReservationRow({
                     )}
                   </option>
                 ))}
-            </select>
+            </Select>
             <Pager
               offset={offset}
               more={more}
@@ -351,7 +353,8 @@ function RecallPanel({ actorId }: { actorId: string }) {
           />
           <label className="text-sm">
             <FieldCaption required>Lote</FieldCaption>
-            <select
+            <Select
+              optionOrder="preserve"
               required
               value={selected}
               onChange={(e) => setSelected(e.target.value)}
@@ -364,7 +367,7 @@ function RecallPanel({ actorId }: { actorId: string }) {
                   {l.blocked ? "retirado globalmente" : "sin retiro global"}
                 </option>
               ))}
-            </select>
+            </Select>
             <Pager
               offset={offset}
               more={more}

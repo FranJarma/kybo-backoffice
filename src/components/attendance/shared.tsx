@@ -1,4 +1,5 @@
 "use client";
+import { usePanelVisible } from "@/components/ui/retained-panel";
 
 import {
   createContext,
@@ -95,10 +96,11 @@ export function Drawer({
 }) {
   const error = useContext(AttendanceErrorContext);
   const readOnly = useContext(AttendanceReadOnlyContext);
+  const visible = usePanelVisible();
   const content = useRef<HTMLDivElement>(null);
   return (
     <Dialog
-      open
+      open={visible}
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}

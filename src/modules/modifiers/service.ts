@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import {
   requireCatalogManagement,
   requireCatalogRead,
@@ -79,7 +80,10 @@ export function createModifierService(db: AppDb) {
   return {
     async list(actor: Actor) {
       await requireCatalogRead(db, actor);
-      return db.select().from(modifierGroups).orderBy(asc(modifierGroups.name));
+      return db
+        .select()
+        .from(modifierGroups)
+        .orderBy(nameOrderKeySql(modifierGroups.name), modifierGroups.id);
     },
     async get(actor: Actor, id: string, versionId?: string) {
       await requireCatalogRead(db, actor);

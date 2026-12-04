@@ -958,14 +958,49 @@ export function createInventoryService(
         return detail(tx, receiptId, ctx.branchId);
       });
     },
-    async getStock(actor: Actor, search = ""): Promise<StockResult> {
+    async getStock(
+      actor: Actor,
+      search = "",
+      sort = "name",
+      direction = "asc",
+    ): Promise<StockResult> {
       requireCatalogAccess(actor);
       const ctx = await requireOperationalContext(
         db,
         actor,
         actor.branchId ?? "",
       );
-      return stockByBranch(db, ctx, search, clock());
+      return stockByBranch(db, ctx, search, clock(), sort, direction);
+    },
+    async getStockDetail(
+      actor: Actor,
+      itemId: string,
+      lotOffset: number,
+      movementOffset: number,
+    ) {
+      requireCatalogAccess(actor);
+      const ctx = await requireOperationalContext(
+        db,
+        actor,
+        actor.branchId ?? "",
+      );
+      validId(itemId);
+      page(lotOffset);
+      page(movementOffset);
+      const [item] = await db
+        .select({
+          itemId: items.id,
+          name: items.name,
+          baseUnit: items.baseUnit,
+        })
+        .from(items)
+        .where(and(eq(items.id, itemId), eq(items.stockTracked, true)));
+      if (!item) return notFound();
+      const [lots, movements] = await Promise.all([
+        lotsByBranch(db, ctx, itemId, lotOffset, clock()),
+        movementsByBranch(db, ctx, itemId, movementOffset),
+      ]);
+      return { item, lots, movements };
     },
     async getLots(actor: Actor, itemId: string, offset = 0) {
       requireCatalogAccess(actor);

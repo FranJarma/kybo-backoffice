@@ -1,11 +1,19 @@
 "use client";
+import {
+  DraftFields,
+  DraftMemory,
+  useDraftField,
+} from "@/components/ui/draft-memory";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum, queryInteger } from "@/lib/query-state";
+import { queryFlag } from "@/lib/workspace-query";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { FieldCaption } from "@/components/ui/field-caption";
 import {
   useCallback,
   useEffect,
   useId,
-  useRef,
   useState,
   type ReactNode,
   type FormEvent,
@@ -115,24 +123,32 @@ export function ProductionOrdersPanel({
   onBusy?: (busy: boolean) => void;
   externallyLocked?: boolean;
 }) {
-  const assigning = useRef(false);
+  const [drafts] = useState(() => new DraftMemory());
+  const discardPlan = useCallback(() => {
+    if (recipe) drafts.forget(recipe.versionId);
+    onPlanningClose?.();
+  }, [recipe, drafts, onPlanningClose]);
   const [assignees, setAssignees] = useState<{ id: string; name: string }[]>(
     [],
   );
-  const [mine, setMine] = useState(!canManage);
+  const [queryMine, setMine] = useQueryState(
+    "orderMine",
+    queryFlag(!canManage),
+    { resetKeys: ["orderOffset", "orderHistoryOffset"] },
+  );
+  const mine = !canManage || queryMine;
   const [success, setSuccess] = useState("");
-  const [offsets, setOffsets] = useState({ active: 0, history: 0 }),
-    [localScope, setScope] = useState<"active" | "history">("active"),
+  const [localScope, setScope] = useQueryState(
+      "orderScope",
+      queryEnum(canManage ? ["active", "history"] : ["active"], "active"),
+    ),
     [version, setVersion] = useState(0),
     [error, setError, errorAttempt] = useErrorFeedback();
   const scope = fixedScope ?? localScope;
-  const offset = offsets[scope];
-  function setOffset(value: number | ((current: number) => number)) {
-    setOffsets((current) => ({
-      ...current,
-      [scope]: typeof value === "function" ? value(current[scope]) : value,
-    }));
-  }
+  const [offset, setOffset] = useQueryState(
+    scope === "history" ? "orderHistoryOffset" : "orderOffset",
+    queryInteger(0, 1000000),
+  );
   const {
     known: knownOrders,
     rows: visibleRows,
@@ -165,17 +181,13 @@ export function ProductionOrdersPanel({
   const saved = useCallback(
     (result: unknown) => {
       acceptSaved(result);
-      if (assigning.current) {
-        assigning.current = false;
-        onPlanningClose?.();
-      }
       setVersion((v) => v + 1);
       setError("");
       setSuccess(
         `Orden actualizada correctamente. ${new Date().toLocaleTimeString("es-AR")}`,
       );
     },
-    [setError, onPlanningClose, acceptSaved],
+    [setError, acceptSaved],
   );
   const operation = useOperation<Record<string, unknown>>(
     actorId,
@@ -223,7 +235,7 @@ export function ProductionOrdersPanel({
                 size="icon"
                 aria-label="Cerrar planificación"
                 disabled={locked}
-                onClick={onPlanningClose}
+                onClick={discardPlan}
               >
                 <X size={19} />
               </Button>
@@ -231,18 +243,17 @@ export function ProductionOrdersPanel({
           </header>
           {planningPicker}
           {recipe && (
-            <ConfirmOrder
-              key={recipe.versionId}
-              recipe={recipe}
-              locked={locked || !preparationReady}
-              preparationReady={preparationReady}
-              submit={(url, data) => {
-                assigning.current = true;
-                void operation.submit(url, data);
-              }}
-              assignees={assignees}
-              timeZone={timeZone}
-            />
+            <DraftFields.Provider value={drafts.fields(recipe.versionId)}>
+              <ConfirmOrder
+                key={recipe.versionId}
+                recipe={recipe}
+                locked={locked || !preparationReady}
+                preparationReady={preparationReady}
+                submit={(url, data) => operation.submit(url, data, discardPlan)}
+                assignees={assignees}
+                timeZone={timeZone}
+              />
+            </DraftFields.Provider>
           )}
         </section>
       )}
@@ -291,17 +302,17 @@ export function ProductionOrdersPanel({
           {canManage && !fixedScope && (
             <label>
               Ver órdenes
-              <select
+              <Select
+                optionOrder="preserve"
                 value={scope}
                 disabled={locked}
                 onChange={(e) => {
                   setScope(e.target.value as "active" | "history");
-                  setOffset(0);
                 }}
               >
                 <option value="active">Pendientes y en curso</option>
                 <option value="history">Historial</option>
-              </select>
+              </Select>
             </label>
           )}
           {canManage && (
@@ -312,7 +323,6 @@ export function ProductionOrdersPanel({
                 disabled={locked}
                 onChange={(e) => {
                   setMine(e.target.checked);
-                  setOffsets({ active: 0, history: 0 });
                 }}
               />{" "}
               Solo mis tareas
@@ -803,20 +813,25 @@ function ConfirmOrder({
   timeZone: string;
 }) {
   const formId = useId();
-  const [assignedTo, setAssignedTo] = useState("");
-  const [scheduledFor, setScheduledFor] = useState("");
-  const [notes, setNotes] = useState("");
-  const [location, setLocation] = useState(""),
-    [planned, setPlanned] = useState(inputDecimal(recipe.yieldQuantity)),
-    [choices, setChoices] = useState<Record<string, string>>(() =>
-      Object.fromEntries(
-        recipe.lines.flatMap((line) => {
-          const options = line.options.filter((option) => !option.archived);
-          return !line.optional && options.length === 1
-            ? [[line.id, options[0].id]]
-            : [];
-        }),
-      ),
+  const [assignedTo, setAssignedTo] = useDraftField("assignedTo", "");
+  const [scheduledFor, setScheduledFor] = useDraftField("scheduledFor", "");
+  const [notes, setNotes] = useDraftField("notes", "");
+  const [location, setLocation] = useDraftField("location", ""),
+    [planned, setPlanned] = useDraftField(
+      "planned",
+      inputDecimal(recipe.yieldQuantity),
+    ),
+    [choices, setChoices] = useDraftField<Record<string, string>>(
+      "choices",
+      () =>
+        Object.fromEntries(
+          recipe.lines.flatMap((line) => {
+            const options = line.options.filter((option) => !option.archived);
+            return !line.optional && options.length === 1
+              ? [[line.id, options[0].id]]
+              : [];
+          }),
+        ),
     ),
     [error, setError, errorAttempt] = useErrorFeedback();
   function save(e: FormEvent) {

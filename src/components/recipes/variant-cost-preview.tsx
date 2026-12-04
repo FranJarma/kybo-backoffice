@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useEffect, useId, useState } from "react";
 import { money } from "@/lib/number-format";
 import { variantTotals } from "@/modules/recipes/variant-costs";
@@ -162,7 +163,8 @@ export function VariantCostPreview({
       <label className="block text-sm font-medium" htmlFor={`${id}-group`}>
         Grupo a comparar
       </label>
-      <select
+      <Select
+        optionOrder="preserve"
         id={`${id}-group`}
         className="form-control"
         value={target.id}
@@ -173,7 +175,7 @@ export function VariantCostPreview({
             {g.name}
           </option>
         ))}
-      </select>
+      </Select>
       {others.map((g) => (
         <fieldset key={g.id} className="space-y-3 border-t border-line pt-4">
           <legend className="px-1 text-sm font-semibold">

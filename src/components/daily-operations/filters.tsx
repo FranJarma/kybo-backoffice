@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import type { Urgency } from "@/modules/daily-operations/types";
@@ -36,7 +37,8 @@ export function DayFiltersBar({
         {canManage && !stock && (
           <label className="grid gap-1.5 text-xs font-semibold text-muted">
             Ver tareas de
-            <select
+            <Select
+              pinnedValues={["team"]}
               aria-label="Vista de tareas"
               className={control}
               value={value.mine ? "mine" : "team"}
@@ -49,12 +51,12 @@ export function DayFiltersBar({
             >
               <option value="team">Todo el equipo</option>
               <option value="mine">Mis tareas</option>
-            </select>
+            </Select>
           </label>
         )}
         <label className="grid gap-1.5 text-xs font-semibold text-muted">
           Ubicación
-          <select
+          <Select
             aria-label="Ubicación"
             className={control}
             value={value.locationId}
@@ -66,12 +68,12 @@ export function DayFiltersBar({
                 {location.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {!stock && (
           <label className="grid gap-1.5 text-xs font-semibold text-muted">
             Tipo de tarea
-            <select
+            <Select
               aria-label="Tipo de tarea"
               className={control}
               value={value.kind}
@@ -81,7 +83,7 @@ export function DayFiltersBar({
               <option value="transfer">Reposición</option>
               <option value="production">Preparación</option>
               <option value="purchase">Compras</option>
-            </select>
+            </Select>
           </label>
         )}
         {canManage && !value.mine && !stock && (

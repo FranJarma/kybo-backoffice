@@ -74,7 +74,7 @@ export type SaleDetail = SaleSummary & {
 };
 export type SaleList = { rows: SaleSummary[]; total: number; offset: number };
 export type SaleLookup = {
-  categories?: { id: string; name: string }[];
+  categories?: { id: string; name: string; imageAssetId?: string | null }[];
   offset?: number;
   rows: {
     email?: string | null;

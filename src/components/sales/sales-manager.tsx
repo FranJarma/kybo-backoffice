@@ -1,4 +1,6 @@
 "use client";
+import { useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
 import { LatestOrderPrinting } from "@/components/printing/order-printing";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import {
@@ -14,7 +16,13 @@ import {
 import { CustomerPicker } from "./customer-picker";
 import { OrderControls, OrderFulfillmentFields } from "./order-controls";
 import type { PublicConfiguration } from "@/modules/recipes/configuration";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   Plus,
   RotateCw,
@@ -80,6 +88,15 @@ import { WorkplaceActions } from "@/components/workplace/actions";
 import { WorkplaceSummary } from "@/components/workplace/summary";
 import { QrCode } from "lucide-react";
 
+const workspaceTab = queryEnum(["new", "history"], "new");
+function readWorkspaceLocation(query: Pick<URLSearchParams, "get">) {
+  return {
+    tab: workspaceTab.parse(query.get("selectedTab")),
+    account: query.get("account") || undefined,
+    table: query.get("table") || undefined,
+  };
+}
+
 type WorkspaceView = "new" | "history" | "append";
 type DraftSnapshot = {
   lines: CartLine[];
@@ -103,47 +120,56 @@ export function SalesManager({
   role,
   accountKind = "personal",
   fontClassName = "",
-  initialAccount,
-  initialTable,
+  timeZone = "America/Argentina/Salta",
 }: {
   actorId: string;
   branchId: string;
   role: Actor["role"];
   accountKind?: Actor["accountKind"];
   fontClassName?: string;
-  initialAccount?: string;
-  initialTable?: string;
+  timeZone?: string;
 }) {
+  const { query, updateQuery } = useUrlQuery();
+  const {
+    account: routeAccount,
+    table: routeTable,
+    tab: routeTab,
+  } = readWorkspaceLocation(query);
+  const [seenTab, setSeenTab] = useState(routeTab);
+  const [seenTable, setSeenTable] = useState(routeTable);
   const [tabletPanel, setTabletPanel] = useState<"products" | "order">(
     "products",
   );
   const [toolsOpen, setToolsOpen] = useState(false);
   const [view, setView] = useState<"new" | "history" | "detail" | "append">(
-    initialAccount ? "detail" : "new",
+    routeAccount ? "detail" : routeTab,
   );
-  const [returnView, setReturnView] = useState<WorkspaceView>("new");
-  const [seenAccount, setSeenAccount] = useState(initialAccount);
+  const [returnView, setReturnView] = useState<WorkspaceView>(routeTab);
+  const [seenAccount, setSeenAccount] = useState(routeAccount);
   const workspaceView = view === "detail" ? returnView : view;
   const [appendSale, setAppendSale] = useState<SaleDetail | null>(null);
+  // Editing and inspecting this same account share its URL. Only an explicit
+  // inspection displays its details over the local append draft.
+  const [inspectAppendOwner, setInspectAppendOwner] = useState(false);
   const savedDraft = useRef<{
     view: WorkspaceView;
     draft: DraftSnapshot;
   } | null>(null);
-  const [historyOpened, setHistoryOpened] = useState(false);
+  const [historyOpened, setHistoryOpened] = useState(routeTab === "history");
   const detailRequest = useRef({ revision: 0 });
-  const activeDetailId = useRef(initialAccount ?? "");
+  const activeDetailId = useRef("");
   const modalOpener = useRef<HTMLElement | null>(null);
-  const [detailLoading, setDetailLoading] = useState(!!initialAccount);
+  const [detailLoading, setDetailLoading] = useState(!!routeAccount);
   const [detailError, setDetailError] = useState("");
   const [fulfillmentBusy, setFulfillmentBusy] = useState(false);
   const [origin, setOrigin] = useState<SaleOrigin>(
-      initialTable ? "table" : "counter",
+      routeTable ? "table" : "counter",
     ),
     [channel, setChannel] = useState<SaleChannel>("counter"),
     [fulfillment, setFulfillment] = useState(
-      initialTable ? "dine_in" : "takeaway",
+      routeTable ? "dine_in" : "takeaway",
     ),
-    [tableId, setTableId] = useState(initialTable ?? ""),
+    [tableId, setTableId] = useState(routeTable ?? ""),
     [customerId, setCustomerId] = useState(""),
     [customerName, setCustomerName] = useState(""),
     [customerEmail, setCustomerEmail] = useState(""),
@@ -240,7 +266,9 @@ export function SalesManager({
     const request = ++detailRequest.current.revision;
     activeDetailId.current = id;
     try {
-      const sale = await getJson<SaleDetail>(`/api/sales/${id}`);
+      const sale = await getJson<SaleDetail>(
+        `/api/sales/${encodeURIComponent(id)}`,
+      );
       if (detailRequest.current.revision !== request) return;
       setDetail(sale);
       setConfirmation((previous) =>
@@ -265,6 +293,15 @@ export function SalesManager({
       command: { url: string; payload: Record<string, unknown> },
     ) => {
       const sale = result as SaleDetail;
+      // Back/Forward can land before Next publishes the new render. Only
+      // transition to the result if the command still owns this destination.
+      const latest = readWorkspaceLocation(
+        new URLSearchParams(window.location.search),
+      );
+      const deferredNavigation =
+        latest.tab !== seenTab ||
+        latest.account !== seenAccount ||
+        latest.table !== seenTable;
       const cash =
         receipt.current?.requestId === command.payload.requestId
           ? receipt.current?.cash
@@ -302,24 +339,28 @@ export function SalesManager({
         setError("");
         setNotice(isCollection ? "" : `Venta #${sale.number} actualizada.`);
         setRefresh((n) => n + 1);
-        const url = new URL(window.location.href);
-        url.searchParams.set("account", sale.id);
-        window.history.replaceState(null, "", url);
+        if (view === "append" && !deferredNavigation)
+          updateQuery({ account: sale.id }, "replace");
         return;
       }
       const nextCustomer =
         view === "new" &&
         sale.origin === "counter" &&
         sale.status !== "cancelled";
-      window.history.replaceState(
-        null,
-        "",
-        nextCustomer ? "/sales" : `/sales?account=${sale.id}`,
-      );
-      setDetail(sale);
-      activeDetailId.current = sale.id;
-      setReturnView("new");
-      setView(nextCustomer ? "new" : "detail");
+      if (!deferredNavigation) {
+        updateQuery(
+          {
+            account: nextCustomer ? null : sale.id,
+            selectedTab: null,
+            table: null,
+          },
+          "replace",
+        );
+        setDetail(nextCustomer ? null : sale);
+        activeDetailId.current = nextCustomer ? "" : sale.id;
+        setReturnView("new");
+        setView(nextCustomer ? "new" : "detail");
+      }
       setLastSale(sale);
       if (nextCustomer) setTabletPanel("products");
       setLines([]);
@@ -341,7 +382,16 @@ export function SalesManager({
       setError("");
       setRefresh((n) => n + 1);
     },
-    [view, appendSale, restoreDraft, setError],
+    [
+      view,
+      appendSale,
+      restoreDraft,
+      seenTab,
+      seenAccount,
+      seenTable,
+      setError,
+      updateQuery,
+    ],
   );
   const operation = useOperation<Record<string, unknown>>(
     actorId,
@@ -394,34 +444,70 @@ export function SalesManager({
       live = false;
     };
   }, [origin, fulfillment, refresh, setError]);
+  const openDetailAccount = view === "detail" ? seenAccount : undefined;
+  const loadQueriedDetail = useEffectEvent((id: string) => {
+    if (detail?.id !== id) return loadSaleDetail(id);
+  });
   useEffect(() => {
-    if (!initialAccount) {
+    if (!openDetailAccount) {
       activeDetailId.current = "";
       return;
     }
     let live = true;
     const requests = detailRequest.current;
     void Promise.resolve().then(() => {
-      if (live) return loadSaleDetail(initialAccount);
+      if (live) return loadQueriedDetail(openDetailAccount);
     });
     return () => {
       live = false;
       ++requests.revision;
     };
-  }, [initialAccount, loadSaleDetail]);
-  // A new server navigation can change account without remounting the register.
-  // Reset only the queried detail before rendering, preserving the live workspace.
-  if (seenAccount !== initialAccount) {
-    setSeenAccount(initialAccount);
-    setDetail(null);
-    setDetailLoading(!!initialAccount);
-    setDetailError("");
-    setPaymentOpen(false);
-    setCancelOpen(false);
-    if (initialAccount) {
-      if (view !== "detail") setReturnView(view);
-      setView("detail");
-    } else if (view === "detail") setView(returnView);
+  }, [openDetailAccount]);
+  // The URL can change while an operation is being reconciled. Keep its
+  // mounted workflow until it settles, then apply the latest navigation.
+  if (!locked && !fulfillmentBusy && !paymentOpen && !cancelOpen) {
+    const resumeAppend =
+      appendSale &&
+      (!routeAccount ||
+        (routeAccount === appendSale.id && !inspectAppendOwner));
+    const destination = resumeAppend
+      ? "append"
+      : routeAccount
+        ? "detail"
+        : routeTab;
+    const appendViewChanged = !!appendSale && view !== destination;
+    if (
+      seenTab !== routeTab ||
+      seenAccount !== routeAccount ||
+      appendViewChanged
+    ) {
+      setSeenTab(routeTab);
+      setReturnView(
+        appendSale && destination === "detail" ? "append" : routeTab,
+      );
+      setView(destination);
+      if (routeTab === "history") setHistoryOpened(true);
+      if (seenAccount !== routeAccount || appendViewChanged) {
+        setSeenAccount(routeAccount);
+        const needsDetail =
+          destination === "detail" &&
+          (view === "append" || detail?.id !== routeAccount);
+        if (destination !== "detail" || needsDetail) setDetail(null);
+        setDetailLoading(needsDetail);
+        setDetailError("");
+      }
+    }
+    if (!appendSale && !lines.length && seenTable !== routeTable) {
+      setSeenTable(routeTable);
+      // A counter seat can share the ID of the requested table account.
+      // When a local origin change clears both IDs, keep that chosen origin.
+      if (routeTable || tableId) {
+        setTableId(routeTable ?? "");
+        setOrigin(routeTable ? "table" : "counter");
+        setChannel("counter");
+        setFulfillment(routeTable ? "dine_in" : "takeaway");
+      }
+    }
   }
   const total = cartTotal(lines),
     selectedTable = tables.find((t) => t.id === tableId),
@@ -455,13 +541,17 @@ export function SalesManager({
     valid = false;
   if (!isAppend && tableId && !selectedTable) valid = false;
   function newSale() {
-    window.history.replaceState(null, "", "/sales");
+    updateQuery({ selectedTab: null, account: null });
     setView("new");
     setReturnView("new");
     setConfirmation(null);
     setError("");
     setNotice("");
     operation.clearError();
+  }
+  function selectTable(id: string) {
+    setTableId(id);
+    if (origin === "table") updateQuery({ table: id || null });
   }
   function changeOrigin(next: SaleOrigin) {
     setConfirmation(null);
@@ -474,7 +564,7 @@ export function SalesManager({
           ? "delivery"
           : "takeaway",
     );
-    setTableId("");
+    selectTable("");
     setNotice("");
   }
   const [configuring, setConfiguring] = useState<OrderConfiguration | null>(
@@ -657,37 +747,23 @@ export function SalesManager({
       cash,
     );
   }
-  async function selectSale(id: string) {
+  function selectSale(id: string) {
     if (operation.locked || fulfillmentBusy) return;
     if (view !== "detail") {
-      setReturnView(view);
       modalOpener.current =
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
     }
-    const url = new URL(window.location.href);
-    url.searchParams.set("account", id);
-    window.history.replaceState(null, "", url);
     setError("");
     setNotice("");
-    setView("detail");
-    setDetail(null);
-    setDetailLoading(true);
-    setDetailError("");
-    await loadSaleDetail(id);
+    if (appendSale) setInspectAppendOwner(id === appendSale.id);
+    updateQuery({ account: id });
   }
   function closeSaleDetail() {
     if (operation.locked || fulfillmentBusy) return;
-    ++detailRequest.current.revision;
-    activeDetailId.current = "";
-    setDetailLoading(false);
-    setDetailError("");
-    setDetail(null);
-    setView(returnView);
-    const url = new URL(window.location.href);
-    url.searchParams.delete("account");
-    window.history.replaceState(null, "", url);
+    setInspectAppendOwner(false);
+    updateQuery({ account: appendSale?.id ?? null });
   }
   async function refreshLocatorDetail() {
     setRefresh((n) => n + 1);
@@ -857,8 +933,7 @@ export function SalesManager({
             aria-pressed={view === "history"}
             onClick={() => {
               setHistoryOpened(true);
-              setReturnView("history");
-              setView("history");
+              updateQuery({ selectedTab: "history", account: null });
               setNotice("");
             }}
             className={`min-h-12 border-b-2 px-3 text-sm font-bold ${view === "history" ? "border-blue text-blue" : "border-transparent text-muted"}`}
@@ -1021,8 +1096,11 @@ export function SalesManager({
                     savedDraft.current = null;
                   }
                   setDetail(appendSale);
+                  setDetailLoading(false);
+                  setDetailError("");
                   activeDetailId.current = appendSale.id;
                   setAppendSale(null);
+                  updateQuery({ account: appendSale.id }, "replace");
                   setView("detail");
                 }}
               >
@@ -1045,7 +1123,7 @@ export function SalesManager({
               onOriginChange={changeOrigin}
               onFulfillmentChange={(value) => {
                 setFulfillment(value);
-                setTableId("");
+                selectTable("");
               }}
               actions={orderActions}
               details={
@@ -1061,7 +1139,7 @@ export function SalesManager({
                   originLocked={lines.length > 0}
                   onChannelChange={setChannel}
                   onExternalIdChange={setExternalId}
-                  onTableChange={setTableId}
+                  onTableChange={selectTable}
                   onOpenAccount={(saleId) => void selectSale(saleId)}
                 />
               }
@@ -1342,6 +1420,7 @@ export function SalesManager({
       {(historyOpened || workspaceView === "history") && (
         <div hidden={workspaceView !== "history"}>
           <SaleHistory
+            timeZone={timeZone}
             refresh={refresh}
             locked={locked}
             onSelect={(sale) => void selectSale(sale.id)}
@@ -1417,6 +1496,7 @@ export function SalesManager({
                 tabletPanel,
               },
             };
+            setInspectAppendOwner(false);
             setAppendSale(detail);
             setView("append");
             setTabletPanel("products");

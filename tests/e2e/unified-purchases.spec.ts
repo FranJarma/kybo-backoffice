@@ -143,9 +143,12 @@ for (const width of [600, 768, 1024])
       preparationGate.resolve();
     }
     await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.getByLabel("Cantidad a pedir · unidades")).toHaveValue(
-      "1050",
-    );
+    const seededQuantity = page.getByLabel("Cantidad a pedir · unidades");
+    await expect(seededQuantity).toHaveValue("1050");
+    await page.goBack();
+    await expect(seededQuantity).toHaveValue("1050");
+    await page.goForward();
+    await expect(seededQuantity).toHaveValue("1050");
     await page
       .getByRole("combobox", { name: "Proveedor", exact: true })
       .click();

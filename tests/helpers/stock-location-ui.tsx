@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { StockByLocation } from "../../src/components/daily-operations/stock-by-location";
@@ -76,4 +77,8 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <QueryStateProvider>
+    <App />
+  </QueryStateProvider>,
+);

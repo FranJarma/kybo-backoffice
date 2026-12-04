@@ -1,5 +1,10 @@
+import { nameOrderKeySql } from "@/db/name-order";
+import { salesDateBounds, salesListSchema } from "./list-filters";
 import { loadCombo } from "../combos/service";
-import { enqueueOrderPrints, cancelOrderPrints } from "@/modules/printing/snapshot";
+import {
+  enqueueOrderPrints,
+  cancelOrderPrints,
+} from "@/modules/printing/snapshot";
 import { resolveSaleCustomer } from "./customer";
 import { assignLocator } from "../pickup/service";
 import { lookupProducts } from "./product-lookup";
@@ -23,6 +28,8 @@ import {
   count,
   desc,
   eq,
+  gte,
+  lte,
   ilike,
   inArray,
   isNull,
@@ -608,15 +615,6 @@ async function insertOrder(
       assignedLocator == null ? [] : [{ orderId: id, number: assignedLocator }],
   };
 }
-const listSchema = z
-  .object({
-    origin: z.enum(["counter", "table", "delivery"]).optional(),
-    status: z.enum(["open", "closed", "cancelled"]).optional(),
-    date: z.iso.date().optional(),
-    q: z.string().max(160).default(""),
-    offset: z.number().int().min(0).max(1_000_000).default(0),
-  })
-  .strict();
 const term = (s: string) => `%${s.trim().replace(/[\\%_]/g, "\\$&")}%`;
 
 export function createSalesService(db: AppDb) {
@@ -1000,14 +998,19 @@ export function createSalesService(db: AppDb) {
         actor,
         actor.branchId ?? "",
       );
-      const input = parse(listSchema, raw);
+      const input = parse(salesListSchema, raw);
+      const { dateFrom, dateTo } = salesDateBounds(
+        input,
+        branchBusinessDate(new Date(), ctx.timeZone),
+      );
       return db.transaction(
         async (tx) => {
           const filters = and(
             eq(sales.branchId, ctx.branchId),
             input.origin ? eq(sales.origin, input.origin) : undefined,
             input.status ? eq(sales.status, input.status) : undefined,
-            input.date ? eq(sales.businessDate, input.date) : undefined,
+            dateFrom ? gte(sales.businessDate, dateFrom) : undefined,
+            dateTo ? lte(sales.businessDate, dateTo) : undefined,
             input.q
               ? or(
                   ilike(sales.customerName, term(input.q)),
@@ -1090,7 +1093,7 @@ export function createSalesService(db: AppDb) {
             })
             .from(table)
             .where(filter)
-            .orderBy(asc(table.name), asc(table.id))
+            .orderBy(nameOrderKeySql(table.name), table.id)
             .limit(30);
           return { rows, total };
         },

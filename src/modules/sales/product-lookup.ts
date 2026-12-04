@@ -94,7 +94,11 @@ export async function lookupProducts(
     .limit(30)
     .offset(offset);
   const categories = await tx
-    .select({ id: productCategories.id, name: productCategories.name })
+    .select({
+      id: productCategories.id,
+      name: productCategories.name,
+      imageAssetId: productCategories.imageAssetId,
+    })
     .from(productCategories)
     .where(isNull(productCategories.archivedAt))
     .orderBy(

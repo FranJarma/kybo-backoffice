@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { queryInteger } from "@/lib/query-state";
 import {
   catalogContext,
   privateJson,
@@ -12,6 +14,11 @@ export async function GET(request: Request, context: Context) {
       (await context.params).entity,
     );
     const url = new URL(request.url);
+    const refId = (key: string) =>
+      z
+        .uuid()
+        .optional()
+        .parse(url.searchParams.get(key) || undefined);
     return privateJson(
       await service.listRecords(
         actor,
@@ -21,6 +28,18 @@ export async function GET(request: Request, context: Context) {
         url.searchParams.get("recipeUsable") === "1",
         url.searchParams.get("itemScope") ?? "",
         url.searchParams.get("class") ?? "",
+        {
+          itemId: refId("itemId"),
+          supplierId: refId("supplierId"),
+          unlinkedItemId: refId("unlinkedItemId"),
+          cashOnly: url.searchParams.get("cashOnly") === "1",
+          individualOnly: url.searchParams.get("kind") === "individual",
+          sort: url.searchParams.get("sort"),
+          direction: url.searchParams.get("direction"),
+          offset: queryInteger(0, 1000000).parse(
+            url.searchParams.get("offset"),
+          ),
+        },
       ),
     );
   } catch (error) {

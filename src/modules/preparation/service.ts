@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { requireOperationalContext } from "../branches/context";
 import { completePreparation, deliverLines } from "../fulfillment/service";
 import { saleLineFulfillments } from "@/db/fulfillment-event-schema";
@@ -336,7 +337,10 @@ export function createPreparationService(db: AppDb) {
             .select()
             .from(preparationStations)
             .where(eq(preparationStations.branchId, ctx.branchId))
-            .orderBy(asc(preparationStations.name));
+            .orderBy(
+              nameOrderKeySql(preparationStations.name),
+              preparationStations.id,
+            );
           return {
             capabilities: { deliver: await canDeliverOrders(tx, ctx) },
             rows: await taskViews(
@@ -378,7 +382,7 @@ export function createPreparationService(db: AppDb) {
             eq(operationalUsers.disabled, false),
           ),
         )
-        .orderBy(asc(user.name), asc(user.id))
+        .orderBy(nameOrderKeySql(user.name), user.id)
         .limit(100);
     },
     async metrics(actor: Actor | null, date: string): Promise<PrepMetrics> {

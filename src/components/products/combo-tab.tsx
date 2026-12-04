@@ -96,7 +96,7 @@ export function ComboTab({
     let live = true;
     const timer = setTimeout(() => {
       getJson<{ rows: typeof choices }>(
-        `/api/catalog/products?q=${encodeURIComponent(query)}`,
+        `/api/catalog/products?q=${encodeURIComponent(query)}&sort=name&kind=individual`,
       )
         .then((d) => {
           if (live)

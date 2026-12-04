@@ -1,4 +1,6 @@
 "use client";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryString } from "@/lib/query-state";
 
 import { useState } from "react";
 import { Download, Pencil, ListChecks } from "lucide-react";
@@ -39,7 +41,10 @@ export function AttendanceRegister({
     [correction, setCorrection] = useState<string | null>(null),
     [review, setReview] = useState<string | null>(null),
     [reason, setReason] = useState("");
-  const [filterPerson, setFilterPerson] = useState("");
+  const [filterPerson, setFilterPerson] = useQueryState(
+    "person",
+    queryString(),
+  );
   const rows = data.people.filter(
     (p) =>
       (!filterPerson || p.id === filterPerson) &&

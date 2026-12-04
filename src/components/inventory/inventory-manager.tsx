@@ -1,4 +1,16 @@
 "use client";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { useUrlQuery, useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum, queryInteger } from "@/lib/query-state";
+import { workspaceRecord } from "@/lib/workspace-query";
+import {
+  SortHeader,
+  SortControls,
+  useListOrder,
+  ariaSort,
+} from "@/components/ui/list-sort";
+import { stockSortKeys } from "@/lib/list-order";
+import { Select } from "@/components/ui/select";
 import { LocationSelect } from "@/components/branches/location-select";
 import {
   useCallback,
@@ -63,6 +75,7 @@ import {
 } from "./shared";
 
 type Detail = {
+  item: Pick<StockRow, "itemId" | "name" | "baseUnit">;
   lots: { rows: LotRow[]; total: number };
   movements: { rows: MovementRow[]; total: number };
 };
@@ -179,8 +192,13 @@ export function InventoryManager({
   actorId: string;
   timeZone: string;
 }) {
+  const { query, updateQuery } = useUrlQuery();
+  const record = workspaceRecord(query.get("record"));
+  const requestedId = record === "new" ? null : record;
+  const ordering = useListOrder(stockSortKeys);
+  const { sort, direction } = ordering;
   const [stock, setStock] = useState<StockResult | null>(null),
-    [search, setSearch] = useState(""),
+    [search, setSearch, flushSearch] = useQuerySearch("q"),
     [error, setError, errorAttempt] = useErrorFeedback(),
     [detailError, setDetailError, detailErrorAttempt] = useErrorFeedback();
   const adjustmentFormId = useId();
@@ -190,11 +208,32 @@ export function InventoryManager({
   const detailOpener = useRef<HTMLElement | null>(null);
   const [stockLoading, setStockLoading] = useState(true),
     [detailLoading, setDetailLoading] = useState(false),
-    [detailTab, setDetailTab] = useState("lots");
-  const [selected, setSelected] = useState<StockRow | null>(null),
-    [detail, setDetail] = useState<Detail | null>(null),
-    [lotOffset, setLotOffset] = useState(0),
-    [movementOffset, setMovementOffset] = useState(0);
+    [detailTab, setDetailTab] = useQueryState(
+      "editorTab",
+      queryEnum<string>(["lots", "movements"], "lots"),
+    );
+  const [loadedDetail, setDetail] = useState<
+      | (Detail & { id: string; lotOffset: number; movementOffset: number })
+      | null
+    >(null),
+    [lotOffset, setLotOffset] = useQueryState(
+      "lotOffset",
+      queryInteger(0, 1000000),
+    ),
+    [movementOffset, setMovementOffset] = useQueryState(
+      "movementOffset",
+      queryInteger(0, 1000000),
+    );
+  const currentItem = loadedDetail?.id === requestedId ? loadedDetail : null;
+  const detail =
+    currentItem?.lotOffset === lotOffset &&
+    currentItem.movementOffset === movementOffset
+      ? currentItem
+      : null;
+  const selected =
+    stock?.rows.find((row) => row.itemId === requestedId) ??
+    currentItem?.item ??
+    null;
   const [action, setAction] = useState<Action | null>(null),
     [lot, setLot] = useState<LotRow | null>(null),
     [itemId, setItemId] = useState(""),
@@ -283,7 +322,7 @@ export function InventoryManager({
     setStockLoading(true);
     try {
       const result = await getJson<StockResult>(
-        `/api/inventory?q=${encodeURIComponent(search)}`,
+        `/api/inventory?q=${encodeURIComponent(search)}&sort=${sort}&direction=${direction}`,
       );
       if (sequence !== stockRequest.current) return false;
       setStock(result);
@@ -296,7 +335,7 @@ export function InventoryManager({
     } finally {
       if (sequence === stockRequest.current) setStockLoading(false);
     }
-  }, [search, setError]);
+  }, [search, sort, direction, setError]);
   useEffect(() => {
     const timer = setTimeout(() => void loadStock(), search ? 250 : 0);
     return () => {
@@ -316,7 +355,12 @@ export function InventoryManager({
           `/api/inventory/${id}?lotOffset=${lots}&movementOffset=${movements}`,
         );
         if (sequence !== detailRequest.current) return false;
-        setDetail(result);
+        setDetail({
+          ...result,
+          id,
+          lotOffset: lots,
+          movementOffset: movements,
+        });
         setDetailError("");
         return true;
       } catch {
@@ -332,15 +376,15 @@ export function InventoryManager({
     [lotOffset, movementOffset, setDetailError],
   );
   useEffect(() => {
-    if (!selected) return;
-    const timer = setTimeout(() => void loadDetail(selected.itemId), 0);
+    if (!requestedId) return;
+    const timer = setTimeout(() => void loadDetail(requestedId), 0);
     return () => {
       clearTimeout(timer);
       // Request counter, not a DOM ref.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       detailRequest.current++;
     };
-  }, [selected, lotOffset, movementOffset, loadDetail]);
+  }, [requestedId, loadDetail]);
   const onAdjusted = useCallback(async () => {
     setAction(null);
     setLot(null);
@@ -441,18 +485,25 @@ export function InventoryManager({
     if (operation.locked || stockLoading || error) return;
     detailOpener.current = opener;
     detailRequest.current++;
-    setSelected(row);
-    setLotOffset(0);
-    setMovementOffset(0);
+    updateQuery({
+      record: row.itemId,
+      editorTab: null,
+      lotOffset: null,
+      movementOffset: null,
+    });
     setDetail(null);
     setAction(null);
     setNotice("");
-    setDetailTab("lots");
   };
   function closeDetail() {
     if (operation.locked) return;
     detailRequest.current++;
-    setSelected(null);
+    updateQuery({
+      record: null,
+      editorTab: null,
+      lotOffset: null,
+      movementOffset: null,
+    });
     setDetail(null);
     if (detailOpener.current?.isConnected)
       detailOpener.current.focus({ preventScroll: true });
@@ -595,6 +646,7 @@ export function InventoryManager({
               ref={searchField}
               className="min-h-12 bg-white pl-11"
               value={search}
+              onBlur={flushSearch}
               onChange={(event) => {
                 setStockLoading(true);
                 setSearch(event.target.value);
@@ -602,6 +654,13 @@ export function InventoryManager({
               placeholder="Buscar artículo…"
             />
           </label>
+          <SortControls
+            {...ordering}
+            columns={[
+              { key: "name", label: "Nombre" },
+              { key: "physicalQuantity", label: "Stock físico" },
+            ]}
+          />
           <p className="text-xs text-muted">
             Cantidades en litros, kilos o unidades. Utilizable excluye reservas,
             vencidos y bloqueos.
@@ -637,11 +696,23 @@ export function InventoryManager({
                 </caption>
                 <thead className="hidden bg-[#f9fbfe] text-xs font-medium text-muted @[920px]:table-header-group">
                   <tr>
-                    <th scope="col" className="px-5 py-4 font-medium">
-                      Insumo
+                    <th
+                      scope="col"
+                      className="px-5 py-4 font-medium"
+                      aria-sort={ariaSort("name", ordering)}
+                    >
+                      <SortHeader {...ordering} column="name" label="Insumo" />
                     </th>
-                    <th scope="col" className="px-4 py-4 font-medium">
-                      Stock físico
+                    <th
+                      scope="col"
+                      className="px-4 py-4 font-medium"
+                      aria-sort={ariaSort("physicalQuantity", ordering)}
+                    >
+                      <SortHeader
+                        {...ordering}
+                        column="physicalQuantity"
+                        label="Stock físico"
+                      />
                     </th>
                     <th scope="col" className="px-4 py-4 font-medium">
                       Utilizable
@@ -759,6 +830,14 @@ export function InventoryManager({
           )}
         </Card>
       </section>
+      {requestedId && !selected && detailError && (
+        <OperationAlert
+          title="No pudimos cargar el detalle del inventario"
+          message={detailError}
+          eventKey={detailErrorAttempt}
+          tone="error"
+        />
+      )}
       {selected && (
         <section
           className="space-y-4"
@@ -1243,7 +1322,7 @@ export function InventoryManager({
                         Cargar cantidad en
                       </FieldCaption>
                     </label>
-                    <select
+                    <Select
                       id="opening-entry-unit"
                       className="form-control mt-2"
                       value={entryChoice}
@@ -1291,7 +1370,7 @@ export function InventoryManager({
                           </optgroup>
                         </>
                       )}
-                    </select>
+                    </Select>
                     {openingReady && (
                       <Button
                         className="mt-2"
@@ -1358,7 +1437,7 @@ export function InventoryManager({
               {action === "block" && (
                 <label className="block text-sm font-semibold">
                   <FieldCaption required>Estado</FieldCaption>
-                  <select
+                  <Select
                     required
                     className="form-control mt-1"
                     value={blocked ? "1" : "0"}
@@ -1366,7 +1445,7 @@ export function InventoryManager({
                   >
                     <option value="1">Bloqueado</option>
                     <option value="0">Sin bloqueo manual</option>
-                  </select>
+                  </Select>
                 </label>
               )}
               <TextField

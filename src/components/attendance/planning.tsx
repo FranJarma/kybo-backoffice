@@ -1,4 +1,5 @@
 "use client";
+import { useQuerySearch } from "@/components/ui/use-query-search";
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Plus, Copy, Clock3, CalendarRange } from "lucide-react";
@@ -36,7 +37,7 @@ export function AttendancePlanning({
     [shift, setShift] = useState<string | null>(null),
     [copy, setCopy] = useState(false),
     [period, setPeriod] = useState(false),
-    [search, setSearch] = useState("");
+    [search, setSearch, flushSearch] = useQuerySearch("q");
   const hintId = useId();
   const people = data.people.filter((p) => p.active && p.enabled),
     days = Array.from({ length: 7 }, (_, i) => addDays(data.from, i));
@@ -94,6 +95,7 @@ export function AttendancePlanning({
           aria-label="Buscar persona en la planificación"
           placeholder="Buscar en el equipo…"
           value={search}
+          onBlur={flushSearch}
           onChange={(event) => setSearch(event.target.value)}
           disabled={busy}
         />
