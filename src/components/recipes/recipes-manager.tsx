@@ -678,7 +678,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
               {editor?.recipe ? "Editar receta" : "Nueva receta"}
             </DialogTitle>
             <DialogDescription>
-              {kind === "product"
+              {editor?.kind === "product"
                 ? "Ingredientes para una unidad de venta."
                 : "Ingredientes y rendimiento de una receta base."}{" "}
               Los cambios quedan guardados por versión.

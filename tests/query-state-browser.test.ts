@@ -1,3 +1,4 @@
+import { loopbackBrowserArgs } from "./helpers/loopback-browser";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   chromium,
@@ -54,7 +55,11 @@ beforeAll(async () => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   baseURL = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  browser = await chromium.launch({ executablePath: chrome, headless: true });
+  browser = await chromium.launch({
+    executablePath: chrome,
+    headless: true,
+    args: loopbackBrowserArgs,
+  });
 }, 60000);
 
 afterAll(async () => {
@@ -67,7 +72,7 @@ afterAll(async () => {
 it.skipIf(!chrome)(
   "restores from the URL, merges independent controls and handles native history without stale closures",
   async () => {
-    const context = await browser!.newContext();
+    const context = await browser!.newContext({ serviceWorkers: "block" });
     try {
       await context.route("**/*", (route) =>
         new URL(route.request().url()).hostname === "127.0.0.1"

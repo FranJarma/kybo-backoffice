@@ -839,6 +839,12 @@ test("catalog sorting restores desktop and mobile order and gates manual handles
   await page.goBack();
   await expect(select).toHaveValue("name");
   await expect(page.locator("[data-reorder-id]")).toHaveCount(0);
+  await page.goForward();
+  await expect(select).toHaveValue("manual");
+  await expect(
+    page.getByRole("button", { name: /Reordenar/ }).first(),
+  ).toBeEnabled();
+  expect(new URL(page.url()).hash).toBe("#lista");
   expect(writes.posts).toHaveLength(0);
 });
 

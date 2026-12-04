@@ -1,6 +1,6 @@
 # Category photos, ordered data and URL state Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver the approved category photo editor, alphabetical entity controls and tables, and restorable tabs/search filters throughout Kybo.
 
@@ -9,6 +9,8 @@
 **Tech Stack:** Next.js 16.3.6, React 19.3.0, TypeScript 6.0.3, Drizzle/PostgreSQL, Vitest, Playwright, pnpm 10.33.2, Node 24+.
 
 **Spec:** `docs/superpowers/specs/2026-11-30-catalog-ordering-url-state-design.md`, approved by Francisco: “Vamos con los cambios”.
+
+**Execution order:** 1, 2, 5, 4, 3, 6. Tasks 3–5 share no dependency beyond Task 1; serial reviews preserve shared-file consistency.
 
 ## Global Constraints
 
@@ -49,11 +51,11 @@
 - Produces `useQueryState<T>(key, codec, options?): [T, Dispatch<SetStateAction<T>>]` with options for history mode and reset keys; setters read the latest URL before patching.
 - Consumers: Tasks 2–4. Screen defaults/permissions stay in each screen; the adapter does not cache form fields.
 
-- [ ] Write tests for preserving unknown parameters/hash, deleting owned keys, invalid enum/integer values and duplicates, no-op updates, and functional setters against current URL.
-- [ ] Run `pnpm exec vitest run tests/query-state.test.ts tests/query-state-browser.test.ts`; confirm missing adapter behavior fails first.
-- [ ] Implement the pure codecs and Next-compatible adapter, with `useSearchParams`/native History; document any narrowly justified signature refinement in the report.
-- [ ] Browser-test reload-equivalent initial query, Back/Forward, two independent filter controls and a delayed search racing tab changes. Use real React and the actual adapter; assertions must observe URL and rendered selection.
-- [ ] Run focused tests and TypeScript, then commit only task files as `feat: share typed URL query state`.
+- [x] Write tests for preserving unknown parameters/hash, deleting owned keys, invalid enum/integer values and duplicates, no-op updates, and functional setters against current URL.
+- [x] Run `pnpm exec vitest run tests/query-state.test.ts tests/query-state-browser.test.ts`; confirm missing adapter behavior fails first.
+- [x] Implement the pure codecs and Next-compatible adapter, with `useSearchParams`/native History; document any narrowly justified signature refinement in the report.
+- [x] Browser-test reload-equivalent initial query, Back/Forward, two independent filter controls and a delayed search racing tab changes. Use real React and the actual adapter; assertions must observe URL and rendered selection.
+- [x] Run focused tests and TypeScript, then commit only task files as `feat: share typed URL query state`.
 
 ### Task 2: Sales history date range and URL navigation
 
@@ -64,13 +66,13 @@
 - Produces a validated sales-list filter contract for `dateFrom`, `dateTo`, `status`, `origin`, `q`, `offset`, with legacy `date` compatibility and explicit all-date mode.
 - `SaleHistory` derives its filters/pagination from the URL; SalesManager's selected workspace and account context react to direct links and history navigation.
 
-- [ ] Test inclusive date ranges using real sales list queries with rows before, at and after both endpoints; test legacy `date`, invalid calendar dates, reversed range and ambiguous old/new fields.
-- [ ] Run focused tests and observe the expected single-date limitation before implementation.
-- [ ] Implement range validation and predicates over `businessDate`, retaining creation-descending default order and branch visibility. Default dates come from the branch timezone; all-date mode remains explicit.
-- [ ] Replace the single date field with From/To controls. Keep local incomplete input validation without silently widening results. Restore status/origin/search/offset and reset offset atomically on changes.
-- [ ] Integrate selectedTab `new`/`history` and existing account/table, replacing whole-URL resets. Preserve saved drafts, next customer behavior, detail return, pending-operation locks and catalogue cache.
-- [ ] Extend real component browser tests for direct history links, filter edits, reload, Back/Forward and detail open/close with an existing cart. Check range controls at mobile/tablet widths.
-- [ ] Run focused sales/POS regression tests and TypeScript; commit as `feat(sales): restore history filters and date ranges from URL`.
+- [x] Test inclusive date ranges using real sales list queries with rows before, at and after both endpoints; test legacy `date`, invalid calendar dates, reversed range and ambiguous old/new fields.
+- [x] Run focused tests and observe the expected single-date limitation before implementation.
+- [x] Implement range validation and predicates over `businessDate`, retaining creation-descending default order and branch visibility. Default dates come from the branch timezone; all-date mode remains explicit.
+- [x] Replace the single date field with From/To controls. Keep local incomplete input validation without silently widening results. Restore status/origin/search/offset and reset offset atomically on changes.
+- [x] Integrate selectedTab `new`/`history` and existing account/table, replacing whole-URL resets. Preserve saved drafts, next customer behavior, detail return, pending-operation locks and catalogue cache.
+- [x] Extend real component browser tests for direct history links, filter edits, reload, Back/Forward and detail open/close with an existing cart. Check range controls at mobile/tablet widths.
+- [x] Run focused sales/POS regression tests and TypeScript; commit as `feat(sales): restore history filters and date ranges from URL`.
 
 ### Task 3: Apply URL navigation to all existing tabs and their query filters
 
@@ -81,13 +83,13 @@
 - Produces URL-driven navigation/filter state in each listed screen, preserving existing IDs and API filters. Primary key is selectedTab; nested contexts use editorTab/workTab/stage.
 - Contextual editors use record UUID or record=new; a URL never creates or saves an entity.
 
-- [ ] Build a coverage table from every listed component's actual tab IDs, query filters and permission checks. Test direct-selected deferred panels, forbidden/unknown tabs and contextual record links before edits.
-- [ ] Run focused tests and capture missing restoration behavior.
-- [ ] Migrate primary tabs and their existing query filters atomically; initialize visited sets from decoded selection and handle history-driven changes. Retain shared operation state and all guards.
-- [ ] Migrate inventory detail and product/item/recipe editor tabs with authorized existing-record lookup, record=new semantics, correct close cleanup, and without a query change discarding edited fields. Persist separate paginations with distinct keys where required.
-- [ ] Cover custom navigation in PersonalWork and preparation board (including mobile stage). Respect fixed-view embeddings with controls hidden and preserve existing sale/recipe/order deep links.
-- [ ] Browser-test at least a lazy primary tab, a role-dependent tab, a contextual existing editor and the board's nested selection with reload and Back/Forward. Scan role=tab, Tabs usages and custom aria-pressed navigation again to confirm coverage.
-- [ ] Run focused tests, TypeScript and targeted lint; commit as `feat: restore workspace tabs and filters from URL`.
+- [x] Build a coverage table from every listed component's actual tab IDs, query filters and permission checks. Test direct-selected deferred panels, forbidden/unknown tabs and contextual record links before edits.
+- [x] Run focused tests and capture missing restoration behavior.
+- [x] Migrate primary tabs and their existing query filters atomically; initialize visited sets from decoded selection and handle history-driven changes. Retain shared operation state and all guards.
+- [x] Migrate inventory detail and product/item/recipe editor tabs with authorized existing-record lookup, record=new semantics, correct close cleanup, and without a query change discarding edited fields. Persist separate paginations with distinct keys where required.
+- [x] Cover custom navigation in PersonalWork and preparation board (including mobile stage). Respect fixed-view embeddings with controls hidden and preserve existing sale/recipe/order deep links.
+- [x] Browser-test at least a lazy primary tab, a role-dependent tab, a contextual existing editor and the board's nested selection with reload and Back/Forward. Scan role=tab, Tabs usages and custom aria-pressed navigation again to confirm coverage.
+- [x] Run focused tests, TypeScript and targeted lint; commit as `feat: restore workspace tabs and filters from URL`.
 
 ### Task 4: Consistent option and entity table ordering
 
@@ -99,13 +101,13 @@
 - Produces a native Select wrapper with default alphabetical text options, pinned placeholder/All/None, opt-out for numeric and semantic sequences, and unchanged native form/ref/disabled behavior.
 - Catalog list service accepts whitelisted sort and direction; existing positional API callers keep compatible defaults. Explicit `sort=manual` preserves sortOrder for categories/products.
 
-- [ ] Test accents/case/ñ, stable ties, non-mutating options, pinned sentinels, and complete-set sorting with more than one API page. Test invalid sort keys and direction cannot reach SQL identifiers.
-- [ ] Run focused tests and capture incorrect default/manual-first ordering.
-- [ ] Implement shared comparators and label sorting for native selects plus SearchCombobox, including remote results and optgroups. Migrate every native select owner and explicitly mark semantic/numeric exceptions.
-- [ ] Implement name-ascending service defaults before pagination with stable ID ties. Keep POS lookup's manual commercial order, but ensure autocomplete/reference requests explicitly use name order.
-- [ ] Add clickable sortable headers (`aria-sort`) and equivalent mobile ordering to master lists. Persist sort/direction in URL and reset paging; only show reordering handles and enable drag/drop in manual mode.
-- [ ] Audit other master/transaction lists: masters by name, histories by creation descending, existing operational priorities/expiry/sequence preserved. Add focused behavior checks where defaults change.
-- [ ] Run affected combobox/catalog/inventory/recipes tests, browser sorting check, TypeScript and lint; commit as `feat: order entity options and tables consistently`.
+- [x] Test accents/case/ñ, stable ties, non-mutating options, pinned sentinels, and complete-set sorting with more than one API page. Test invalid sort keys and direction cannot reach SQL identifiers.
+- [x] Run focused tests and capture incorrect default/manual-first ordering.
+- [x] Implement shared comparators and label sorting for native selects plus SearchCombobox, including remote results and optgroups. Migrate every native select owner and explicitly mark semantic/numeric exceptions.
+- [x] Implement name-ascending service defaults before pagination with stable ID ties. Keep POS lookup's manual commercial order, but ensure autocomplete/reference requests explicitly use name order.
+- [x] Add clickable sortable headers (`aria-sort`) and equivalent mobile ordering to master lists. Persist sort/direction in URL and reset paging; only show reordering handles and enable drag/drop in manual mode.
+- [x] Audit other master/transaction lists: masters by name, histories by creation descending, existing operational priorities/expiry/sequence preserved. Add focused behavior checks where defaults change.
+- [x] Run affected combobox/catalog/inventory/recipes tests, browser sorting check, TypeScript and lint; commit as `feat: order entity options and tables consistently`.
 
 ### Task 5: Administrable category photos and Gaseosas image
 
@@ -116,13 +118,13 @@
 - Media ownership distinguishes product/category, verifies uploader/current owner and deleting state, and cleanup checks all live references under lock.
 - Category editor reuses PhotoEditor with category labels and automatic fallback preview. Cancel does not publish a draft upload.
 
-- [ ] Extend real database tests for category image create/replace/reset, optimistic revisions, creator/owner authorization, reuse conflicts, reads by a second authorized actor, cleanup and concurrent binding.
-- [ ] Run focused tests and capture current missing category-image support.
-- [ ] Add the additive migration, validation and transactional binding. Keep existing product bindings compatible and protect both owner kinds in readPhoto/cleanPhotos.
-- [ ] Extend lookup metadata and photo precedence; reuse PhotoEditor and show effective category thumbnails. Existing cards retain default photos/colors unless overridden.
-- [ ] Locate a genuine existing gaseosa image from Kybo's catalog/materials, add/reuse it as the Gaseosas automatic fallback tied to stable identity. No food combo substitute and no generated replacement unless requested.
-- [ ] Test customized image wins, reset restores automatic photo, save/cancel semantics and Gaseosas fallback. Validate migration in isolated PGlite/Postgres fixtures only.
-- [ ] Run affected media/catalog/POS tests, TypeScript and lint; commit as `feat: manage category photos and show soda imagery`.
+- [x] Extend real database tests for category image create/replace/reset, optimistic revisions, creator/owner authorization, reuse conflicts, reads by a second authorized actor, cleanup and concurrent binding.
+- [x] Run focused tests and capture current missing category-image support.
+- [x] Add the additive migration, validation and transactional binding. Keep existing product bindings compatible and protect both owner kinds in readPhoto/cleanPhotos.
+- [x] Extend lookup metadata and photo precedence; reuse PhotoEditor and show effective category thumbnails. Existing cards retain default photos/colors unless overridden.
+- [x] Locate a genuine existing gaseosa image from Kybo's catalog/materials, add/reuse it as the Gaseosas automatic fallback tied to stable identity. No food combo substitute and no generated replacement unless requested.
+- [x] Test customized image wins, reset restores automatic photo, save/cancel semantics and Gaseosas fallback. Validate migration in isolated PGlite/Postgres fixtures only.
+- [x] Run affected media/catalog/POS tests, TypeScript and lint; commit as `feat: manage category photos and show soda imagery`.
 
 ### Task 6: Integration verification and reviewable delivery
 
@@ -130,7 +132,7 @@
 
 **Interfaces:** Consumes Tasks 1–5 and produces a tested branch/draft PR update, without merging production.
 
-- [ ] Run the whole Vitest suite once after integration, capture failures by name and distinguish environment/pre-existing issues from regressions. Run typecheck, targeted lint, Prettier check and production build using dummy isolated environment settings.
-- [ ] Perform one bounded mobile/tablet visual check of sales range, category photo editor and mobile sort. No live business mutations.
+- [x] Run the whole Vitest suite once after integration, capture failures by name and distinguish environment/pre-existing issues from regressions. Run typecheck, targeted lint, Prettier check and production build using dummy isolated environment settings.
+- [x] Perform one bounded mobile/tablet visual check of sales range, category photo editor and mobile sort. No live business mutations.
 - [ ] Obtain fresh whole-branch review against approved spec, plan, ledger and complete diff. Fix Critical/Important findings with regression tests and rerun affected checks.
 - [ ] Record scope, exact validation and any remaining limitation, commit scoped changes, and publish the exact branch through the existing draft PR or a successor if PR22 was merged meanwhile. Inspect preview deployment status and return its URL when ready.

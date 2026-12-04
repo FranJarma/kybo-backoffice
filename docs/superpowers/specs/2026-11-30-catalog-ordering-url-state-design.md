@@ -1,6 +1,6 @@
 # Fotos de categorías, orden de datos y navegación por URL
 
-Fecha: 2026-11-30. Estado: aprobado por Francisco: «Vamos con los cambios».
+Fecha: 2026-11-30. Estado: aprobado por Francisco: «Vamos con los cambios». Implementado en la rama de trabajo; revisión integral y publicación final pendientes; migración 0037 aplicada y verificada. Evidencia de integración: [verificación](../../verification-catalog-url-state.md).
 
 ## Objetivo
 
