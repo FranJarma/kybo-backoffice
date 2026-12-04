@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { branches, locations } from "@/db/branch-schema";
@@ -17,7 +18,7 @@ export async function GET(request: Request) {
       .where(
         and(eq(locations.branchId, ctx.branchId), isNull(locations.archivedAt)),
       )
-      .orderBy(locations.name);
+      .orderBy(nameOrderKeySql(locations.name), locations.id);
     return privateJson({ branch, locations: rows, role: ctx.role });
   } catch (error) {
     return errorResponse(error);

@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getJson, useOperation } from "@/components/inventory/shared";
@@ -80,7 +81,7 @@ export function ProductPreparationTab({
         <>
           <label className="block text-sm font-medium">
             <FieldCaption optional>Estación de preparación</FieldCaption>
-            <select
+            <Select
               className="form-control mt-2"
               value={stationId}
               disabled={operation.locked}
@@ -98,7 +99,7 @@ export function ProductPreparationTab({
                     {s.archived ? " (archivada)" : ""}
                   </option>
                 ))}
-            </select>
+            </Select>
           </label>
           <p className="rounded-lg bg-surface p-4 text-sm">
             {location

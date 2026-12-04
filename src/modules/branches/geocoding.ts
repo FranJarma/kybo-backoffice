@@ -1,3 +1,4 @@
+import { sortByName } from "@/lib/name-order";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
@@ -42,48 +43,47 @@ export function photonAddresses(raw: unknown): GeocodedAddress[] {
       502,
     );
   const seen = new Set<string>();
-  return body.data.features
-    .flatMap((value) => {
-      const result = candidate.safeParse(value);
-      if (
-        !result.success ||
-        result.data.properties.countrycode.toUpperCase() !== "AR"
-      )
-        return [];
-      const { geometry, properties: p } = result.data;
-      const name = p.street
-        ? [p.street, p.housenumber].filter(Boolean).join(" ")
-        : p.name;
-      if (!name) return [];
-      const description = [
-        p.city ?? p.locality,
-        p.county,
-        p.state,
-        p.country ?? "Argentina",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const address = `${name}, ${[p.city ?? p.locality, p.state, p.country ?? "Argentina"].filter(Boolean).join(", ")}`;
-      const [longitude, latitude] = geometry.coordinates;
-      const id = createHash("sha256")
-        .update(JSON.stringify([address, latitude, longitude]))
-        .digest("hex")
-        .slice(0, 20);
-      if (seen.has(id)) return [];
-      seen.add(id);
-      return [
-        {
-          id,
-          name,
-          description,
-          address,
-          latitude,
-          longitude,
-          source: "photon" as const,
-        },
-      ];
-    })
-    .slice(0, 6);
+  const candidates = body.data.features.flatMap((value) => {
+    const result = candidate.safeParse(value);
+    if (
+      !result.success ||
+      result.data.properties.countrycode.toUpperCase() !== "AR"
+    )
+      return [];
+    const { geometry, properties: p } = result.data;
+    const name = p.street
+      ? [p.street, p.housenumber].filter(Boolean).join(" ")
+      : p.name;
+    if (!name) return [];
+    const description = [
+      p.city ?? p.locality,
+      p.county,
+      p.state,
+      p.country ?? "Argentina",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const address = `${name}, ${[p.city ?? p.locality, p.state, p.country ?? "Argentina"].filter(Boolean).join(", ")}`;
+    const [longitude, latitude] = geometry.coordinates;
+    const id = createHash("sha256")
+      .update(JSON.stringify([address, latitude, longitude]))
+      .digest("hex")
+      .slice(0, 20);
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [
+      {
+        id,
+        name,
+        description,
+        address,
+        latitude,
+        longitude,
+        source: "photon" as const,
+      },
+    ];
+  });
+  return sortByName(candidates).slice(0, 6);
 }
 
 async function requestPhoton(query: string): Promise<unknown> {

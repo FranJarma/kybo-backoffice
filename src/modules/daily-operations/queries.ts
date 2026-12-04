@@ -1,4 +1,5 @@
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { nameOrderKeySql } from "@/db/name-order";
+import { and, eq, isNull, or } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import type { Actor } from "@/lib/access";
@@ -32,7 +33,7 @@ export async function readStock(
     .select({ id: locations.id, name: locations.name })
     .from(locations)
     .where(and(eq(locations.branchId, branchId), isNull(locations.archivedAt)))
-    .orderBy(asc(locations.name));
+    .orderBy(nameOrderKeySql(locations.name), locations.id);
   const catalog = await tx
     .select({
       id: items.id,
@@ -42,7 +43,7 @@ export async function readStock(
     })
     .from(items)
     .where(eq(items.stockTracked, true))
-    .orderBy(asc(items.name));
+    .orderBy(nameOrderKeySql(items.name), items.id);
   const rows = await tx
     .select({ lot: inventoryLots, balance: lotLocationBalances })
     .from(lotLocationBalances)
@@ -133,11 +134,12 @@ export async function getDailyOperationSnapshot(
       const locs = await tx
         .select({ id: locations.id, name: locations.name })
         .from(locations)
-        .where(eq(locations.branchId, ctx.branchId));
+        .where(eq(locations.branchId, ctx.branchId))
+        .orderBy(nameOrderKeySql(locations.name), locations.id);
       const people =
         ctx.role !== "staff"
           ? await tx
-              .selectDistinct({ id: user.id, name: user.name })
+              .select({ id: user.id, name: user.name })
               .from(user)
               .innerJoin(operationalUsers, eq(operationalUsers.userId, user.id))
               .leftJoin(
@@ -157,6 +159,8 @@ export async function getDailyOperationSnapshot(
                   ),
                 ),
               )
+              .groupBy(user.id, user.name)
+              .orderBy(nameOrderKeySql(user.name), user.id)
           : [];
       const records = await tx
         .select({ task: tasks, name: user.name })

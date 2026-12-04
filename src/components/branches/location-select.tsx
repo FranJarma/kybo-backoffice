@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { FieldCaption } from "@/components/ui/field-caption";
@@ -41,7 +42,7 @@ export function LocationSelect({
       <label htmlFor={id} className="text-sm font-semibold">
         <FieldCaption required>{label}</FieldCaption>
       </label>
-      <select
+      <Select
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -55,7 +56,7 @@ export function LocationSelect({
             {location.name}
           </option>
         ))}
-      </select>
+      </Select>
       {error && (
         <OperationAlert
           eventKey={errorAttempt}

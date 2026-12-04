@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -90,7 +91,7 @@ function MethodChoice({
   if (split) {
     return (
       <Control label={`Medio de pago ${position}`} required>
-        <select
+        <Select
           className={selectClass}
           value={methodId ?? ""}
           required
@@ -102,7 +103,7 @@ function MethodChoice({
               {method.name}
             </option>
           ))}
-        </select>
+        </Select>
       </Control>
     );
   }
@@ -553,7 +554,7 @@ export function PaymentDialog({
                     <div className="pos-payment-choice">
                       {delivery && (
                         <Control label={`Cobrado por ${position}`} required>
-                          <select
+                          <Select
                             required
                             className={selectClass}
                             value={row.collector}
@@ -567,7 +568,7 @@ export function PaymentDialog({
                           >
                             <option value="local">Kybo · cobro directo</option>
                             <option value="platform">La plataforma</option>
-                          </select>
+                          </Select>
                         </Control>
                       )}
                       {row.collector === "local" && (

@@ -1,7 +1,8 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { requireOperationalContext } from "../branches/context";
 import { locations } from "@/db/branch-schema";
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import { requireCatalogAccess, type Actor } from "@/lib/access";
 import { products } from "@/db/business-schema";
@@ -54,7 +55,10 @@ export function createPreparationSettings(db: AppDb) {
             .select()
             .from(preparationStations)
             .where(eq(preparationStations.branchId, ctx.branchId))
-            .orderBy(asc(preparationStations.name));
+            .orderBy(
+              nameOrderKeySql(preparationStations.name),
+              preparationStations.id,
+            );
           const where = and(
             input.productId ? eq(products.id, input.productId) : undefined,
             input.includeArchived ? undefined : isNull(products.archivedAt),
@@ -84,7 +88,7 @@ export function createPreparationSettings(db: AppDb) {
               ),
             )
             .where(where)
-            .orderBy(asc(products.name), asc(products.id))
+            .orderBy(nameOrderKeySql(products.name), products.id)
             .limit(30)
             .offset(input.offset);
           return {
@@ -97,7 +101,7 @@ export function createPreparationSettings(db: AppDb) {
                   isNull(locations.archivedAt),
                 ),
               )
-              .orderBy(locations.name),
+              .orderBy(nameOrderKeySql(locations.name), locations.id),
             stations: stations.map(stationView),
             products: rows.map(({ archivedAt, ...p }) => ({
               ...p,

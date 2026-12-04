@@ -1,4 +1,8 @@
 "use client";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { workspaceRecord } from "@/lib/workspace-query";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum, queryInteger } from "@/lib/query-state";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { FieldCaption } from "@/components/ui/field-caption";
 import { OperationAlert } from "@/components/ui/operation-alert";
@@ -60,14 +64,19 @@ import styles from "./production.module.css";
 export function ProductionManager({
   actorId,
   timeZone,
-  initialRecipe = "",
 }: {
   actorId: string;
   timeZone: string;
-  initialRecipe?: string;
 }) {
-  const [mode, setMode] = useState("plan");
-  const [creating, setCreating] = useState(!!initialRecipe);
+  const [requestedMode, setMode] = useQueryState(
+    "selectedTab",
+    queryEnum<string>(["plan", "record", "history"], "plan"),
+  );
+  const { query, updateQuery } = useUrlQuery();
+  const requestedRecipe = workspaceRecord(query.get("recipe"));
+  const urlRecipe =
+    requestedRecipe && requestedRecipe !== "new" ? requestedRecipe : "";
+  const [creating, setCreating] = useState(false);
   const [planRecipe, setPlanRecipe] = useState<RecipeDetail | null>(null);
   const [recordRecipe, setRecordRecipe] = useState<RecipeDetail | null>(null);
   const [planRecipeReady, setPlanRecipeReady] = useState(false);
@@ -80,24 +89,41 @@ export function ProductionManager({
     rows: BatchSummary[];
     total: number;
   }>({ rows: [], total: 0 });
-  const [historyOffset, setHistoryOffset] = useState(0);
-  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyOffset, setHistoryOffset] = useQueryState(
+    "batchOffset",
+    queryInteger(0, 1000000),
+  );
+  const [historyReading, setHistoryLoading] = useState(true);
+  const [settledHistoryOffset, setSettledHistoryOffset] = useState(-1);
+  const historyLoading =
+    historyReading || historyOffset !== settledHistoryOffset;
   const [historyError, setHistoryError, historyErrorAttempt] =
     useErrorFeedback();
   const [batch, setBatch] = useState<BatchDetail | null>(null);
   const [batchLoading, setBatchLoading] = useState(false);
-  const onSaved = useCallback((result: unknown) => {
-    setSaved(result as BatchDetail);
-    setHistoryOffset(0);
-    setRefresh((n) => n + 1);
-    setHistoryRefresh((n) => n + 1);
-  }, []);
+  const onSaved = useCallback(
+    (result: unknown) => {
+      setSaved(result as BatchDetail);
+      setHistoryOffset(0);
+      setRefresh((n) => n + 1);
+      setHistoryRefresh((n) => n + 1);
+    },
+    [setHistoryOffset],
+  );
   const operation = useOperation<ProductionOperation>(
     actorId,
     "production",
     onSaved,
   );
   const locked = operation.locked || orderBusy;
+  const mode = useGuardedSelection(requestedMode, locked);
+  const initialRecipe = useGuardedSelection(urlRecipe, locked);
+  const [loadedPlanContext, setLoadedPlanContext] = useState(initialRecipe);
+  if (loadedPlanContext !== initialRecipe) {
+    setLoadedPlanContext(initialRecipe);
+    setPlanRecipe(null);
+    setPlanRecipeReady(false);
+  }
   useEffect(() => {
     if (mode !== "history") return;
     let live = true;
@@ -114,7 +140,10 @@ export function ProductionManager({
         if (live) setHistoryError(error.message);
       })
       .finally(() => {
-        if (live) setHistoryLoading(false);
+        if (live) {
+          setSettledHistoryOffset(historyOffset);
+          setHistoryLoading(false);
+        }
       });
     return () => {
       live = false;
@@ -216,12 +245,26 @@ export function ProductionManager({
             recipe={planRecipe}
             timeZone={timeZone}
             canManage
-            planningOpen={creating}
+            planningOpen={creating || !!initialRecipe}
             preparationReady={planRecipeReady}
-            onPlanningClose={() => setCreating(false)}
+            onPlanningClose={() => {
+              setCreating(false);
+              setPlanRecipe(null);
+              setPlanRecipeReady(false);
+              if (
+                (new URLSearchParams(location.search).get("recipe") ?? "") ===
+                initialRecipe
+              )
+                updateQuery({ recipe: null });
+            }}
             planningPicker={
               <PreparationPicker
-                initialRecipe={planRecipe?.id ?? initialRecipe}
+                key={initialRecipe}
+                initialRecipe={initialRecipe}
+                onSelect={(recipeId) => {
+                  if (!recipeId) setCreating(true);
+                  updateQuery({ recipe: recipeId || null });
+                }}
                 onChange={setPlanRecipe}
                 onReadyChange={setPlanRecipeReady}
                 disabled={locked}

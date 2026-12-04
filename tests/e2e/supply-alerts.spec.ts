@@ -118,10 +118,16 @@ for (const width of [600, 768, 1024])
       .getByRole("button", { name: "Configurar este insumo", exact: true })
       .click();
     await expect(
-      page.getByLabel("Consumo diario estimado (unid.)", { exact: true }),
+      page.getByRole("textbox", {
+        name: "Consumo diario estimado (unid.)",
+        exact: true,
+      }),
     ).toHaveValue("150");
     await page
-      .getByLabel("Reponer para cubrir (días)", { exact: true })
+      .getByRole("spinbutton", {
+        name: "Reponer para cubrir (días)",
+        exact: true,
+      })
       .fill("10");
     await page
       .getByRole("button", { name: "Guardar configuración", exact: true })
@@ -131,7 +137,10 @@ for (const width of [600, 768, 1024])
     );
     expect(sent).toHaveLength(0);
     await page
-      .getByLabel("Reponer para cubrir (días)", { exact: true })
+      .getByRole("spinbutton", {
+        name: "Reponer para cubrir (días)",
+        exact: true,
+      })
       .fill("17");
     await page.screenshot({
       path: `.next-e2e/supply-edit-${width}.png`,

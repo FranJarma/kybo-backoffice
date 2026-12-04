@@ -61,6 +61,9 @@ beforeAll(async () => {
   await ctx.client.exec(
     await readFile("drizzle/0009_product_catalog.sql", "utf8"),
   );
+  await ctx.client.exec(
+    await readFile("drizzle/0037_category_photos.sql", "utf8"),
+  );
   await ctx.db
     .insert(user)
     .values({ id: actor.id, name: "Test", email: "catalog@example.test" });

@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { useCallback, useEffect, useState } from "react";
@@ -424,7 +425,8 @@ export function TablesManager({
               </Control>
               <div className="grid grid-cols-2 gap-4">
                 <Control label="Columna" required>
-                  <select
+                  <Select
+                    optionOrder="preserve"
                     required
                     className={selectClass}
                     value={draft.x}
@@ -437,10 +439,11 @@ export function TablesManager({
                         {i + 1}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Control>
                 <Control label="Fila" required>
-                  <select
+                  <Select
+                    optionOrder="preserve"
                     required
                     className={selectClass}
                     value={draft.y}
@@ -453,7 +456,7 @@ export function TablesManager({
                         {i + 1}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </Control>
               </div>
             </fieldset>

@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 import { Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { SalesManager } from "../../src/components/sales/sales-manager";
@@ -24,10 +25,12 @@ createRoot(root).render(
         (window.posProfile.phases[phase] ?? 0) + 1;
     }}
   >
-    <SalesManager
-      actorId="surface-cashier"
-      branchId="10000000-0000-4000-8000-000000000001"
-      role="admin"
-    />
+    <QueryStateProvider>
+      <SalesManager
+        actorId="surface-cashier"
+        branchId="10000000-0000-4000-8000-000000000001"
+        role="admin"
+      />
+    </QueryStateProvider>
   </Profiler>,
 );

@@ -1,4 +1,21 @@
 "use client";
+import {
+  DraftFields,
+  DraftMemory,
+  useDraftField,
+} from "@/components/ui/draft-memory";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { workspaceRecord } from "@/lib/workspace-query";
+import {
+  SortHeader,
+  SortControls,
+  useListOrder,
+  ariaSort,
+} from "@/components/ui/list-sort";
+import { recipeSortKeys } from "@/lib/list-order";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryInteger, queryEnum, queryString } from "@/lib/query-state";
+import { Select } from "@/components/ui/select";
 import { PreparationFields, emptyPreparation } from "./preparation-fields";
 import { FieldCaption } from "@/components/ui/field-caption";
 import { recipeSection } from "@/modules/catalog/item-classes";
@@ -10,6 +27,7 @@ import { paths } from "@/lib/navigation";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useId,
   useState,
@@ -66,40 +84,166 @@ import type {
   CostResult,
 } from "@/modules/recipes/types";
 
+const pageOffset = queryInteger(0, 1000000);
+const directoryKind = queryEnum(["product", "preparation"], "product");
+function recipeEditorKey(
+  record: string | null,
+  configurable: boolean,
+  kind: RecipeKind,
+) {
+  return record
+    ? [record, configurable, record === "new" ? kind : ""].join(":")
+    : null;
+}
+function requestedEditorKey(query: Pick<URLSearchParams, "get">) {
+  return recipeEditorKey(
+    workspaceRecord(query.get("record")),
+    query.get("recipeMode") === "configurable",
+    directoryKind.parse(query.get("selectedTab")),
+  );
+}
 export function RecipesManager({ actorId }: { actorId: string }) {
-  const [kind, setKind] = useState<RecipeKind>("product"),
-    [search, setSearch] = useState(""),
-    [offset, setOffset] = useState(0);
-  const [list, setList] = useState<RecipeList>({ rows: [], total: 0 }),
-    [selectedId, setSelectedId] = useState<string | null>(null);
+  const { query, updateQuery } = useUrlQuery();
+  const kind = directoryKind.parse(query.get("selectedTab"));
+  const record = workspaceRecord(query.get("record"));
+  const configurable = query.get("recipeMode") === "configurable";
+  const [search, setSearch, flushSearch] = useQuerySearch("q", "offset");
+  const [offset, setOffset] = useQueryState("offset", pageOffset);
+  const sortKeys = recipeSortKeys(kind);
+  const ordering = useListOrder(sortKeys);
+  const { sort, direction } = ordering;
+  const labels: Record<string, string> = {
+    name: "Nombre",
+    priceCounter: "Mostrador",
+    yieldQuantity: "Rendimiento",
+  };
+  const [list, setList] = useState<RecipeList>({ rows: [], total: 0 });
+  const requestedRecipe = workspaceRecord(query.get("recipe"));
+  const selectedId =
+    (requestedRecipe === "new" ? null : requestedRecipe) ??
+    (list.rows[0]?.kind === kind ? list.rows[0]?.id : null);
   const [detail, setDetail] = useState<RecipeDetail | null>(null),
-    [version, setVersion] = useState(""),
+    [version, setVersion] = useQueryState("version", queryString()),
     [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true),
     [detailLoading, setDetailLoading] = useState(false),
     [error, setError, errorAttempt] = useErrorFeedback();
   const [editor, setEditor] = useState<{
       recipe?: RecipeDetail;
+      kind: RecipeKind;
       configurable?: boolean;
     } | null>(null),
     [success, setSuccess] = useState("");
-  const onSaved = useCallback((result: unknown) => {
-    const recipe = result as RecipeDetail;
-    setEditor(null);
-    setKind(recipe.kind);
-    setSearch("");
-    setOffset(0);
-    setSelectedId(recipe.id);
-    setVersion("");
+  const [drafts] = useState(() => new DraftMemory());
+  const scope = editor
+    ? `${editor.recipe?.id ?? "new"}:${editor.recipe?.versionId ?? "new"}:${editor.kind}:${!!editor.configurable || editor.recipe?.compositionModel === "configurable"}`
+    : "";
+  const onSaved = useCallback(() => {
     setRefresh((n) => n + 1);
     setSuccess(
       "Receta guardada. Las producciones anteriores conservan su versión.",
     );
   }, []);
   const operation = useOperation<RecipeInput>(actorId, "recipe", onSaved);
+  const [contextFailure, setContextFailure] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const editorKey = useRef<string | null>(null);
+  const contextKey = requestedEditorKey(query);
+  const closeEditor = () => {
+    drafts.forget(scope);
+    editorKey.current = null;
+    setEditor(null);
+    updateQuery({ record: null, editorTab: null, recipeMode: null });
+  };
+  function openEditor(options: {
+    recipe?: RecipeDetail;
+    configurable?: boolean;
+  }) {
+    const id = options.recipe?.id ?? "new";
+    editorKey.current = recipeEditorKey(id, !!options.configurable, kind);
+    setEditor({ ...options, kind: options.recipe?.kind ?? kind });
+    updateQuery({
+      record: id,
+      editorTab: null,
+      recipeMode: options.configurable ? "configurable" : null,
+    });
+  }
+  const restoreNew = useEffectEvent((configurable: boolean) =>
+    setEditor({ kind, configurable: kind === "product" && configurable }),
+  );
+  useEffect(() => {
+    if (operation.locked || editorKey.current === contextKey) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      editorKey.current = null;
+      setContextFailure(null);
+      setEditor(null);
+      if (!record) {
+        editorKey.current = null;
+        return;
+      }
+      if (record === "new") {
+        editorKey.current = contextKey;
+        restoreNew(configurable);
+        return;
+      }
+      try {
+        const recipe = await getJson<RecipeDetail>(
+          "/api/recipes/" + record,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        if (recipe.archived) throw new Error("La receta está archivada.");
+        editorKey.current = contextKey;
+        setEditor({
+          recipe,
+          kind: recipe.kind,
+          configurable: recipe.kind === "product" && configurable,
+        });
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setContextFailure({
+            key: contextKey!,
+            message:
+              error instanceof Error
+                ? error.message
+                : "No pudimos cargar la receta.",
+          });
+      }
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [record, contextKey, configurable, operation.locked, refresh]);
+  const editorError =
+    contextFailure?.key === contextKey ? contextFailure?.message : "";
   const publish = (input: RecipeInput) => {
     setSuccess("");
-    operation.submit("/api/recipes", input);
+    const submittedEditor = editorKey.current;
+    operation.submit("/api/recipes", input, (result) => {
+      drafts.forget(scope);
+      if (
+        requestedEditorKey(new URLSearchParams(window.location.search)) !==
+        submittedEditor
+      )
+        return;
+      const recipe = result as RecipeDetail;
+      editorKey.current = null;
+      setEditor(null);
+      updateQuery({
+        record: null,
+        editorTab: null,
+        recipeMode: null,
+        selectedTab: recipe.kind === "product" ? null : recipe.kind,
+        q: null,
+        offset: null,
+        recipe: recipe.id,
+        version: null,
+      });
+    });
   };
   useEffect(() => {
     let live = true;
@@ -108,12 +252,11 @@ export function RecipesManager({ actorId }: { actorId: string }) {
         setLoading(true);
         setError("");
         getJson<RecipeList>(
-          `/api/recipes?kind=${kind}&q=${encodeURIComponent(search)}&offset=${offset}`,
+          `/api/recipes?kind=${kind}&q=${encodeURIComponent(search)}&offset=${offset}&sort=${sort}&direction=${direction}`,
         )
           .then((data) => {
             if (live) {
               setList(data);
-              setSelectedId((id) => id ?? data.rows[0]?.id ?? null);
             }
           })
           .catch((e) => {
@@ -129,7 +272,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [kind, search, offset, refresh, setError]);
+  }, [kind, search, offset, sort, direction, refresh, setError]);
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
@@ -140,7 +283,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
       }
       setDetailLoading(true);
       getJson<RecipeDetail>(
-        `/api/recipes/${selectedId}${version ? `?version=${version}` : ""}`,
+        `/api/recipes/${selectedId}${version ? `?version=${encodeURIComponent(version)}` : ""}`,
       )
         .then((data) => {
           if (live) setDetail(data);
@@ -164,8 +307,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
     }
     setDetail(null);
     setDetailLoading(true);
-    setSelectedId(id);
-    setVersion("");
+    updateQuery({ recipe: id, version: null });
     setError("");
   };
   return (
@@ -184,7 +326,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           {kind === "product" && (
             <Button
               variant="outline"
-              onClick={() => setEditor({ configurable: true })}
+              onClick={() => openEditor({ configurable: true })}
             >
               Nueva receta configurable
             </Button>
@@ -194,7 +336,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
               <Button
                 variant="outline"
                 onClick={() =>
-                  setEditor({ recipe: detail, configurable: true })
+                  openEditor({ recipe: detail, configurable: true })
                 }
               >
                 Convertir a modificadores
@@ -207,7 +349,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
             disabled={operation.locked}
             onClick={() => {
               setSuccess("");
-              setEditor({});
+              openEditor({});
             }}
           >
             <Plus />
@@ -232,12 +374,13 @@ export function RecipesManager({ actorId }: { actorId: string }) {
             disabled={operation.locked}
             className={`min-h-12 border-b-2 px-4 text-sm font-semibold ${kind === value ? "border-blue text-blue" : "border-transparent text-muted hover:text-blue"}`}
             onClick={() => {
-              setKind(value);
-              setSearch("");
-              setOffset(0);
-              setSelectedId(null);
+              updateQuery({
+                selectedTab: value === "product" ? null : value,
+                offset: null,
+                recipe: null,
+                version: null,
+              });
               setDetail(null);
-              setVersion("");
             }}
           >
             {label}
@@ -246,7 +389,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
       </div>
       <OperationAlert message={success} title="Receta publicada" />
       <OperationAlert
-        message={error || (!editor ? operation.error : "")}
+        message={editorError || error || (!editor ? operation.error : "")}
         eventKey={error ? errorAttempt : operation.errorAttempt}
         title={
           error
@@ -255,7 +398,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
         }
         tone="error"
       />
-      {(error || operation.error) && (
+      {(editorError || error || operation.error) && (
         <div className="mb-4">
           {operation.uncertain ? (
             <Button
@@ -266,7 +409,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
             >
               Reintentar mismo envío
             </Button>
-          ) : error ? (
+          ) : editorError || error ? (
             <Button
               variant="outline"
               className="ml-2"
@@ -277,7 +420,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           ) : null}
         </div>
       )}
-      <div className="mb-4 flex items-center justify-between gap-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
         <div className="relative w-full max-w-sm">
           <Search className="absolute left-3 top-3.5 size-4 text-muted" />
           <Input
@@ -286,12 +429,16 @@ export function RecipesManager({ actorId }: { actorId: string }) {
             aria-label="Buscar receta"
             placeholder="Buscar receta…"
             value={search}
+            onBlur={flushSearch}
             onChange={(e) => {
               setSearch(e.target.value);
-              setOffset(0);
             }}
           />
         </div>
+        <SortControls
+          {...ordering}
+          columns={sortKeys.map((key) => ({ key, label: labels[key] }))}
+        />
         <span className="shrink-0 text-xs text-muted">
           {list.total} recetas
         </span>
@@ -322,7 +469,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
               <Button
                 variant="outline"
                 disabled={operation.locked}
-                onClick={() => setEditor({})}
+                onClick={() => openEditor({})}
               >
                 Crear receta
               </Button>
@@ -391,14 +538,27 @@ export function RecipesManager({ actorId }: { actorId: string }) {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>
-                        {kind === "product" ? "Producto" : "Preparación"}
+                      <TableHead aria-sort={ariaSort("name", ordering)}>
+                        <SortHeader
+                          {...ordering}
+                          column="name"
+                          label={
+                            kind === "product" ? "Producto" : "Preparación"
+                          }
+                        />
                       </TableHead>
                       <TableHead className="text-right">
                         Costo por unidad
                       </TableHead>
-                      <TableHead className="text-right">
-                        {kind === "product" ? "Mostrador" : "Rendimiento"}
+                      <TableHead
+                        className="text-right"
+                        aria-sort={ariaSort(sortKeys[1], ordering)}
+                      >
+                        <SortHeader
+                          {...ordering}
+                          column={sortKeys[1]}
+                          label={labels[sortKeys[1]]}
+                        />
                       </TableHead>
                     </TableRow>
                   </TableHeader>
@@ -486,7 +646,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           <RecipePanel
             key={detail.versionId}
             recipe={detail}
-            onEdit={() => setEditor({ recipe: detail })}
+            onEdit={() => openEditor({ recipe: detail })}
             onVersion={(v) => {
               setDetail(null);
               setDetailLoading(true);
@@ -506,7 +666,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
       <Dialog
         open={!!editor}
         onOpenChange={(open) => {
-          if (!open && !operation.locked) setEditor(null);
+          if (!open && !operation.locked) closeEditor();
         }}
       >
         <DialogContent
@@ -518,36 +678,39 @@ export function RecipesManager({ actorId }: { actorId: string }) {
               {editor?.recipe ? "Editar receta" : "Nueva receta"}
             </DialogTitle>
             <DialogDescription>
-              {kind === "product"
+              {editor?.kind === "product"
                 ? "Ingredientes para una unidad de venta."
                 : "Ingredientes y rendimiento de una receta base."}{" "}
               Los cambios quedan guardados por versión.
             </DialogDescription>
           </DialogHeader>
-          {editor &&
-            (editor.configurable ||
-            editor.recipe?.compositionModel === "configurable" ? (
-              <ModifierRecipeEditor
-                initial={editor.recipe}
-                onSave={publish}
-                onCancel={() => setEditor(null)}
-                disabled={operation.locked}
-                error={operation.error}
-                errorAttempt={operation.errorAttempt}
-              />
-            ) : (
-              <RecipeEditor
-                key={editor.recipe?.versionId ?? kind}
-                kind={kind}
-                initial={editor.recipe}
-                disabled={operation.locked}
-                error={operation.error}
-                errorAttempt={operation.errorAttempt}
-                retry={operation.uncertain ? operation.retry : undefined}
-                onCancel={() => setEditor(null)}
-                onSave={publish}
-              />
-            ))}
+          <DraftFields.Provider value={editor ? drafts.fields(scope) : null}>
+            {editor &&
+              (editor.configurable ||
+              editor.recipe?.compositionModel === "configurable" ? (
+                <ModifierRecipeEditor
+                  key={editor.recipe?.versionId ?? editor.kind}
+                  initial={editor.recipe}
+                  onSave={publish}
+                  onCancel={closeEditor}
+                  disabled={operation.locked}
+                  error={operation.error}
+                  errorAttempt={operation.errorAttempt}
+                />
+              ) : (
+                <RecipeEditor
+                  key={editor.recipe?.versionId ?? editor.kind}
+                  kind={editor.kind}
+                  initial={editor.recipe}
+                  disabled={operation.locked}
+                  error={operation.error}
+                  errorAttempt={operation.errorAttempt}
+                  retry={operation.uncertain ? operation.retry : undefined}
+                  onCancel={closeEditor}
+                  onSave={publish}
+                />
+              ))}
+          </DraftFields.Provider>
         </DialogContent>
       </Dialog>
     </div>
@@ -681,7 +844,8 @@ function RecipePanel({
                       Opcional
                     </span>
                   )}
-                  <select
+                  <Select
+                    optionOrder="preserve"
                     aria-label={`Alternativa ${i + 1}`}
                     className="form-control min-w-0 flex-1"
                     disabled={old}
@@ -696,7 +860,7 @@ function RecipePanel({
                         {o.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
             </div>
@@ -854,14 +1018,22 @@ export function RecipeEditor({
   onCancel: () => void;
   onSave: (data: RecipeInput) => void;
 }) {
-  const [preparation, setPreparation] = useState(
+  const [preparation, setPreparation] = useDraftField(
+    "preparation",
     initial?.preparation ?? emptyPreparation,
   );
   const tabsId = useId();
-  const [localView, setLocalView] = useState<RecipeEditorView>("recipe");
+  const [localView, setLocalView] = useQueryState(
+    "editorTab",
+    queryEnum(["recipe", "cost", "preparation"], "recipe"),
+  );
   const activeView = view ?? localView;
-  const [targetId, setTargetId] = useState(initial?.targetId ?? ""),
-    [target, setTarget] = useState<CatalogRow | undefined>(
+  const [targetId, setTargetId] = useDraftField(
+      "targetId",
+      initial?.targetId ?? "",
+    ),
+    [target, setTarget] = useDraftField<CatalogRow | undefined>(
+      "target",
       initial
         ? {
             id: initial.targetId,
@@ -872,11 +1044,12 @@ export function RecipeEditor({
           }
         : undefined,
     );
-  const [yieldQuantity, setYield] = useState(
+  const [yieldQuantity, setYield] = useDraftField(
+      "yieldQuantity",
       initial ? inputDecimal(initial.yieldQuantity) : "1",
     ),
-    [notes, setNotes] = useState(initial?.notes ?? "");
-  const [lines, setLines] = useState<LineDraft[]>(() =>
+    [notes, setNotes] = useDraftField("notes", initial?.notes ?? "");
+  const [lines, setLines] = useDraftField<LineDraft[]>("lines", () =>
     initial
       ? initial.lines.map((l) => ({
           key: l.id,
@@ -1011,6 +1184,7 @@ export function RecipeEditor({
             <SearchSelect
               entity={kind === "product" ? "products" : "items"}
               label={kind === "product" ? "Producto" : "Preparado a ingresar"}
+              itemScope={kind === "preparation" ? "stock" : ""}
               filter={
                 kind === "preparation"
                   ? (row) => row.stockTracked !== false

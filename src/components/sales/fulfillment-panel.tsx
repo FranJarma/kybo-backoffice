@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { FieldCaption } from "@/components/ui/field-caption";
 import { OperationAlert } from "@/components/ui/operation-alert";
@@ -495,7 +496,8 @@ function ReturnRow({
         <fieldset disabled={disabled} className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">
             <FieldCaption required>Lote entregado</FieldCaption>
-            <select
+            <Select
+              optionOrder="preserve"
               required
               value={lot}
               onChange={(e) => setLot(e.target.value)}
@@ -508,7 +510,7 @@ function ReturnRow({
                   {quantity(l.quantity)} unidades base
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <LocationSelect value={location} onChange={setLocation} />
           <label className="text-sm">

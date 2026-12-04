@@ -1,4 +1,5 @@
-import { and, eq, isNull, asc } from "drizzle-orm";
+import { nameOrderKeySql } from "@/db/name-order";
+import { and, eq, isNull } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import type { Actor } from "@/lib/access";
@@ -146,15 +147,13 @@ export async function applyProductSetup(
           "Ya existe un artículo con ese código. Elegí el artículo existente o usá otro nombre.",
         );
       itemId = created.id;
-      await tx
-        .insert(auditEvents)
-        .values({
-          actorId: actor.id,
-          entity: "items",
-          recordId: itemId,
-          action: "create",
-          after: created,
-        });
+      await tx.insert(auditEvents).values({
+        actorId: actor.id,
+        entity: "items",
+        recordId: itemId,
+        action: "create",
+        after: created,
+      });
     }
     if (
       !physical ||
@@ -167,16 +166,14 @@ export async function applyProductSetup(
         quantity: input.quantity!,
         expectedVersion: input.expectedVersion,
       });
-      await tx
-        .insert(auditEvents)
-        .values({
-          actorId: actor.id,
-          entity: "product-fulfillment",
-          recordId: productId,
-          action: "publish",
-          before: physical?.version ?? null,
-          after: version,
-        });
+      await tx.insert(auditEvents).values({
+        actorId: actor.id,
+        entity: "product-fulfillment",
+        recordId: productId,
+        action: "publish",
+        before: physical?.version ?? null,
+        after: version,
+      });
     }
   } else if (input.mode === "recipe") {
     const [physical] = await tx
@@ -240,16 +237,14 @@ export async function applyProductSetup(
           set: { stationId: station.id, revision: (route?.revision ?? 0) + 1 },
         })
         .returning();
-      await tx
-        .insert(auditEvents)
-        .values({
-          actorId: actor.id,
-          entity: "preparation-routes",
-          recordId: productId,
-          action: "route",
-          before: route ?? null,
-          after,
-        });
+      await tx.insert(auditEvents).values({
+        actorId: actor.id,
+        entity: "preparation-routes",
+        recordId: productId,
+        action: "route",
+        before: route ?? null,
+        after,
+      });
     }
   }
   if (
@@ -270,16 +265,14 @@ export async function applyProductSetup(
         set: values,
       })
       .returning();
-    await tx
-      .insert(auditEvents)
-      .values({
-        actorId: actor.id,
-        entity: "branch-products",
-        recordId: productId,
-        action: "update",
-        before: current ?? null,
-        after,
-      });
+    await tx.insert(auditEvents).values({
+      actorId: actor.id,
+      entity: "branch-products",
+      recordId: productId,
+      action: "update",
+      before: current ?? null,
+      after,
+    });
   }
 }
 export async function productSetupOptions(
@@ -306,7 +299,7 @@ export async function productSetupOptions(
             isNull(locations.archivedAt),
           ),
         )
-        .orderBy(asc(locations.name));
+        .orderBy(nameOrderKeySql(locations.name), locations.id);
       const stationRows = await tx
         .select({
           id: preparationStations.id,
@@ -327,7 +320,10 @@ export async function productSetupOptions(
             isNull(preparationStations.archivedAt),
           ),
         )
-        .orderBy(asc(preparationStations.name));
+        .orderBy(
+          nameOrderKeySql(preparationStations.name),
+          preparationStations.id,
+        );
       if (!productId)
         return {
           branch,

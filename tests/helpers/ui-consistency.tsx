@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Button } from "../../src/components/ui/button";
@@ -69,17 +70,19 @@ function Foundation() {
 
 const view = new URLSearchParams(location.search).get("view");
 createRoot(document.getElementById("root")!).render(
-  view === "categories" ? (
-    <CatalogManager entity="categories" definition={definitions.categories} />
-  ) : view === "ingredients" ? (
-    <CatalogManager
-      entity="items"
-      definition={definitions.items}
-      ingredientsOnly
-    />
-  ) : view === "products" ? (
-    <CatalogManager entity="products" definition={definitions.products} />
-  ) : (
-    <Foundation />
-  ),
+  <QueryStateProvider>
+    {view === "categories" ? (
+      <CatalogManager entity="categories" definition={definitions.categories} />
+    ) : view === "ingredients" ? (
+      <CatalogManager
+        entity="items"
+        definition={definitions.items}
+        ingredientsOnly
+      />
+    ) : view === "products" ? (
+      <CatalogManager entity="products" definition={definitions.products} />
+    ) : (
+      <Foundation />
+    )}
+  </QueryStateProvider>,
 );

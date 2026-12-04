@@ -1,4 +1,9 @@
 "use client";
+import { usePanelVisible } from "@/components/ui/retained-panel";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
 
 import { useEffect, useState } from "react";
 import { Tabs } from "@/components/ui/tabs";
@@ -39,8 +44,15 @@ export function BranchWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
-  const [tab, setTab] = useState("locations");
-  const [visited, setVisited] = useState(["locations"]);
+  const [requestedTab, setTab] = useQueryState(
+    "selectedTab",
+    queryEnum<string>(
+      admin ? ["locations", "members", "products"] : ["locations", "products"],
+      "locations",
+    ),
+  );
+  const tab = useGuardedSelection(requestedTab, !usePanelVisible());
+  const visited = useVisitedTabs(tab);
   const [creating, setCreating] = useState(false);
   const [archive, setArchive] = useState<BranchLocation | "branch" | null>(
     null,
@@ -108,12 +120,7 @@ export function BranchWorkspace({
       <Tabs.Root
         className="branches-workspace"
         value={tab}
-        onValueChange={(value) => {
-          setTab(value);
-          setVisited((current) =>
-            current.includes(value) ? current : [...current, value],
-          );
-        }}
+        onValueChange={setTab}
       >
         <Tabs.List
           className="branches-tabs"
@@ -217,12 +224,12 @@ export function BranchWorkspace({
             </p>
           </div>
         </Tabs.Content>
-        {admin && visited.includes("members") && (
+        {admin && visited.has("members") && (
           <Tabs.Content className="branches-panel" value="members" forceMount>
             <BranchMembers branchId={branch.id} />
           </Tabs.Content>
         )}
-        {visited.includes("products") && (
+        {visited.has("products") && (
           <Tabs.Content className="branches-panel" value="products" forceMount>
             <BranchProductSettings
               branchId={branch.id}

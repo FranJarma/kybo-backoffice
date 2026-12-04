@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useDraftField } from "@/components/ui/draft-memory";
+
 import { ArrowLeft, CalendarClock, PackageCheck, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,9 +62,15 @@ export function PurchaseOrderDetail({
   onUpdated?: () => void;
   onAdvanceBusy?: (busy: boolean) => void;
 }) {
-  const [mode, setMode] = useState<"reschedule" | "cancel" | null>(null),
-    [expectedOn, setExpectedOn] = useState(o.expectedOn ?? ""),
-    [reason, setReason] = useState("");
+  const [mode, setMode] = useDraftField<"reschedule" | "cancel" | null>(
+      "mode",
+      null,
+    ),
+    [expectedOn, setExpectedOn] = useDraftField(
+      "expectedOn",
+      o.expectedOn ?? "",
+    ),
+    [reason, setReason] = useDraftField("reason", "");
   const closed = ["received", "cancelled"].includes(o.state),
     overdue = !!o.expectedOn && o.expectedOn < today(timeZone) && !closed;
   const submit = (action: "confirm" | "reschedule" | "cancel") =>
@@ -335,7 +342,11 @@ export function PurchaseOrderDetail({
               type="button"
               variant="outline"
               disabled={locked}
-              onClick={() => setMode(null)}
+              onClick={() => {
+                setMode(null);
+                setReason("");
+                setExpectedOn(o.expectedOn ?? "");
+              }}
             >
               Volver
             </Button>

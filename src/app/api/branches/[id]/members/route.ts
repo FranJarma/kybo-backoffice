@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { and, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -49,7 +50,7 @@ export async function GET(
         ),
       )
       .where(eq(operationalUsers.disabled, false))
-      .orderBy(user.name);
+      .orderBy(nameOrderKeySql(user.name), user.id);
     return privateJson({ rows });
   } catch (error) {
     return errorResponse(error);

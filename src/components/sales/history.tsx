@@ -1,11 +1,19 @@
 "use client";
-import { useErrorFeedback } from "@/components/ui/use-error-feedback";
+import { Select } from "@/components/ui/select";
+import { useUrlQuery } from "@/components/ui/use-query-state";
+import { businessDate } from "@/modules/operations/business-date";
+import {
+  salesListSchema,
+  salesQueryInput,
+  salesDateBounds,
+  salesRangeIssue,
+} from "@/modules/sales/list-filters";
 import { OperationAlert } from "@/components/ui/operation-alert";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ReceiptText } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { getJson, money, today } from "@/components/inventory/shared";
+import { getJson, money } from "@/components/inventory/shared";
 import {
   type SaleList,
   type SaleSummary,
@@ -14,103 +22,237 @@ import {
   statusLabels,
 } from "@/modules/sales/types";
 import { Control, selectClass } from "./shared";
+function DateControls({
+  from,
+  to,
+  allDates,
+  onChange,
+}: {
+  from: string;
+  to: string;
+  allDates: boolean;
+  onChange: (from: string, to: string, all: boolean) => void;
+}) {
+  const [draft, setDraft] = useState({ from, to });
+  const issue = salesRangeIssue(draft.from, draft.to);
+  useEffect(() => {
+    const restore = () => setDraft({ from, to });
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [from, to]);
+  function change(next: typeof draft) {
+    setDraft(next);
+    if (!salesRangeIssue(next.from, next.to))
+      onChange(next.from, next.to, false);
+  }
+  return (
+    <>
+      <Control label="Desde">
+        <Input
+          type="date"
+          value={draft.from}
+          onChange={(e) => change({ ...draft, from: e.target.value })}
+        />
+      </Control>
+      <Control label="Hasta">
+        <Input
+          type="date"
+          value={draft.to}
+          onChange={(e) => change({ ...draft, to: e.target.value })}
+        />
+      </Control>
+      <Button
+        className="self-end"
+        variant="outline"
+        aria-pressed={allDates}
+        onClick={() => {
+          setDraft({ from: "", to: "" });
+          onChange("", "", true);
+        }}
+      >
+        Todas las fechas
+      </Button>
+      {issue && (!allDates || draft.from || draft.to) && (
+        <p role="alert" className="self-end text-sm text-destructive">
+          {issue}
+        </p>
+      )}
+    </>
+  );
+}
+
+function HistorySearch({
+  value,
+  draft,
+  setDraft,
+  onCommit,
+}: {
+  value: string;
+  draft: string | null;
+  setDraft: (value: string | null) => void;
+  onCommit: (q: string) => void;
+}) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const cancel = () => {
+      clearTimeout(timer.current);
+      setDraft(null);
+    };
+    window.addEventListener("popstate", cancel);
+    return () => {
+      clearTimeout(timer.current);
+      window.removeEventListener("popstate", cancel);
+    };
+  }, [setDraft]);
+  function commit(q: string) {
+    clearTimeout(timer.current);
+    onCommit(q);
+    setDraft(null);
+  }
+  return (
+    <Control label="Buscar venta">
+      <Input
+        value={draft ?? value}
+        maxLength={160}
+        placeholder="N° de venta, cliente o pedido."
+        onBlur={() => {
+          if (draft !== null) commit(draft);
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => commit(next), 180);
+        }}
+      />
+    </Control>
+  );
+}
+
 export function SaleHistory({
   onSelect,
   locked,
   refresh = 0,
+  timeZone,
 }: {
   onSelect: (sale: SaleSummary) => void;
   locked: boolean;
   refresh?: number;
+  timeZone: string;
 }) {
-  const [date, setDate] = useState(today()),
-    [origin, setOrigin] = useState(""),
-    [status, setStatus] = useState(""),
-    [q, setQ] = useState(""),
-    [offset, setOffset] = useState(0),
-    [data, setData] = useState<SaleList>({ rows: [], total: 0, offset: 0 }),
-    [loading, setLoading] = useState(true),
-    [error, setError, errorAttempt] = useErrorFeedback();
+  const { query, updateQuery } = useUrlQuery();
+  const [searchDraft, setSearchDraft] = useState<string | null>(null);
+  const input = salesQueryInput(query);
+  const parsed = salesListSchema.safeParse(input);
+  const today = businessDate(new Date(), timeZone);
+  const { dateFrom = "", dateTo = "" } = salesDateBounds(input, today);
+  const { origin = "", status = "", offset, q } = input;
+  const allDates = input.dateRange === "all";
+  const request = parsed.success
+    ? new URLSearchParams({
+        ...(allDates ? { dateRange: "all" } : { dateFrom, dateTo }),
+        origin,
+        status,
+        q,
+        offset: String(offset),
+      }).toString()
+    : null;
+  const [result, setResult] = useState<{
+    request: string;
+    refresh: number;
+    data?: SaleList;
+    error?: string;
+  } | null>(null);
   useEffect(() => {
+    if (request === null) return;
     let live = true;
-    const timer = setTimeout(() => {
-      setLoading(true);
-      setError("");
-      getJson<SaleList>(
-        `/api/sales?${new URLSearchParams({ date, origin, status, q, offset: String(offset) })}`,
-      )
-        .then((r) => {
-          if (live) setData(r);
-        })
-        .catch((e) => {
-          if (live) setError(e.message);
-        })
-        .finally(() => {
-          if (live) setLoading(false);
-        });
-    }, 150);
+    getJson<SaleList>(`/api/sales?${request}`)
+      .then((data) => {
+        if (live) setResult({ request, refresh, data });
+      })
+      .catch((e: Error) => {
+        if (live) setResult({ request, refresh, error: e.message });
+      });
     return () => {
       live = false;
-      clearTimeout(timer);
     };
-  }, [date, origin, status, q, offset, refresh, setError]);
+  }, [request, refresh]);
+  const current =
+    (searchDraft === null || searchDraft === q) &&
+    result?.request === request &&
+    result?.refresh === refresh
+      ? result
+      : null;
+  const data = current?.data ?? { total: 0, rows: [] };
+  const loading = request !== null && !current;
+  const error = parsed.success
+    ? current?.error
+    : "Revisá los filtros del historial.";
   return (
     <section className="surface-panel p-4 sm:p-6">
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Control label="Fecha comercial">
-          <Input
-            type="date"
-            value={date}
-            onChange={(e) => {
-              setDate(e.target.value);
-              setOffset(0);
-            }}
-          />
-        </Control>
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <DateControls
+          key={JSON.stringify([
+            input.date,
+            input.dateRange,
+            input.dateFrom,
+            input.dateTo,
+            today,
+          ])}
+          from={dateFrom}
+          to={dateTo}
+          allDates={allDates}
+          onChange={(from, to, all) =>
+            updateQuery({
+              date: null,
+              dateRange: all ? "all" : null,
+              dateFrom: all ? null : from,
+              dateTo: all ? null : to,
+              offset: null,
+            })
+          }
+        />
         <Control label="Origen">
-          <select
+          <Select
             className={selectClass}
             value={origin}
             onChange={(e) => {
-              setOrigin(e.target.value);
-              setOffset(0);
+              updateQuery({ origin: e.target.value || null, offset: null });
             }}
           >
             <option value="">Todos los orígenes</option>
             <option value="counter">Mostrador</option>
             <option value="table">Mesa</option>
             <option value="delivery">Delivery</option>
-          </select>
+          </Select>
         </Control>
         <Control label="Estado">
-          <select
+          <Select
             className={selectClass}
             value={status}
             onChange={(e) => {
-              setStatus(e.target.value);
-              setOffset(0);
+              updateQuery({ status: e.target.value || null, offset: null });
             }}
           >
             <option value="">Todos los estados</option>
             <option value="open">Pendiente de cobro</option>
             <option value="closed">Cobrada</option>
             <option value="cancelled">Anulada</option>
-          </select>
+          </Select>
         </Control>
-        <Control label="Buscar venta">
-          <Input
-            value={q}
-            placeholder="Nº de venta, cliente o pedido…"
-            onChange={(e) => {
-              setQ(e.target.value);
-              setOffset(0);
-            }}
-          />
-        </Control>
+        <HistorySearch
+          draft={searchDraft}
+          setDraft={setSearchDraft}
+          value={q}
+          onCommit={(next) => {
+            if (next !== q)
+              updateQuery({ q: next || null, offset: null }, "replace");
+          }}
+        />
       </div>
       {error ? (
         <OperationAlert
-          eventKey={errorAttempt}
+          eventKey={refresh}
           tone="error"
           title="No pudimos completar la operación"
           message={error}
@@ -159,7 +301,7 @@ export function SaleHistory({
                   {new Intl.DateTimeFormat("es-AR", {
                     dateStyle: "short",
                     timeStyle: "short",
-                    timeZone: "America/Argentina/Salta",
+                    timeZone,
                   }).format(new Date(sale.createdAt))}
                 </p>
               </div>
@@ -187,8 +329,10 @@ export function SaleHistory({
             variant="outline"
             size="icon"
             aria-label="Ventas anteriores"
-            disabled={offset === 0 || loading}
-            onClick={() => setOffset(Math.max(0, offset - 30))}
+            disabled={!current?.data || offset === 0 || loading}
+            onClick={() =>
+              updateQuery({ offset: offset > 30 ? String(offset - 30) : null })
+            }
           >
             <ChevronLeft size={16} />
           </Button>
@@ -197,7 +341,7 @@ export function SaleHistory({
             size="icon"
             aria-label="Ventas siguientes"
             disabled={offset + 30 >= data.total || loading}
-            onClick={() => setOffset(offset + 30)}
+            onClick={() => updateQuery({ offset: String(offset + 30) })}
           >
             <ChevronRight size={16} />
           </Button>

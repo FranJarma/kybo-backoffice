@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 // Isolated browser fixture: API calls are intercepted by ready-sound.spec.ts.
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
@@ -25,4 +26,8 @@ function Fixture() {
 
 const container = document.createElement("div");
 document.body.appendChild(container);
-createRoot(container).render(<Fixture />);
+createRoot(container).render(
+  <QueryStateProvider>
+    <Fixture />
+  </QueryStateProvider>,
+);

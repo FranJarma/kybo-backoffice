@@ -26,12 +26,16 @@ it("preserves distinct cities for the same street/number and exposes correct lon
     ],
   });
   expect(rows).toHaveLength(2);
-  expect(rows[0].description).toContain("General Güemes");
-  expect(rows[1]).toMatchObject({
-    latitude: -24.791624,
-    longitude: -65.411158,
-  });
-  expect(rows[1].description).toContain("Capital");
+  expect(rows.map((row) => row.id)).toEqual(rows.map((row) => row.id).sort());
+  expect(
+    rows.find((row) => row.description.includes("General Güemes")),
+  ).toMatchObject({ latitude: -24.675463, longitude: -65.0453764 });
+  expect(rows.find((row) => row.description.includes("Capital"))).toMatchObject(
+    {
+      latitude: -24.791624,
+      longitude: -65.411158,
+    },
+  );
 });
 it("does not invent coordinates for malformed or foreign results", () => {
   const good = feature("Salta", -65.4, -24.7);

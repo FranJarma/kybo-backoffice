@@ -29,7 +29,6 @@ export default async function PurchasesPage({
       key={`${actor.id}:${actor.branchId}`}
       actorId={actor.id}
       timeZone={actor.timeZone!}
-      initialOrderId={initialOrderId}
       initialLines={lines.length ? lines : undefined}
       initialConfigurationId={
         alert?.status === "needs_estimate" ? itemId : undefined

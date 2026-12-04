@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 // Browser component fixture bundled by pickup-pos.spec.ts; never an app route.
 import { OperationNotice } from "../../src/components/sales/shared";
 import {
@@ -35,18 +36,13 @@ createRoot(container).render(
       </DialogContent>
     </Dialog>
   ) : (
-    <>
+    <QueryStateProvider>
       <SalesManager
         actorId="fixture"
         branchId="11111111-1111-4111-8111-111111111111"
         role="admin"
-        initialAccount={
-          location.hash === "#detail"
-            ? "22222222-2222-4222-8222-222222222222"
-            : undefined
-        }
       />
       <FormFeedback />
-    </>
+    </QueryStateProvider>
   ),
 );

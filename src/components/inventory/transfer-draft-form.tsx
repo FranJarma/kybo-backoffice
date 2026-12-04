@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import {
   useCallback,
   useEffect,
@@ -265,7 +266,7 @@ export function TransferDraftForm({
                 </span>
                 {origins && (changingOrigin || !originInfo) ? (
                   <div className="grid gap-2">
-                    <select
+                    <Select
                       id={`${originId}-select`}
                       aria-labelledby={originId}
                       ref={focusOriginSelect}
@@ -280,7 +281,7 @@ export function TransferDraftForm({
                           {location.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     {depot && (
                       <Button
                         type="button"
@@ -323,7 +324,7 @@ export function TransferDraftForm({
               </div>
               <label className={fieldClass}>
                 <FieldCaption required>Motivo</FieldCaption>
-                <select
+                <Select
                   required
                   value={reason}
                   onChange={(event) => {
@@ -338,7 +339,7 @@ export function TransferDraftForm({
                       {option}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               {reason === "Otro motivo" && (
                 <label className={`${fieldClass} sm:col-span-2`}>
@@ -383,6 +384,7 @@ export function TransferDraftForm({
                   label="Artículo"
                   requiredCaption
                   value={itemId}
+                  itemScope="stock"
                   filter={(row) => row.stockTracked !== false}
                   onChange={(id, row) => {
                     setItemId(id);
@@ -431,7 +433,7 @@ export function TransferDraftForm({
                   <FieldCaption required={!!itemId && !!directory}>
                     Destino
                   </FieldCaption>
-                  <select
+                  <Select
                     aria-label="Destino del insumo"
                     aria-required={(!!itemId && !!directory) || undefined}
                     value={destination}
@@ -447,7 +449,7 @@ export function TransferDraftForm({
                         {destinationLabel(location)}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
                 <Button
                   type="button"
@@ -519,7 +521,7 @@ export function TransferDraftForm({
                           </label>
                           <label className={fieldClass}>
                             <FieldCaption required>Destino</FieldCaption>
-                            <select
+                            <Select
                               required
                               value={line.destinationLocationId}
                               className={selectClass}
@@ -535,7 +537,7 @@ export function TransferDraftForm({
                                   {destinationLabel(location)}
                                 </option>
                               ))}
-                            </select>
+                            </Select>
                           </label>
                           <Button
                             type="button"

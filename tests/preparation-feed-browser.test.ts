@@ -1,3 +1,4 @@
+import { loopbackBrowserArgs } from "./helpers/loopback-browser";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -62,7 +63,11 @@ beforeAll(async () => {
     logLevel: "silent",
   });
   bundle = built.outputFiles[0].text;
-  browser = await chromium.launch({ executablePath: chrome, headless: true });
+  browser = await chromium.launch({
+    executablePath: chrome,
+    headless: true,
+    args: loopbackBrowserArgs,
+  });
 }, 60000);
 afterAll(async () => browser?.close());
 
@@ -100,7 +105,7 @@ async function harness() {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const context = await browser!.newContext();
+  const context = await browser!.newContext({ serviceWorkers: "block" });
   await context.route("**/*", (route) =>
     new URL(route.request().url()).hostname === "127.0.0.1"
       ? route.continue()

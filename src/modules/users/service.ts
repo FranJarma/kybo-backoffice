@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { createHash, createHmac } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
@@ -100,7 +101,7 @@ async function readUsers(db: AppDb | Tx, id?: string): Promise<ManagedUser[]> {
         ),
       )
       .where(id ? eq(user.id, id) : undefined)
-      .orderBy(asc(user.name), asc(user.id)),
+      .orderBy(nameOrderKeySql(user.name), user.id),
     db
       .select({
         userId: branchMemberships.userId,
@@ -116,7 +117,7 @@ async function readUsers(db: AppDb | Tx, id?: string): Promise<ManagedUser[]> {
           id ? eq(branchMemberships.userId, id) : undefined,
         ),
       )
-      .orderBy(asc(branches.createdAt), asc(branches.id)),
+      .orderBy(nameOrderKeySql(branches.name), branches.id),
   ]);
   const policies = await passwordPolicyStates(
     db,
@@ -170,7 +171,7 @@ export async function listUsers(
       .select({ id: branches.id, name: branches.name })
       .from(branches)
       .where(isNull(branches.archivedAt))
-      .orderBy(asc(branches.createdAt), asc(branches.id)),
+      .orderBy(nameOrderKeySql(branches.name), branches.id),
   ]);
   const invitations = await invitationStates(db);
   return {

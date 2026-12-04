@@ -1,4 +1,7 @@
 "use client";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryString } from "@/lib/query-state";
+import { Select } from "@/components/ui/select";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import {
   useCallback,
@@ -50,7 +53,7 @@ export function useProductProfitability(
   revision: string | number,
 ) {
   const [generation, setGeneration] = useState(0);
-  const [month, setMonth] = useState("");
+  const [month, setMonth] = useQueryState("costMonth", queryString());
   const key = `${productId}:${revision}:${month}:${generation}`;
   const request = useRef<{
     key: string;
@@ -166,7 +169,7 @@ export function ProductProfitability({
           className="grid min-w-0 gap-2 text-xs font-medium"
         >
           Canal de venta
-          <select
+          <Select
             id={`${id}-channel`}
             className="form-control min-w-0"
             value={channel}
@@ -181,14 +184,14 @@ export function ProductProfitability({
                 {!c.enabled ? " · no habilitado" : ""}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label
           htmlFor={`${id}-method`}
           className="grid min-w-0 gap-2 text-xs font-medium"
         >
           Medio de pago
-          <select
+          <Select
             id={`${id}-method`}
             className="form-control min-w-0"
             value={method?.id ?? ""}
@@ -203,7 +206,7 @@ export function ProductProfitability({
                 {m.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label
           htmlFor={`${id}-month`}
@@ -259,7 +262,8 @@ export function ProductProfitability({
                       {group.name} · {group.quantity}{" "}
                       {group.quantity === 1 ? "unidad" : "unidades"}
                     </span>
-                    <select
+                    <Select
+                      optionOrder="preserve"
                       id={`${id}-${group.id}`}
                       className="form-control min-w-0"
                       value={choices[group.id] ?? group.options[0]?.id ?? ""}
@@ -280,7 +284,7 @@ export function ProductProfitability({
                           {option.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 ))}
               </div>

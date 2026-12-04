@@ -11,6 +11,9 @@ export async function GET(request: Request) {
       (q.get("kind") || undefined) as RecipeKind | undefined,
       q.get("q") ?? "",
       Number(q.get("offset") ?? 0),
+      q.get("sort") ?? "name",
+      q.get("direction") ?? "asc",
+      q.get("active") === "1",
     );
   });
 }

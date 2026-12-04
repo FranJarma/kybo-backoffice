@@ -1,8 +1,9 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { loadCombo } from "../combos/service";
 import { budgetBasis, expenseMonth } from "../overheads/service";
 import { businessDate } from "../operations/business-date";
 import { comboCostRange } from "../combos/costs";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
@@ -315,7 +316,7 @@ export async function catalogProductCosts(
             })
             .from(paymentMethods)
             .where(isNull(paymentMethods.archivedAt))
-            .orderBy(asc(paymentMethods.name)),
+            .orderBy(nameOrderKeySql(paymentMethods.name), paymentMethods.id),
         ]);
         profitability = commercial.map((product) => {
           const definition = definitions.find(

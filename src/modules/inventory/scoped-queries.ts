@@ -1,4 +1,6 @@
-import { and, asc, count, eq, ilike, inArray, sql } from "drizzle-orm";
+import { parseListOrder, stockSortKeys } from "@/lib/list-order";
+import { nameOrderKeySql } from "@/db/name-order";
+import { desc, and, asc, count, eq, ilike, inArray, sql } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import { items } from "@/db/item-schema";
@@ -18,6 +20,8 @@ export async function stockByBranch(
   ctx: OperationalContext,
   search: string,
   now: Date,
+  sortKey = "name",
+  sortDirection = "asc",
 ): Promise<StockResult> {
   return db.transaction(
     async (tx) => {
@@ -31,6 +35,15 @@ export async function stockByBranch(
               .replace(/[\\%_]/g, "\\$&")}%`,
           )
         : undefined;
+      const { sort, direction } = parseListOrder(
+        stockSortKeys,
+        sortKey,
+        sortDirection,
+      );
+      const key =
+        sort === "physicalQuantity"
+          ? sql`(select coalesce(sum(${lotLocationBalances.quantity}),0) from ${lotLocationBalances} join ${inventoryLots} on ${inventoryLots.id} = ${lotLocationBalances.lotId} where ${inventoryLots.itemId} = ${items.id} and ${lotLocationBalances.branchId} = ${ctx.branchId})`
+          : nameOrderKeySql(items.name);
       const catalog = await tx
         .select({ item: items, valuation: inventoryValuations })
         .from(items)
@@ -42,7 +55,7 @@ export async function stockByBranch(
           ),
         )
         .where(and(filter, eq(items.stockTracked, true)))
-        .orderBy(items.name, items.id)
+        .orderBy(direction === "desc" ? desc(key) : asc(key), items.id)
         .limit(100);
       const [{ total }] = await tx
         .select({ total: count() })

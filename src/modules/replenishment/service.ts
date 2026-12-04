@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
@@ -219,7 +220,12 @@ export async function readReplenishmentSnapshot(
         isNull(locations.archivedAt),
       ),
     )
-    .orderBy(asc(locations.name), asc(items.name));
+    .orderBy(
+      nameOrderKeySql(locations.name),
+      nameOrderKeySql(items.name),
+      items.id,
+      locations.id,
+    );
   const [branchLocations, catalog] = await Promise.all([
     tx
       .select({ id: locations.id, name: locations.name })
@@ -227,12 +233,12 @@ export async function readReplenishmentSnapshot(
       .where(
         and(eq(locations.branchId, ctx.branchId), isNull(locations.archivedAt)),
       )
-      .orderBy(asc(locations.name)),
+      .orderBy(nameOrderKeySql(locations.name), locations.id),
     tx
       .select({ id: items.id, name: items.name, baseUnit: items.baseUnit })
       .from(items)
       .where(and(eq(items.stockTracked, true), isNull(items.archivedAt)))
-      .orderBy(asc(items.name)),
+      .orderBy(nameOrderKeySql(items.name), items.id),
   ]);
   const itemIds = [
     ...new Set(policies.filter((p) => p.enabled).map((p) => p.itemId)),

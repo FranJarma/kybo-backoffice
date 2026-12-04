@@ -1,4 +1,6 @@
 "use client";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryDate } from "@/lib/workspace-query";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { useEffect, useState } from "react";
@@ -11,7 +13,7 @@ import { originLabels } from "@/modules/sales/types";
 import type { PrepMetrics } from "@/modules/preparation/types";
 import { duration } from "./card";
 export function PrepMetricsPanel({ onClose }: { onClose: () => void }) {
-  const [date, setDate] = useState(today),
+  const [date, setDate] = useQueryState("metricsDate", queryDate(today())),
     [data, setData] = useState<PrepMetrics | null>(null),
     [error, setError, errorAttempt] = useErrorFeedback(),
     [loading, setLoading] = useState(true);

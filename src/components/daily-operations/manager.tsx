@@ -1,4 +1,7 @@
 "use client";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum, queryInteger } from "@/lib/query-state";
+import { queryFlag } from "@/lib/workspace-query";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -24,15 +27,26 @@ export function DailyOperationsManager({
   role: string;
 }) {
   const [selected, setSelected] = useState<TaskRow | null>(null);
-  const [tab, setTab] = useState("tasks");
-  const [offset, setOffset] = useState(0);
-  const [filters, setFilters] = useState<DayFilters>({
-    mine: role === "staff",
-    locationId: "",
-    assignedTo: "",
-    kind: "",
-    urgency: "",
-  });
+  const { query: params, updateQuery } = useUrlQuery();
+  const [tab, setTab] = useQueryState(
+    "selectedTab",
+    queryEnum<string>(["tasks", "stock", "history"], "tasks"),
+  );
+  const [offset, setOffset] = useQueryState(
+    tab === "history" ? "historyOffset" : "offset",
+    queryInteger(0, 1000000),
+  );
+  const filters: DayFilters = {
+    mine: role === "staff" || queryFlag().parse(params.get("mine")),
+    locationId: params.get("locationId") ?? "",
+    assignedTo: role === "staff" ? "" : (params.get("assignedTo") ?? ""),
+    kind: queryEnum(["", "transfer", "production", "purchase"], "").parse(
+      params.get("kind"),
+    ),
+    urgency: queryEnum(["", "critical", "high", "scheduled"], "").parse(
+      params.get("urgency"),
+    ),
+  };
   const query = new URLSearchParams({
     mine: String(filters.mine),
     history: String(tab === "history"),
@@ -58,17 +72,30 @@ export function DailyOperationsManager({
   const timeZone =
     data?.timeZone ?? metadata?.timeZone ?? "America/Argentina/Buenos_Aires";
   const updateFilters = (patch: Partial<DayFilters>) => {
-    setOffset(0);
-    setFilters((current) => ({ ...current, ...patch }));
+    updateQuery({
+      ...Object.fromEntries(
+        Object.entries(patch).map(([key, value]) => [
+          key,
+          (typeof value === "boolean"
+            ? queryFlag(role === "staff").serialize(value)
+            : value) || null,
+        ]),
+      ),
+      offset: null,
+      historyOffset: null,
+      stockPage: null,
+    });
   };
   const resetFilters = () => {
-    setOffset(0);
-    setFilters({
-      mine: role === "staff",
-      locationId: "",
-      assignedTo: "",
-      kind: "",
-      urgency: "",
+    updateQuery({
+      mine: null,
+      locationId: null,
+      assignedTo: null,
+      kind: null,
+      urgency: null,
+      offset: null,
+      historyOffset: null,
+      stockPage: null,
     });
   };
   const activeFilters =
@@ -151,7 +178,6 @@ export function DailyOperationsManager({
       <Tabs.Root
         value={tab}
         onValueChange={(value) => {
-          setOffset(0);
           setTab(value);
         }}
         className="space-y-5"

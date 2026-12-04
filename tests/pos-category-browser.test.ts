@@ -1,3 +1,4 @@
+import { loopbackBrowserArgs } from "./helpers/loopback-browser";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser } from "@playwright/test";
 import { readFileSync, existsSync } from "node:fs";
@@ -6,9 +7,11 @@ import { once } from "node:events";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import type { SaleLookup } from "@/modules/sales/types";
 
 const chrome = process.env.E2E_BROWSER_PATH;
+const screenshotDir = process.env.KYBO_TEST_SCREENSHOT_DIR ?? tmpdir();
 let browser: Browser;
 let server: Server;
 let baseURL = "";
@@ -228,10 +231,11 @@ async function open(width = 768) {
   const sessionBrowser = await chromium.launch({
     executablePath: chrome,
     headless: true,
-    args: ["--no-sandbox"],
+    args: [...loopbackBrowserArgs, "--no-sandbox"],
   });
   browser = sessionBrowser;
   const context = await sessionBrowser.newContext({
+    serviceWorkers: "block",
     viewport: { width, height: 1000 },
   });
   await context.route("**/*", (route) =>
@@ -512,7 +516,7 @@ it.skipIf(!chrome).each([320, 768, 1280])(
       ).toBe(false);
       expect(initial.footerBottom).toBeLessThanOrEqual(initial.viewportHeight);
       await page.screenshot({
-        path: `/tmp/kybo-pos-categories-${width}.png`,
+        path: path.join(screenshotDir, `kybo-pos-categories-${width}.png`),
         fullPage: true,
       });
       await page
@@ -528,7 +532,7 @@ it.skipIf(!chrome).each([320, 768, 1280])(
         products.viewportHeight,
       );
       await page.screenshot({
-        path: `/tmp/kybo-pos-products-${width}.png`,
+        path: path.join(screenshotDir, `kybo-pos-products-${width}.png`),
         fullPage: true,
       });
       expect(app.errors).toEqual([]);
