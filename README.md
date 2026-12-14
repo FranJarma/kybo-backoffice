@@ -2,6 +2,12 @@
 
 Kybo Operations: administración, compras, inventario, recetas, producción, ventas y comandas con Next.js, TypeScript, Shadcn y PostgreSQL compatible con Neon.
 
+## Estado vigente
+
+La referencia para retomar el proyecto es [la revisión del 14 de diciembre de 2026](docs/project-state-2026-12-14.md). Las secciones de versiones que siguen conservan el contexto de entregas anteriores: caja, fichaje, impresión, reservas y consumo de inventario ya tienen implementación. Las fotos de categorías, el orden de los catálogos y los filtros por URL están integrados en `main` mediante el PR #23.
+
+Para instalar y ejecutar la aplicación, usá [Ejecutar localmente](#ejecutar-localmente). El gestor del proyecto es **pnpm 10.33.2**, con `pnpm-lock.yaml`; los comandos npm de documentos históricos no son la guía de instalación vigente. La migración genérica está bloqueada deliberadamente y no forma parte de una reparación de dependencias.
+
 ## Modificadores 0.6.0-rc.1
 
 Grupos reutilizables con ingredientes o instrucciones, recetas configurables, mínimos/máximos, recargos por canal y costeo por combinación. El POS permite vender distintas configuraciones de un mismo producto y conserva opciones e ingredientes históricos para comandas. La conversión de recetas anteriores requiere revisión y publica todo junto.
@@ -49,7 +55,7 @@ Los lotes se consideran vencidos desde el inicio de la fecha indicada en Salta. 
 
 Límites actuales: las recepciones confirmadas son inmutables; no hay todavía corrección financiera, devoluciones a proveedor, órdenes ni conciliación de recepciones parciales. Si una recepción tiene costos pendientes, no permite registrar pagos hasta contar con un total conocido mediante una futura corrección auditada. Cada confirmación admite hasta 30 renglones; lotes e historial tienen paginación de 100 filas. El consumo por ventas se incorporará al conectar preparación con el POS; registrar una venta en esta entrega no modifica inventario.
 
-La integración externa sigue pendiente. Las migraciones agregan tablas sin reiniciar la base; para actualizar una instalación local existente, conservá su `.env` y sus datos, detené el servidor, ejecutá `npm ci` y `npm run db:migrate`, y reiniciá el servidor. No reemplaces credenciales existentes por las del ejemplo.
+La integración externa sigue pendiente. Para actualizar las dependencias de una instalación existente, detené el servidor y ejecutá `pnpm install --frozen-lockfile`. Conservá su `.env` y sus datos. Los cambios de esquema requieren su procedimiento revisado; `db:migrate` está bloqueado para impedir una transición incompleta. Consultá [Conectar Neon](#conectar-neon).
 
 ## Recetas y producción
 
@@ -107,52 +113,88 @@ El detalle abierto se actualiza de forma independiente y conserva el borrador de
 
 Esta pantalla móvil requiere internet: Wi-Fi o datos sirven si el servidor está accesible. La instalación PWA, operación offline, notificaciones, impresión y reserva/consumo de inventario se completan por separado. Abrirla en un celular no habilita fichaje. Las capturas `preparation-*.png` son de pruebas con datos ficticios, sin importar ventas a tu instalación.
 
-Para actualizar una instalación anterior, conservá tu base y configuración, detené el servidor local, instalá las dependencias con `npm ci`, ejecutá `npm run db:migrate` y reiniciá. No borres la base para incorporar esta migración.
+Para actualizar las dependencias de una instalación anterior, conservá tu base y configuración, detené el servidor local, ejecutá `pnpm install --frozen-lockfile` y reiniciá. Revisá por separado si la versión incorpora cambios de esquema; no ejecutes la migración genérica ni borres la base.
 
 ## Ejecutar localmente
 
-Requiere Node.js 24 y npm. No contiene credenciales ni datos del local. El logo proviene del sitio original.
+Requiere Node.js 24 y **pnpm 10.33.2**, fijado en `package.json`. Instalá desde la carpeta que contiene `package.json` y `pnpm-lock.yaml`:
 
 ```bash
-npm ci
-cp .env.example .env
+node --version
+pnpm --version
+pnpm install --frozen-lockfile
 ```
 
-En `.env`, dejá `DATABASE_URL` vacío para el desarrollo local y mantené `KYBO_LOCAL_DB=.local/kybo-db`. Configurá `BETTER_AUTH_SECRET` con un secreto aleatorio de al menos 32 caracteres y `BETTER_AUTH_URL=http://localhost:3000`. Una forma de generar el secreto localmente:
+Si usás Corepack, `corepack pnpm install --frozen-lockfile` utiliza la versión declarada por el proyecto. No mezcles instalaciones de npm y pnpm en el mismo `node_modules`; `pnpm-lock.yaml` es el único lockfile de instalación.
+
+### Instalación existente
+
+Conservá tu configuración privada y la conexión existente. Después de instalar las dependencias, iniciá:
+
+```bash
+pnpm dev
+```
+
+Abrí http://localhost:3000. Actualizar dependencias no requiere migraciones ni cambios en `DATABASE_URL`.
+
+### Primera configuración
+
+Creá `.env` a partir de `.env.example` **solo si todavía no existe**. Para desarrollo con PGlite, `DATABASE_URL` debe estar vacío y `KYBO_LOCAL_DB` debe apuntar a una base local ya preparada para el modelo vigente. Para PostgreSQL/Neon, configurá una rama de desarrollo con el esquema compatible.
+
+Una carpeta PGlite vacía no queda inicializada por `pnpm dev`: la aplicación exige `data_model_state.status = 'ready'`. El script `db:migrate` está deshabilitado deliberadamente. Revisá la [transición del modelo de datos](docs/superpowers/data-model-transition.md) y el procedimiento de preparación del entorno antes de crear usuarios o iniciar una base nueva.
+
+Configurá `BETTER_AUTH_SECRET` con un secreto aleatorio de al menos 32 caracteres y `BETTER_AUTH_URL=http://localhost:3000`. Una forma de generar el secreto localmente:
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(48).toString('base64'))"
 ```
 
-Después:
+Con la base preparada, asigná temporalmente `KYBO_NEW_USER_PASSWORD` en tu entorno privado o `.env` con una contraseña de entre 8 y 128 caracteres. No la pases como argumento de línea de comandos, ni la pegues en el repositorio. Ejecutá el alta, sustituyendo el correo de ejemplo:
 
 ```bash
-npm run db:migrate
-```
-
-Asigná temporalmente `KYBO_NEW_USER_PASSWORD` en tu entorno privado o `.env` con una contraseña de entre 8 y 128 caracteres. No la pases como argumento de línea de comandos, ni la pegues en el repositorio. Ejecutá el alta, sustituyendo el correo de ejemplo:
-
-```bash
-npm run user:create -- "Francisco" "francisco@example.com" admin
+pnpm user:create "Francisco" "francisco@example.com" admin
 ```
 
 Eliminá `KYBO_NEW_USER_PASSWORD` tras crear el usuario y ejecutá:
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 Abrí http://localhost:3000 e ingresá con esa cuenta. En **Configuración → Usuarios** podés crear empleados con nombre, usuario y contraseña inicial; el correo es opcional. Asignales el rol Administrador, Encargado o Personal y sus sucursales. Personal ingresa automáticamente a la primera sucursal habilitada que tenga asignada en la lista. El permiso de catálogo es compartido por todas las sucursales. Desde la misma ficha podés cambiar la contraseña o desactivar el acceso conservando el historial; los cambios de credenciales y accesos cierran las sesiones del usuario. No se permite desactivar ni quitarle el rol de administrador a tu propia cuenta.
 
 PGlite usa PostgreSQL embebido únicamente para desarrollo y pruebas. Su directorio es local y no está incluido en el repositorio. No abras la misma base local simultáneamente desde varios procesos. Las migraciones y el alta de usuarios por CLI se ejecutan con el servidor local detenido; la pantalla de Usuarios utiliza el proceso de la aplicación. Producción rechaza este modo.
 
+### Si aparece `Module not found: Can't resolve 'pg'`
+
+`pg` ya está declarado como dependencia de producción y fijado en el lockfile. Next.js debe poder resolverlo al compilar los componentes de servidor, incluso si el entorno local utiliza PGlite.
+
+Detené el servidor con `Ctrl+C`. Desde la misma carpeta del proyecto, ejecutá:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm exec node --input-type=module -e "import { Pool } from 'pg'; console.log('pg disponible:', typeof Pool)"
+pnpm dev
+```
+
+La comprobación debe imprimir `pg disponible: function`; no abre una conexión a la base. Si la instalación termina con error, resolvé ese error antes de volver a iniciar Next.
+
+Si la importación funciona pero el navegador conserva el error, detené de nuevo el servidor y borrá únicamente la caché de compilación. En PowerShell:
+
+```powershell
+if (Test-Path .next) { Remove-Item -Recurse -Force .next }
+pnpm dev
+```
+
+Si `pg` sigue sin resolverse después de una instalación exitosa, repará la instalación con `pnpm install --frozen-lockfile --force` y repetí la comprobación de importación. Conservá `.env`, `.local` y `pnpm-lock.yaml`. Este error de módulos no se resuelve ejecutando migraciones ni cambiando el driver de base de datos.
+
 ## Conectar Neon
 
 Configurá `DATABASE_URL` con la URL PostgreSQL de tu rama de desarrollo de Neon, incluida la configuración TLS que indica Neon. Se usa `pg` en el runtime Node de Next.js; las credenciales permanecen en el servidor. Quitá `KYBO_LOCAL_DB`, configurá `BETTER_AUTH_URL` con el origen real y un secreto propio del despliegue.
 
-Aplicá `npm run db:migrate` a la rama de desarrollo y creá la cuenta administradora. Para producción, revisá el SQL y los respaldos antes de aplicar migraciones sobre datos existentes. No se usa `push` ni se reinicia una base de forma automática.
+Verificá que la rama elegida tenga el esquema y el estado de transición correspondientes a esta versión antes de crear la cuenta administradora. `scripts/migrate.ts` rechaza intencionalmente la migración genérica: la transición requiere preflight y un mapeo revisado. Las migraciones posteriores también deben comprobar el predecesor y el journal. Para producción, revisá el SQL y los respaldos antes de aplicar cambios sobre datos existentes. No se usa `push` ni se reinicia una base de forma automática.
 
-Este proyecto no crea un proyecto Neon, no importa `app_state` ni conecta Fudo automáticamente. La persistencia y migraciones se verifican localmente; faltan la configuración y validación de tu Neon y del alojamiento real. No se publicó esta aplicación ni se modificó el sitio vigente.
+Ejecutar estos comandos no crea un proyecto Neon, no importa `app_state` ni conecta Fudo automáticamente. El estado publicado y las verificaciones de esta revisión están en [el informe vigente](docs/project-state-2026-12-14.md).
 
 ## Uso de importes
 
@@ -165,15 +207,15 @@ Este incremento necesita conexión para leer y guardar. Antes de enviar una comp
 ## Pruebas
 
 ```bash
-npm test
-npm run typecheck
-npm run lint
-npm run build
-npx playwright install chromium
-npm run test:e2e
+pnpm test
+pnpm typecheck
+pnpm lint
+pnpm build
 ```
 
-Las pruebas de dominio usan una base PostgreSQL embebida nueva, con el SQL de migración real. El comando E2E crea una base temporal y un administrador y un usuario de personal de prueba con contraseña aleatoria, inicia Next en el puerto 3017 y destruye solo sus datos temporales al finalizar. No apunta a la URL de base de tu entorno. Se debe poder descargar el navegador de Playwright; en un entorno con Chromium ya instalado se admite `E2E_BROWSER_PATH`.
+Las pruebas de dominio usan fixtures PGlite desechables; los helpers del modelo vigente exigen `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only`. Las pruebas de concurrencia requieren un PostgreSQL dedicado mediante `KYBO_TEST_DATABASE_URL`, nunca la base del local. La suite completa conserva fallas conocidas de fixtures legados; consultá [la última verificación de integración](docs/verification-catalog-url-state.md) y distinguí esos resultados históricos de las pruebas nuevas del informe vigente.
+
+Para instalar el navegador de pruebas, usá `pnpm exec playwright install chromium`; también se admite `E2E_BROWSER_PATH`. El runner global `pnpm test:e2e` intenta ejecutar primero `scripts/migrate.ts` y actualmente se detiene por la protección de transición. Necesita adaptar su preparación de la base; no desactives ese guard para ejecutarlo.
 
 ## Estructura
 
