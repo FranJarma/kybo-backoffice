@@ -1,0 +1,145 @@
+# Task 4 — review and reconciliation
+
+Implementation complete for independent review. Task 2 dependency commit `0525e49` and Task 3 dependency commit `724c718` were independently approved before this completion. No production changes or activation were performed.
+
+## Integration contracts
+
+Every command takes `(db, actor, input)` and returns the existing `executeCommand` envelope `{result, operationId, replayed}`. `actor` is the server-authorized personal account; it is never accepted in the form. All quantities submitted by forms use the existing Spanish parser (comma decimal, point thousands); DTO quantities are six-decimal canonical strings.
+
+Common command metadata: `requestId: UUID`, `sessionId: UUID`. Every private decision uses required `expectedReviewSequence: string` (canonical nonnegative bigint text). It is the current maximum review event sequence in the subject session and its linked physical baseline sessions, checked after the complete ordered locks. It is separate from the frontier sealed in a historical comparison. A manager correction changes this frontier even though it does not change session or observation revisions.
+
+| Export | Additional input | Result |
+| --- | --- | --- |
+| `recordCountReview` | `observationId`, `expectedRevision` = observation version, `expectedReviewSequence`, `status: reviewed/resolved/unresolved/disputed`, `reason`, optional `evidence` | `sessionId, observationId, eventId, status, reviewSequence` |
+| `requestCountCorrection` | `entryIds: UUID[]`, `expectedRevision` = session revision, `reason` | Exactly `{sessionId, status: "requested"}`. Managers only their own declarations. |
+| `amendCountTranscription` | `observationId`, `expectedRevision` = observation version, `expectedReviewSequence`, `input`, `inputUnit`, `conversionRevision`, `remainderInput` (default `""`), `note` (default `""`), `reason`, required `evidence` | `sessionId, observationId` (new amendment), `revision` (new observation version), `status: "amended"`, `reviewSequence` |
+| `createRecountSession` | `entryIds: UUID[]`, optional `additionalScopes: {itemId,locationId}[]`, `expectedRevision` = session revision, `expectedReviewSequence`, `assignedTo`, `reason`; nonempty union, no repeated pairs | Neutral existing `CountSessionSummary`, with the new recount session ID |
+| `assignCountSession` | Existing assignment schema/session revision/target account/reason | Existing neutral summary; re-exported from scope |
+| `classifyMovementTiming` | `expectedReviewSequence`, `movements: {movementId,expectedVersion}[]`, `reason`, required `evidence`; either `assignment: "covered_by_observation"` + `coveredObservationId`, or `assignment: "physical_interval"` + `intervalStartObservationId, intervalEndObservationId`. Optional `physicalClassification: "receipt"` only for documented positive accounting opening/count in a physical interval | `sessionId, status: "classified", attributionIds, reviewSequence` |
+| `reconcileCountObservation` | `observationId`, `expectedRevision` = observation version, `expectedReviewSequence`, private `reason`, `lots` and optional `excess` below | `sessionId, observationId, reconciliationId, documentId, status: "reconciled", quantity` (signed), `reviewSequence` |
+
+`getCountReconciliationPreview(db, actor, {sessionId, observationId})` is admin-only and returns:
+
+```ts
+{
+  sessionId, entryId, observationId,
+  expectedRevision, // latest observation version
+  reviewSequence,   // fresh private decision frontier
+  observedQuantity, bookQuantity, adjustmentNeeded, baseUnit,
+  status: "ready" | "stale" | "already_reconciled" | "no_adjustment" | "disputed" | "untracked",
+  canReconcile: boolean,
+  lots: [{lotId, revision, lotRevision, quantity, reserved,
+          receivedOn, expiresOn, lotCode, blocked}]
+}
+```
+
+Reconciliation lot input is explicit: `lots: [{lotId, revision, lotRevision, countedQuantity, origin?}]`. Include every current lot with quantity/reservations; a positive correction to an existing identified lot requires `origin`. A new excess lot uses `excess: {quantity, receivedOn, expiresOn: string|null, lotCode: string|null, origin, unitCost?}`. Missing unit cost remains unknown. The declared total must equal the observed quantity exactly. Never infer a shortage distribution.
+
+Mixed positive/negative lot corrections are rejected with `COUNT_LOT_DISTRIBUTION`, including when their net equals the discrepancy. This deliberately preserves the existing SQL same-direction reconciliation invariant. The UI must ask the administrator to review lot identification before retrying; never silently cancel opposing quantities. Equality uses `recordCountReview`; reconciliation returns `COUNT_NO_ADJUSTMENT` and creates no document or movement.
+
+`getCountReview(db, actor, sessionId)` adds the following private fields to the existing detail DTO:
+
+```ts
+{
+  revision: number, // session revision
+  reviewSequence: string, // session-only frontier
+  scopeChangeNote: string | null,
+  recountOptions: {
+    additionalScopes: [{ itemId, locationId, itemCode, itemName,
+      locationName, baseUnit, conversions }]
+  },
+  comparisons: [{ ...existingComparison,
+    observationRevision: number, // latest physical/transcription observation version
+    reviewSequence: string // subject plus linked-baseline session frontier
+  }],
+  history: [...immutableHistoricalDTOs]
+}
+```
+
+For a selected-entry recount use the bigint maximum of detail `reviewSequence` and every selected comparison's `reviewSequence`. For only new added scopes use the detail-level session frontier. The added-scope selector contains catalog/conversion identities and names, never expected stock. Added pairs must be applicable to the authorized branch's current scope, unique and absent from the source session. Existing rows retain `originalEntryId`; added pairs use `null`. Creating a complement with only added pairs does not dispute unrelated source entries.
+
+`reconcileCountEntry(tx, adminCtx, operationId, input)` is the transactional domain entry point; `input` has the same fields as `reconcileCountObservation` except `requestId`. It requires the caller's READ COMMITTED transaction and returns the command result directly. The public wrapper owns the transaction/idempotency envelope. Existing inventory `adjustAt` and `postMovement` APIs remain unchanged; the new service invokes `postMovement` once with all validated legs and does not open a nested top-level adjustment.
+
+Relevant domain conflicts for the UI: `COUNT_REVIEW_CHANGED` (new information since the screen opened), `COUNT_OBSERVATION_CHANGED` (amendment superseded the selected version), `COUNT_RECONCILIATION_STALE` (new physical observation, changed movements/reservations/scope or expired measurement), `COUNT_ALREADY_RECONCILED`, `COUNT_RESERVED_STOCK`, `COUNT_LOT_DISTRIBUTION`, `COUNT_NO_ADJUSTMENT`, `COUNT_OBSERVATION_DISPUTED`, `COUNT_STOCK_UNTRACKED`, `COUNT_TIMING_CHANGED`, and `COUNT_SCOPE_CHANGED`. Every private endpoint authenticates the current personal administrator; manager correction returns only the neutral result listed above.
+
+## Implemented behavior and review notes
+
+### Review, correction and evidence
+
+- `review-commands.ts` implements explicit review state, own-declaration correction requests, evidence-backed transcription amendments, assignable complementary physical recounts and versioned movement timing attribution. Review does not adjust stock; reconciliation does not resolve an investigation.
+- Amendments preserve the original `snapshotId`, physical `cutoffSequence`, `measuredAt`, `measuredBy`, `manifestRevision` and physical previous observation. The new recorded author, input/conversion evidence, supersedes lineage and version are appended. The original observation and every published comparison remain unchanged.
+- Reviewed, resolved and unresolved physical measurements can be trusted as baselines; a targeted dispute/correction/recount request makes that measurement provisional until an explicit later review. A new physical recount retains the original incident and follows the normal Task 2 start/save/declaration/submit services.
+- All administrative UI decisions bind `expectedReviewSequence` after the locks, independently of observation/session revisions. A stale review or reconciliation cannot silently override a manager correction submitted after the screen opened.
+- Manager corrections append private events and a neutral operation result only. `listCountReviews` does not publish: it excludes stale current/baseline lineages from conclusive, comparable and monetary aggregates and counts them pending. `getCountReview`, under actual admin authorization, publishes a new comparison when the relevant correction is newer than its sealed frontier. No forged administrator context or background job was added.
+- Timing classification requires actual scoped movement IDs, current attribution versions, evidence and physical original endpoints. Intervals must be consecutive and ordered. A positive accounting opening/count remains accounting unless the event explicitly records `physicalClassification: "receipt"` and physical-interval attribution with evidence. No physical timestamp is invented from a date-only receipt, and no ledger movement is rewritten.
+
+### Ordered locks and current reconciliation
+
+- Multi-person assignment/recount authorization first locks the complete actor/target account set in database order. New private actions and the Task 7 `inventory-count-override` action run through the existing before-replay guard. Override is an admin action without a session requirement.
+- `review-context.ts` centralizes branch-policy serialization, discovery of selected physical lineages and affected comparisons, all session locks ordered by ID, then all entry locks ordered by ID. Builders run only after the complete set is held. Reconciliation takes the complete selected stock scope afterwards and does not acquire new count/document locks later.
+- The private detail and list use the branch policy lock. This keeps their multi-statement refresh frontier consistent with correction/capture writers; the list remains publication-free.
+- Reconciliation uses a fresh statement after the stock lock wait and compares full physical snapshot membership: ledger cutoff, lot/global/local revisions and blocking state, aggregate balances, full reservation allocation membership/counters and physical-day expiry. A more recent physical observation makes the old one ineligible even if no movement occurred. Changes in a different location's valuation are not mistaken for a local physical version.
+- Explicit lot quantities/revisions are checked before document writes. Reserved quantities cannot be consumed to fit a count. Positive existing-lot deltas require origin evidence; new excess requires identified lot dates/origin and optional explicit cost. Unknown incoming/outgoing value stays null. Arithmetic uses the existing exact decimal helpers.
+- A private reconciliation links the observation, command, count document and signed lot/value legs. The SQL uniqueness constraint plus serialized lineage check prevents both concurrent duplicate adjustments and a second adjustment of an amended copy of the same physical measurement.
+- Every posting is in the same command transaction. A real second-lot trigger failure rolls back the first lot, movements, documents, private event and reconciliation together. Both public adjustment and movement reasons are the constant `Conciliación de inventario autorizada.`; investigation text remains in private records.
+
+### Frozen coverage and added items
+
+- Draft complementary sessions preserve an explicitly selected subset; capture validation no longer expands it to the complete branch catalog. Refresh uses the current configuration for those selected pairs only, with new tokens after changes.
+- Newly applicable item/location pairs can be selected explicitly after submission. The real capture flow proves they receive fresh cuts and observations without copying an old count.
+- Submitted opening coverage/history is unchanged by later catalog, scope or tolerance edits. `scopeChangeNote` reports the later change privately; changes to physical-day identity get a specific note requiring a current recount for reconciliation.
+- Existing whole-opening behavior and `assignCountSession` were preserved. No schema or migration was changed in this task.
+
+## Owned files
+
+- New `src/modules/inventory-counts/review-context.ts`, `review-commands.ts`, `reconciliation.ts`.
+- Updated `src/modules/inventory-counts/access.ts`, `scope.ts`, and the handed-off `review-queries.ts`. The Task 3 optional `interval.recordedMovementIds` validator field is preserved.
+- New `tests/helpers/inventory-count-review.ts`, `tests/inventory-count-review.integration.test.ts`, `tests/inventory-count-reconciliation.integration.test.ts`.
+- This report. The ignored local `tsconfig.task-4.json` is a reproducible focused check configuration, not an application change.
+
+## Verification journal
+
+- RED 15:32:50: `DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts` — missing new `review-commands` module, exit 1.
+- Initial implemented review run 15:38:02: 2/5 passed; two failures were current-vs-history DTO matcher shape errors (fixed in tests), one was the expected pending correction-invalidity query implementation.
+- RED 15:42:05: same environment, `node node_modules/vitest/vitest.mjs run tests/inventory-count-reconciliation.integration.test.ts` — missing new `reconciliation` module, exit 1.
+- GREEN 15:48:14: same reconciliation command — 7/7 passed, 1 file, 8.60s, exit 0.
+- Added-scope RED 15:50:45 first exposed missing required booleans in the test fixture's catalog inserts. After correcting only the fixture, RED 15:50:58 (`... vitest.mjs run tests/inventory-count-review.integration.test.ts -t 'catalogue item|duplicate, foreign'`) failed for the intended missing `scopeChangeNote` and unsupported `additionalScopes`/empty selection, 2 failed/5 skipped, exit 1.
+- GREEN 15:52:20: both Task 4 integration files — 14/14 passed, 14.96s, exit 0. This includes the private manager-correction refresh and actual added-item capture.
+- Extended guards 15:55:36: both files — 18 passed/2 native-only skipped, 17.99s, exit 0. This adds explicit accounting-receipt reclassification, attribution optimistic version, pending book gap, same-day newer physical count and reservation-release ABA.
+- Initial focused TypeScript check found the optional historical `valuation` type in the incoming-cost helper. The implementation now explicitly preserves unknown value when that historical field is absent. No unrelated type fixes were made.
+- Initial and final scoped ESLint passed with exit 0 and no diagnostics.
+
+### Final focused PGlite verification
+
+```sh
+DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts tests/inventory-count-reconciliation.integration.test.ts tests/inventory-count-scope.integration.test.ts tests/inventory-count-capture.integration.test.ts tests/inventory-count-sales.integration.test.ts tests/stock-tracking.integration.test.ts
+```
+
+Observed output: **6 files passed; 75 tests passed, 2 PostgreSQL-only tests skipped (77 total); exit 0; start 15:58:08; duration 52.32s.** Task 4 contributes 8 review cases and 11 PGlite reconciliation cases. The final added case proves an unknown-cost shortage keeps null value and an amended observation cannot be reconciled twice.
+
+### PostgreSQL 18 concurrency verification
+
+```sh
+KYBO_TEST_POSTGRES_BIN=/workspace/scratch/3717224aabd6/inventory-test-runtime/pg18-runtime/node_modules/@embedded-postgres/linux-x64/native/bin python .superpowers/sdd/2026-12-14-daily-inventory-control/run_with_postgres.py node node_modules/vitest/vitest.mjs run tests/inventory-count-reconciliation.integration.test.ts -t PostgreSQL
+```
+
+Observed output: **1 file passed; 2 PostgreSQL cases passed, 10 unrelated cases skipped; exit 0; start 15:55:45; duration 5.57s.** At that point the later unknown-cost/amendment case had not yet been added. Both server and clients ran in one isolated supervisor invocation against a temporary, initially empty `kybo_test_` database. The supervisor shut down PostgreSQL afterwards.
+
+The first case waits until `pg_stat_activity` proves the reconciliation backend is blocked behind a real stock writer. After the writer commits, reconciliation reads the new physical state, returns `COUNT_RECONCILIATION_STALE` and writes no adjustment. The second submits two distinct request IDs concurrently and verifies one success, one `COUNT_ALREADY_RECONCILED`, quantity adjusted once and exactly one reconciliation.
+
+### TypeScript, lint and formatting
+
+```sh
+node node_modules/typescript/bin/tsc --noEmit --incremental false --pretty false --project .superpowers/sdd/2026-12-14-daily-inventory-control/tsconfig.task-4.json
+node node_modules/eslint/bin/eslint.js src/modules/inventory-counts/access.ts src/modules/inventory-counts/scope.ts src/modules/inventory-counts/review-context.ts src/modules/inventory-counts/review-commands.ts src/modules/inventory-counts/review-queries.ts src/modules/inventory-counts/reconciliation.ts tests/helpers/inventory-count-review.ts tests/inventory-count-review.integration.test.ts tests/inventory-count-reconciliation.integration.test.ts
+```
+
+Both commands completed with **exit 0 and no diagnostics** after the final code/test changes. Prettier was run only on these owned TypeScript paths. The focused TypeScript config extends the root config with incremental disabled and includes those nine paths plus `next-env.d.ts`; transitive imports are checked normally.
+
+## Self-review and remaining limitations
+
+- Checked authorization before replay, stale review frontier, ordered locks, effective/original observation identities, selected-row dispute targeting, immutable historical comparisons, explicit lot allocation and reservation safety, null valuation, same-transaction rollback and no private reason in public stock documents.
+- No schema edits, generic migrator execution, stock activation, production access, unrelated file staging, dependency update or deployment.
+- Mixed positive/negative lot corrections remain an explicit bounded rejection approved by the coordinator; the UI must surface the actionable distribution error and preserve the entered quantities. Net equality is review only.
+- Dedicated browser/API/UI integration belongs to Tasks 5/6. This task exposes the service contracts and current eligibility; it does not claim the full feature or production rollout is complete.
+- Independent Task 4 review and the coordinator's integration gate remain pending; implementation is ready for them.

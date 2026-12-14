@@ -14,6 +14,7 @@ import { auditEvents } from "@/db/business-schema";
 import { AppError } from "@/lib/errors";
 import type { Actor } from "@/lib/access";
 import { executeCommand } from "@/modules/operations/command";
+import { assertDailyInventoryGate } from "@/modules/inventory-counts/opening-gate";
 import { businessDate } from "@/modules/operations/business-date";
 import {
   cashAvailable,
@@ -57,6 +58,10 @@ export async function runCashCommand(
       const settings = await lockCashConfiguration(tx, ctx.branchId);
       let sessionId: string;
       if (command.action === "open") {
+        await assertDailyInventoryGate(tx, ctx, {
+          instant: now,
+          operationKind: "cash-open",
+        });
         const [open] = await tx
           .select()
           .from(cashSessions)

@@ -1,4 +1,5 @@
 import type { SupplyAlert } from "../supply-alerts/types";
+import type { CountOpeningReminderDTO } from "../inventory-counts/opening-gate";
 export type TaskState =
   | "pending"
   | "in_progress"
@@ -61,4 +62,5 @@ export type DailySnapshot = {
   locations: { id: string; name: string }[];
   summary: Record<Urgency, number>;
   canManage: boolean;
+  countReminder?: CountOpeningReminderDTO | null;
 };

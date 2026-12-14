@@ -1379,6 +1379,299 @@ it("consumes physical combo children once and retains a genuine zero cost", asyn
   ).toBe(true);
 });
 
+it.each([
+  {
+    timing: "early-recorded",
+    beforeBaseline: true,
+    baselineQuantity: "10.000000",
+    physicalNet: "-2.000000",
+    initialDifference: "-2.000000",
+  },
+  {
+    timing: "late-recorded",
+    beforeBaseline: false,
+    baselineQuantity: "8.000000",
+    physicalNet: "0.000000",
+    initialDifference: "2.000000",
+  },
+])(
+  "keeps $timing dispatch counter coherence separate from its audited physical timing",
+  async ({
+    beforeBaseline,
+    baselineQuantity,
+    physicalNet,
+    initialDifference,
+  }) => {
+    const f = await setup(),
+      tracked = await item("Despacho con momento físico auditado");
+    await receive(f, tracked.id, "10");
+    const sale = await directSale(f, tracked.id, 2);
+    const saleLineId = sale.orders[0].lines[0].id;
+    await c.db
+      .update(saleOrders)
+      .set({ createdAt: new Date("2026-12-12T12:00:00Z") })
+      .where(eq(saleOrders.id, sale.orders[0].id));
+    if (beforeBaseline) await deliver(f, sale);
+    const [a] = await observe(
+      f,
+      [{ itemId: tracked.id, quantity: baselineQuantity }],
+      "2026-12-13",
+      { reviewed: true },
+    );
+    if (!beforeBaseline) await deliver(f, sale);
+    const [b] = await observe(
+      f,
+      [
+        {
+          itemId: tracked.id,
+          quantity: "8.000000",
+          previousObservationId: a.observationId,
+        },
+      ],
+      "2026-12-14",
+    );
+    const original = await build(f, b.observationId);
+    expect(original.periodDifference).toBe(initialDifference);
+    const [dispatch] = await c.db
+      .select()
+      .from(stockMovements)
+      .where(
+        and(
+          eq(stockMovements.branchId, f.branchId),
+          eq(stockMovements.action, "direct_dispatch"),
+        ),
+      );
+    const [originalRow] = await c.db
+      .select()
+      .from(comparisons)
+      .where(eq(comparisons.id, original.comparisonId));
+    await c.db.transaction(async (tx) => {
+      const [event] = await tx
+        .insert(events)
+        .values({
+          branchId: f.branchId,
+          sessionId: b.sessionId,
+          entryId: b.entryId,
+          observationId: b.observationId,
+          operationId: await operation(tx, f),
+          kind: "movement_timing_classified",
+          actorId: admin.id,
+          reason: "Momento físico contrastado con el registro",
+          evidence: "Comprobante y declaración física supervisados",
+          data: {},
+        })
+        .returning();
+      await tx.insert(attributions).values({
+        eventId: event.id,
+        movementId: dispatch.id,
+        branchId: f.branchId,
+        itemId: tracked.id,
+        locationId: f.locationId,
+        version: 1,
+        ...(beforeBaseline
+          ? {
+              assignment: "physical_interval" as const,
+              intervalStartObservationId: a.observationId,
+              intervalEndObservationId: b.observationId,
+            }
+          : {
+              assignment: "covered_by_observation" as const,
+              coveredObservationId: a.observationId,
+            }),
+      });
+    });
+    const revised = await build(f, b.observationId);
+    expect(revised).toMatchObject({
+      comparisonVersion: 2,
+      expectedFromPreviousObservation: "8.000000",
+      observedQuantity: "8.000000",
+      bookPhysicalAtCutoff: "8.000000",
+      bookAdjustmentNeeded: "0.000000",
+      periodDifference: "0.000000",
+      physicalNetMovement: physicalNet,
+      status: "conclusive",
+      limitations: [],
+      coverage: { complete: true },
+    });
+    const line = revised.coverage.sales.lines.find(
+      (row) => row.saleLineId === saleLineId,
+    );
+    expect(line).toMatchObject({
+      pendingQuantity: "0.000000",
+      reservationsAtCutoff: [{ consumed: "2.000000" }],
+      interval: {
+        reservationsAtBaseline: [
+          { consumed: beforeBaseline ? "2.000000" : "0.000000" },
+        ],
+        recordedMovementIds: beforeBaseline ? [] : [dispatch.id],
+      },
+      limitations: [],
+    });
+    expect(revised.movements[0]).toMatchObject({
+      movementId: dispatch.id,
+      disposition: beforeBaseline
+        ? "physical_interval"
+        : "covered_by_observation",
+      physicalQuantity: physicalNet,
+    });
+    expect(
+      (
+        await c.db
+          .select()
+          .from(stockMovements)
+          .where(eq(stockMovements.id, dispatch.id))
+      )[0],
+    ).toEqual(dispatch);
+    expect(
+      (
+        await c.db
+          .select()
+          .from(comparisons)
+          .where(eq(comparisons.id, original.comparisonId))
+      )[0],
+    ).toEqual(originalRow);
+    expect(
+      (await getCountReview(c.db, f.actor, b.sessionId)).comparisons[0]
+        .coverage,
+    ).toEqual(revised.coverage);
+  },
+);
+
+it("does not let an attributed old dispatch hide a new missing consumption movement", async () => {
+  const f = await setup(),
+    tracked = await item("Despachos con registro incompleto");
+  await receive(f, tracked.id, "10");
+  const sale = await directSale(f, tracked.id, 4);
+  const saleLineId = sale.orders[0].lines[0].id;
+  await c.db
+    .update(saleOrders)
+    .set({ createdAt: new Date("2026-12-12T12:00:00Z") })
+    .where(eq(saleOrders.id, sale.orders[0].id));
+  await c.db.transaction(async (tx) =>
+    deliverLines(tx, f.context, {
+      operationId: await operation(tx, f),
+      orderId: sale.orders[0].id,
+      lines: [{ saleLineId, quantity: 2 }],
+    }),
+  );
+  const [early] = await c.db
+    .select()
+    .from(stockMovements)
+    .where(
+      and(
+        eq(stockMovements.branchId, f.branchId),
+        eq(stockMovements.action, "direct_dispatch"),
+      ),
+    );
+  const [a] = await observe(
+    f,
+    [{ itemId: tracked.id, quantity: "10.000000" }],
+    "2026-12-13",
+    { reviewed: true },
+  );
+  const [fulfillment] = await c.db
+    .select()
+    .from(saleLineFulfillments)
+    .where(eq(saleLineFulfillments.saleLineId, saleLineId));
+  const missingExecution = await c.db.transaction(async (tx) => {
+    await tx
+      .update(saleLineFulfillments)
+      .set({ delivered: 4, revision: 3 })
+      .where(eq(saleLineFulfillments.saleLineId, saleLineId));
+    await tx
+      .update(reservationAllocations)
+      .set({ consumed: "4.000000" })
+      .where(
+        eq(reservationAllocations.reservationId, fulfillment.reservationId),
+      );
+    await tx
+      .update(stockReservations)
+      .set({ state: "settled" })
+      .where(eq(stockReservations.id, fulfillment.reservationId));
+    await tx
+      .update(lotLocationBalances)
+      .set({ reserved: "0.000000" })
+      .where(eq(lotLocationBalances.locationId, f.locationId));
+    return (
+      await tx
+        .insert(fulfillmentEvents)
+        .values({
+          branchId: f.branchId,
+          saleLineId,
+          operationId: await operation(tx, f, "legacy-dispatch"),
+          action: "deliver",
+          quantity: 2,
+          revision: 3,
+        })
+        .returning()
+    )[0];
+  });
+  const [b] = await observe(
+    f,
+    [
+      {
+        itemId: tracked.id,
+        quantity: "6.000000",
+        previousObservationId: a.observationId,
+      },
+    ],
+    "2026-12-14",
+  );
+  await c.db.transaction(async (tx) => {
+    const [event] = await tx
+      .insert(events)
+      .values({
+        branchId: f.branchId,
+        sessionId: b.sessionId,
+        entryId: b.entryId,
+        observationId: b.observationId,
+        operationId: await operation(tx, f),
+        kind: "movement_timing_classified",
+        actorId: admin.id,
+        reason: "Primera entrega física después del corte",
+        evidence: "Registro adelantado contrastado con entrega",
+        data: {},
+      })
+      .returning();
+    await tx.insert(attributions).values({
+      eventId: event.id,
+      movementId: early.id,
+      branchId: f.branchId,
+      itemId: tracked.id,
+      locationId: f.locationId,
+      version: 1,
+      assignment: "physical_interval",
+      intervalStartObservationId: a.observationId,
+      intervalEndObservationId: b.observationId,
+    });
+  });
+  const result = await build(f, b.observationId);
+  expect(result).toMatchObject({
+    physicalNetMovement: "-2.000000",
+    expectedFromPreviousObservation: "8.000000",
+    observedQuantity: "6.000000",
+    periodDifference: "-2.000000",
+    status: "provisional",
+    coverage: { complete: false },
+  });
+  const line = result.coverage.sales.lines.find(
+    (row) => row.saleLineId === saleLineId,
+  );
+  expect(line?.events.map((event) => event.eventId)).toContain(
+    missingExecution.id,
+  );
+  expect(line?.interval?.ambiguousExecutionIds).toContain(missingExecution.id);
+  expect(line?.interval?.recordedMovementIds).toEqual([]);
+  expect(result.limitations).toEqual(
+    expect.arrayContaining([
+      "sale_reservation_consumption_mismatch",
+      "sale_consumption_mismatch",
+      "sale_execution_timing_uncertain",
+    ]),
+  );
+  expect(result.movementIds).toEqual([early.id]);
+});
+
 it("recovers pre-baseline execution with changed settled counters even when its consumption movement is missing", async () => {
   const f = await setup(),
     tracked = await item("Despacho histórico sin movimiento");

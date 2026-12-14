@@ -40,9 +40,10 @@ export function DailyOperationsManager({
     mine: role === "staff" || queryFlag().parse(params.get("mine")),
     locationId: params.get("locationId") ?? "",
     assignedTo: role === "staff" ? "" : (params.get("assignedTo") ?? ""),
-    kind: queryEnum(["", "transfer", "production", "purchase"], "").parse(
-      params.get("kind"),
-    ),
+    kind: queryEnum(
+      ["", "transfer", "production", "purchase", "count"],
+      "",
+    ).parse(params.get("kind")),
     urgency: queryEnum(["", "critical", "high", "scheduled"], "").parse(
       params.get("urgency"),
     ),
@@ -148,6 +149,23 @@ export function DailyOperationsManager({
           </Button>
         </div>
       </header>
+      {data?.countReminder?.status === "pending" && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-4">
+          <div>
+            <h2 className="font-semibold">Control de Inventario Diario</h2>
+            <p className="mt-1 text-sm text-muted">
+              Registrá los insumos antes de comenzar la jornada.
+            </p>
+          </div>
+          <Link
+            href={data.countReminder.href}
+            prefetch={false}
+            className="inline-flex min-h-12 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
+          >
+            Abrir control
+          </Link>
+        </section>
+      )}
       {error && (
         <div
           role="alert"

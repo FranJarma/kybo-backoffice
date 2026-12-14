@@ -127,3 +127,77 @@ The original implementer reported a PostgreSQL 18 RED caused by `MIGRATION_SERVE
 Read every owned implementation/test file and the final edits. Confirmed no generic migrator reactivation; no prior SQL/history edits; no hidden env fallback; no raw credential/database error printing; no report-driven inventory mutation; no duplicate authorization SQL; no current recipe substituted for historical sale components; and no claims that metadata proves external-writer discipline. The only self-review gap found was repeat verification with already-populated count tables; the new real-service/CLI case closes it. Its client-query deprecation was also removed and the affected case verified on both runtimes.
 
 Remaining boundaries are explicit: independent foundation review; actual HTTP/RSC/browser privacy; Tasks 4–7 integration and twelve acceptance criteria; final deployed-commit writer audit; authorized migration/deployment; actual owner configuration; initial supervised physical baseline; and monitor intervals before required mode. None is marked complete by this foundation report.
+
+## Fix round 1 — I1: internal foreign-key enforcement omitted
+
+The independent review of foundation commit `88502b4` found one Important issue: the fingerprint excluded every `pg_trigger` row with `tgisinternal=true`. A disabled internal FK trigger could therefore coexist with `convalidated=true` and `conenforced=true`, yet both preflight and repeated application returned `schemaVerified:true`. The same omission affected the preceding-schema fingerprint. The finding was reproduced before the production fix and is addressed here; independent re-review is still required.
+
+Only `scripts/apply-inventory-counts.ts`, `tests/inventory-count-migration.test.ts`, the relevant operational-guide paragraph and this appended report changed in this round. No settings, readiness, branch/context, Task 4/Task 7, dependency, migration SQL, journal or shared fixture file was changed. The reviewed 0038 source hash remains exactly `c410e73ef05d6f89f437d200d08504a67bbfdcf32e7afc5124ad2a59e8b0f5ee`.
+
+### Corrected fingerprint and ownership boundary
+
+The canonical shape now includes internal enforcement triggers. Its stable attributes cover the declaring constraint/table, trigger host/reference relations and supporting index, trigger function identity/signature, event/type bitmap, enabled state, independent deferral flags, arguments, column names, condition, transition-table names and whether the trigger is a partition clone. Generated `RI_ConstraintTrigger_*` names and runtime OIDs do not enter the shape. Entries are sorted by their complete canonical JSON under `C` collation, preserving duplicate entries rather than deduplicating enforcement.
+
+A constraint's declaring table determines the manifest to which its internal triggers belong. This includes both referencing and referenced sides even when the referenced-side trigger resides on an older table. Thus installing a new FK does not produce a false change to the prior schema, and disabling a new FK's trigger on `items` is correctly reported as target-schema drift. Internal triggers without a linked constraint are included under their host table. Existing user-trigger checks, strict schema matching and the narrow PostgreSQL 16/18 NOT NULL normalization remain unchanged.
+
+The metadata choice was checked against the primary PostgreSQL 18 catalog documentation for [pg_trigger](https://www.postgresql.org/docs/18/catalog-pg-trigger.html) and [pg_constraint](https://www.postgresql.org/docs/18/catalog-pg-constraint.html). This is catalog verification, not proof of external-writer discipline or runtime permissions.
+
+### Fresh semantic pins from actual native catalogs
+
+The ignored local probe reads and executes the exact canonical metadata SQL from the implementation. It applies the complete actual preceding SQL history to an initially empty disposable database, captures the prior manifest, executes the unchanged 0038 SQL, and captures both manifests afterward. It rejects any difference between the prior-before and prior-after values. No synthetic production history or exported bypass was introduced.
+
+```sh
+KYBO_TEST_POSTGRES_BIN=/workspace/scratch/3717224aabd6/inventory-test-runtime/pg18-runtime/node_modules/@embedded-postgres/linux-x64/native/bin python .superpowers/sdd/2026-12-14-daily-inventory-control/run_with_postgres.py node --import tsx .superpowers/sdd/2026-12-14-daily-inventory-control/task8-fingerprint-probe.ts
+python .superpowers/sdd/2026-12-14-daily-inventory-control/run_with_postgres.py node --import tsx .superpowers/sdd/2026-12-14-daily-inventory-control/task8-fingerprint-probe.ts
+```
+
+**Both commands exited 0.** Native server versions `180007` and `160002` returned identical values:
+
+| Pin | Fresh native 18.7 and 16.2 value |
+| --- | --- |
+| Unchanged 0038 SQL SHA-256 | `c410e73ef05d6f89f437d200d08504a67bbfdcf32e7afc5124ad2a59e8b0f5ee` |
+| Prior semantic schema, before and after 0038 | `335a096ba92808c354b614662fa83d11c09167765eb029e06aedb91cf5a13e81` |
+| Target semantic schema | `c7c4df7fa248c3b8d9b1973fa5245aa3131cf384bd16683ddee7b24ae16813c5` |
+
+Only the two semantic manifest pins changed. Their change reflects the newly included enforcement metadata; it does not normalize a different schema or alter any historical SQL hash.
+
+### Observed RED and GREEN regression
+
+Six focused cases run the actual migration CLI. Each disables one internal FK trigger while verifying the constraint still advertises validation/enforcement, expects the relevant drift error with empty stdout, restores the trigger in `finally`, and confirms the valid preflight succeeds again. The preceding FK is `branch_memberships_user_id_user_id_fk`; the installed-target cases cover the reviewer's `count_comparison_scope_fk` trigger on `inventory_count_entries` and the new count-entry item FK's referenced-side trigger on the older `items` table. Both preflight and applying/repeated-applying modes are covered.
+
+The same command was observed before and after the production change:
+
+```sh
+KYBO_TEST_POSTGRES_BIN=/workspace/scratch/3717224aabd6/inventory-test-runtime/pg18-runtime/node_modules/@embedded-postgres/linux-x64/native/bin python .superpowers/sdd/2026-12-14-daily-inventory-control/run_with_postgres.py node node_modules/vitest/vitest.mjs run tests/inventory-count-migration.test.ts -t 'disabled internal FK'
+```
+
+**RED — 16:00:39 UTC, exit 1: 1 file failed; 6 tests failed, 11 skipped; 6.10s.** Each case failed because the CLI resolved with `schemaVerified:true` instead of rejecting. There were no fixture/import/query errors. In the preceding apply case, the unsafe fixture was even accepted for installation, demonstrating the gate failure on an isolated disposable database.
+
+**GREEN — 16:04:23 UTC, exit 0: 1 file passed; 6 tests passed, 11 skipped; 8.77s.** The preceding-schema cases now return `MIGRATION_PRIOR_SCHEMA_DRIFT`; the target cases, including the trigger hosted on `items`, return `MIGRATION_SCHEMA_DRIFT`. History remains unchanged after rejection, and target cases also retain identical physical balances. The SQL is not rerun or repaired to hide drift.
+
+### Complete relevant rehearsal after the fix
+
+```sh
+KYBO_TEST_POSTGRES_BIN=/workspace/scratch/3717224aabd6/inventory-test-runtime/pg18-runtime/node_modules/@embedded-postgres/linux-x64/native/bin python .superpowers/sdd/2026-12-14-daily-inventory-control/run_with_postgres.py node node_modules/vitest/vitest.mjs run tests/inventory-count-migration.test.ts
+python .superpowers/sdd/2026-12-14-daily-inventory-control/run_with_postgres.py node node_modules/vitest/vitest.mjs run tests/inventory-count-migration.test.ts
+```
+
+**Native 18.7 — 16:05:03 UTC, exit 0: 1 file, 17 tests passed, 24.95s.**
+
+**Native 16.2 — 16:05:02 UTC, exit 0: 1 file, 17 tests passed, 24.47s.**
+
+Each run contains sixteen native cases and the real PGlite/PostgreSQL 18.3 migration case. All prior history, partial-object, content-rollback, atomicity, repeat, sequence, CLI, private readiness CLI and submitted-evidence/policy preservation cases still pass. No test was skipped in these complete runs and no warning appeared. Separate readiness/branch suites were not repeated because this correction does not change those services.
+
+### Static validation and self-review
+
+```sh
+node node_modules/typescript/bin/tsc --noEmit --pretty false --incremental false --project /tmp/kybo-count-task8-fix1-tsconfig.json
+node node_modules/eslint/bin/eslint.js scripts/apply-inventory-counts.ts tests/inventory-count-migration.test.ts
+node node_modules/prettier/bin/prettier.cjs --check scripts/apply-inventory-counts.ts tests/inventory-count-migration.test.ts docs/operations/daily-inventory-control.md
+git diff --check -- scripts/apply-inventory-counts.ts tests/inventory-count-migration.test.ts docs/operations/daily-inventory-control.md
+sha256sum drizzle/0038_inventory_counts.sql
+```
+
+All commands exited **0**: no TypeScript diagnostics, no lint errors or warnings, all matched files formatted, no whitespace errors, and the unchanged SQL hash shown above. The temporary TypeScript config extends the existing repository configuration without weakening strictness and includes only the two changed TypeScript files and their normal dependencies. This scoped check does not claim whole-branch acceptance.
+
+Self-review covered the entire scoped diff, canonical ordering, stable identifiers, enabled/deferral state, prior/target ownership partition and its exact error codes, restoration in fixture cleanup, the fresh cross-version pins and the unchanged source hash. The full real-CLI tests retain the enabled policy and existing submitted observations; no read-only mode, unknown-cost behavior, history checks or migration permissions changed. This round resolves I1 at implementation level and is ready for independent re-review. Whole-branch acceptance and the authorized real pilot remain pending.

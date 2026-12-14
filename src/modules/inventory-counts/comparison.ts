@@ -774,10 +774,21 @@ async function readSalesEvidence(
       const consumptionRows = subjectRows.filter((row) =>
         ["sale_consume", "direct_dispatch"].includes(row.action),
       );
-      const recordedConsumption = -consumptionRows.reduce(
-        (sum, row) => sum + integer(row.quantity),
-        0n,
-      );
+      // Frozen counters follow ledger recording, not the physical timing an
+      // administrator later attributes. Keep that frontier separate: an old
+      // attributed dispatch cannot satisfy a new missing consumption change.
+      const recordedRows = baseline
+        ? subjectRows.filter(
+            (row) =>
+              row.sequence > baseline.cutoffSequence &&
+              row.sequence <= observation.cutoffSequence,
+          )
+        : [];
+      const recordedConsumption = -recordedRows
+        .filter((row) =>
+          ["sale_consume", "direct_dispatch"].includes(row.action),
+        )
+        .reduce((sum, row) => sum + integer(row.quantity), 0n);
       const consumptionChange =
         previous === null
           ? null
@@ -875,6 +886,7 @@ async function readSalesEvidence(
               returnDocumentIds.includes(row.documentId),
             ),
           ].map((row) => row.movementId),
+          recordedMovementIds: recordedRows.map((row) => row.movementId),
           legacyContext: contextualLineIds.has(line.id),
           ambiguousExecutionIds: [...ambiguousIds],
         },

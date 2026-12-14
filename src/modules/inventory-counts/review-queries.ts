@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
+import type { Tx } from "@/db/types";
 import type { Actor } from "@/lib/access";
 import { AppError } from "@/lib/errors";
 import {
@@ -33,6 +34,15 @@ import {
 } from "./comparison";
 import type { CountCaptureStatus, CountReviewEventKind } from "./types";
 import { integer, safeScaled, six } from "@/modules/inventory/decimal";
+import {
+  lockCountReviewContext,
+  type CountObservation,
+} from "./review-context";
+import { lockCountSettings } from "./settings";
+import {
+  readCountReviewScopeOptions,
+  type CountAdditionalScopeOption,
+} from "./scope";
 
 const decimal = z.string().regex(/^-?\d+\.\d{6}$/);
 const sequence = z.string().regex(/^\d+$/);
@@ -143,6 +153,7 @@ const saleEvidence = z.object({
     .object({
       reservationsAtBaseline: z.array(saleReservation).nullable(),
       movementIds: z.array(z.string()),
+      recordedMovementIds: z.array(z.string()).optional(),
       legacyContext: z.boolean(),
       ambiguousExecutionIds: z.array(z.string()),
     })
@@ -282,12 +293,104 @@ export type CountReviewDetailsDTO = {
   branchId: string;
   openingDate: string;
   status: CountCaptureStatus;
+  revision: number;
+  /** Session-only frontier; combine with selected row frontiers for a recount. */
+  reviewSequence: string;
+  scopeChangeNote: string | null;
+  recountOptions: { additionalScopes: CountAdditionalScopeOption[] };
   comparisons: (CountReviewComparisonDTO & {
     investigationState: CountInvestigationState;
+    observationRevision: number;
+    reviewSequence: string;
   })[];
   history: CountReviewComparisonDTO[];
   reviewEvents: CountReviewEventDTO[];
 };
+
+async function readReviewRefreshContext(
+  tx: Tx,
+  branchId: string,
+  selected: readonly CountObservation[],
+  sessionIds: readonly string[],
+) {
+  const ids = [
+    ...new Set(
+      selected.flatMap((row) =>
+        row.previousObservationId ? [row.previousObservationId] : [],
+      ),
+    ),
+  ];
+  const baselines = ids.length
+    ? await tx
+        .select()
+        .from(observations)
+        .where(
+          and(
+            eq(observations.branchId, branchId),
+            inArray(observations.id, ids),
+          ),
+        )
+    : [];
+  const relatedSessions = [
+    ...new Set([...sessionIds, ...baselines.map((row) => row.sessionId)]),
+  ];
+  const reviewRows = relatedSessions.length
+    ? await tx
+        .select()
+        .from(events)
+        .where(
+          and(
+            eq(events.branchId, branchId),
+            inArray(events.sessionId, relatedSessions),
+          ),
+        )
+        .orderBy(desc(events.sequence))
+    : [];
+  return { baselines, reviewRows };
+}
+type ReviewRefreshContext = Awaited<
+  ReturnType<typeof readReviewRefreshContext>
+>;
+function currentReviewSequence(
+  observation: CountObservation,
+  context: ReviewRefreshContext,
+): string {
+  const baseline = context.baselines.find(
+    (row) => row.id === observation.previousObservationId,
+  );
+  return (
+    context.reviewRows
+      .find(
+        (event) =>
+          event.sessionId === observation.sessionId ||
+          event.sessionId === baseline?.sessionId,
+      )
+      ?.sequence.toString() ?? "0"
+  );
+}
+/** A manager can invalidate trust without receiving or publishing private
+ * analysis. Match the entire physical lineage by entry, including an amended
+ * baseline, and preserve every earlier published comparison unchanged. */
+function needsCorrectionRefresh(
+  comparison: typeof comparisons.$inferSelect,
+  observation: CountObservation,
+  context: ReviewRefreshContext,
+): boolean {
+  const frontier = BigInt(
+    readCountComparisonEvidence(comparison.coverage)
+      .latestReviewEventSequence ?? "0",
+  );
+  const baseline = context.baselines.find(
+    (row) => row.id === observation.previousObservationId,
+  );
+  return context.reviewRows.some(
+    (event) =>
+      event.kind === "correction_requested" &&
+      event.sequence > frontier &&
+      (event.entryId === observation.entryId ||
+        event.entryId === baseline?.entryId),
+  );
+}
 
 /** Fresh authorization precedes all private reads and first-view publication.
  * Existing published evidence is projected as stored, never recalculated just
@@ -300,19 +403,45 @@ export async function getCountReview(
   return db.transaction(
     async (tx) => {
       const ctx = await requireCountAdministrator(tx, actor);
+      await lockCountSettings(tx, ctx.branchId);
       const [session] = await tx
         .select()
         .from(sessions)
         .where(
           and(eq(sessions.id, sessionId), eq(sessions.branchId, ctx.branchId)),
-        )
-        .for("update");
+        );
       if (!session)
         throw new AppError(
           "NOT_FOUND",
           "El control no está disponible en esta sucursal.",
           404,
         );
+      const sourceEntries = await tx
+        .select({ id: entries.id })
+        .from(entries)
+        .where(
+          and(
+            eq(entries.sessionId, session.id),
+            eq(entries.branchId, ctx.branchId),
+          ),
+        );
+      if (session.status === "submitted")
+        await lockCountReviewContext(tx, ctx, {
+          sessionId: session.id,
+          entryIds: sourceEntries.map((row) => row.id),
+          allowEmptySelection: true,
+        });
+      else
+        await tx
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.id, session.id),
+              eq(sessions.branchId, ctx.branchId),
+            ),
+          )
+          .for("update");
       const observationRows = await tx
         .select()
         .from(observations)
@@ -327,6 +456,12 @@ export async function getCountReview(
       for (const observation of observationRows)
         if (!effective.has(observation.entryId))
           effective.set(observation.entryId, observation);
+      const refresh = await readReviewRefreshContext(
+        tx,
+        ctx.branchId,
+        [...effective.values()],
+        [session.id],
+      );
       let stored = await tx
         .select()
         .from(comparisons)
@@ -340,10 +475,12 @@ export async function getCountReview(
         .orderBy(asc(comparisons.entryId), desc(comparisons.version));
       let built = false;
       for (const observation of effective.values()) {
+        const published = stored.find(
+          (comparison) => comparison.observationId === observation.id,
+        );
         if (
-          !stored.some(
-            (comparison) => comparison.observationId === observation.id,
-          )
+          !published ||
+          needsCorrectionRefresh(published, observation, refresh)
         ) {
           await buildCountComparison(tx, ctx, observation.id);
           built = true;
@@ -378,16 +515,9 @@ export async function getCountReview(
             isNotNull(comparisons.publishedAt),
           ),
         );
-      const reviewRows = await tx
-        .select()
-        .from(events)
-        .where(
-          and(
-            eq(events.sessionId, session.id),
-            eq(events.branchId, ctx.branchId),
-          ),
-        )
-        .orderBy(desc(events.sequence));
+      const reviewRows = refresh.reviewRows.filter(
+        (event) => event.sessionId === session.id,
+      );
       const history = stored.map((row) => {
         const evidence = readCountComparisonEvidence(row.coverage);
         const links = membership
@@ -436,9 +566,17 @@ export async function getCountReview(
         branchId: ctx.branchId,
         openingDate: session.openingDate,
         status: session.status,
+        revision: session.revision,
+        reviewSequence: reviewRows[0]?.sequence.toString() ?? "0",
+        ...(await readCountReviewScopeOptions(tx, ctx, session)),
         comparisons: [...latest.values()]
           .map((comparison) => ({
             ...comparison,
+            observationRevision: effective.get(comparison.entryId)!.version,
+            reviewSequence: currentReviewSequence(
+              effective.get(comparison.entryId)!,
+              refresh,
+            ),
             investigationState: effective.has(comparison.entryId)
               ? countInvestigationState(
                   reviewRows,
@@ -537,6 +675,10 @@ export async function listCountReviews(
           "El control no está disponible en esta sucursal.",
           404,
         );
+      // Serialize this multi-statement projection with correction writers. It
+      // never publishes, but must not combine an older conclusive aggregate
+      // with a later correction frontier from another statement snapshot.
+      await lockCountSettings(tx, ctx.branchId);
       const sessionRows = await tx
         .select()
         .from(sessions)
@@ -609,6 +751,12 @@ export async function listCountReviews(
       for (const row of comparisonRows)
         if (!latestComparisons.has(row.entryId))
           latestComparisons.set(row.entryId, row);
+      const refresh = await readReviewRefreshContext(
+        tx,
+        ctx.branchId,
+        [...latestObservations.values()],
+        sessionIds,
+      );
       const rows = sessionRows.map((session): CountReviewListRow => {
         const scopedEntries = entryRows.filter(
           (row) => row.sessionId === session.id,
@@ -618,8 +766,10 @@ export async function listCountReviews(
         );
         const current = observed.flatMap((row) => {
           const comparison = latestComparisons.get(row.id);
+          const observation = latestObservations.get(row.id)!;
           return comparison &&
-            comparison.observationId === latestObservations.get(row.id)?.id
+            comparison.observationId === observation.id &&
+            !needsCorrectionRefresh(comparison, observation, refresh)
             ? [comparison]
             : [];
         });

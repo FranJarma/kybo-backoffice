@@ -222,6 +222,208 @@ export async function readCountScope(
       .digest("hex"),
   };
 }
+
+/** A complementary count is a frozen selection, not another complete opening.
+ * Explicitly selected rows remain required, including otherwise optional rows. */
+export type CountAdditionalScope = { itemId: string; locationId: string };
+export type CountAdditionalScopeOption = Pick<
+  CountScopeRow,
+  | "itemId"
+  | "locationId"
+  | "itemCode"
+  | "itemName"
+  | "locationName"
+  | "baseUnit"
+  | "conversions"
+>;
+const eligibleAdditionalScope = (row: CountScopeRow) =>
+  row.required &&
+  row.configurationIssues.every((issue) => issue === "stock_not_tracked");
+async function readRecountScope(
+  db: AppDb | Tx,
+  settings: CountSettings,
+  selected: (typeof entries.$inferSelect)[],
+  additional: CountAdditionalScope[] = [],
+) {
+  const selectedKeys = new Set([...selected.map(key), ...additional.map(key)]);
+  const complete = await readCountScope(db, settings, selected);
+  if (
+    additional.some(
+      (pair) =>
+        !complete.rows.some(
+          (row) => key(row) === key(pair) && eligibleAdditionalScope(row),
+        ),
+    )
+  )
+    throw new AppError(
+      "COUNT_SCOPE_CHANGED",
+      "El insumo o ubicación nuevos no forman parte del alcance vigente de esta sucursal.",
+      409,
+    );
+  const rows = complete.rows
+    .filter((row) => selectedKeys.has(key(row)))
+    .map((row) => ({ ...row, required: true, exclusionReason: null }));
+  if (!selectedKeys.size || rows.length !== selectedKeys.size)
+    throw new AppError(
+      "COUNT_SCOPE_CHANGED",
+      "Revisá los insumos seleccionados para el recuento.",
+      409,
+    );
+  return {
+    rows,
+    fingerprint: createHash("sha256")
+      .update(JSON.stringify({ settingsRevision: settings.revision, rows }))
+      .digest("hex"),
+  };
+}
+
+/** Caller has locked the source session and its selected entries, and validated
+ * the complete actor/assignee set before those locks. No old token is copied. */
+export async function createRecountScope(
+  tx: Tx,
+  ctx: OperationalContext,
+  source: typeof sessions.$inferSelect,
+  selected: (typeof entries.$inferSelect)[],
+  settings: CountSettings,
+  assignedTo: string,
+  additional: CountAdditionalScope[] = [],
+) {
+  const schedule = deriveCountSchedule(settings, new Date());
+  if (!schedule.required || !schedule.openingDate)
+    throw new AppError(
+      "COUNT_DAY_CLOSED",
+      "No hay una jornada habilitada para realizar el recuento.",
+      409,
+    );
+  const sourceEntries = await tx
+    .select()
+    .from(entries)
+    .where(
+      and(eq(entries.sessionId, source.id), eq(entries.branchId, ctx.branchId)),
+    );
+  if (
+    additional.some((pair) =>
+      sourceEntries.some((row) => key(row) === key(pair)),
+    ) ||
+    new Set(additional.map(key)).size !== additional.length
+  )
+    throw new AppError(
+      "COUNT_SCOPE_CHANGED",
+      "El insumo ya tiene una fila en el control original. Elegí esa fila para repetir su medición.",
+      409,
+    );
+  const scope = await readRecountScope(tx, settings, selected, additional);
+  const [session] = await tx
+    .insert(sessions)
+    .values({
+      branchId: ctx.branchId,
+      openingDate: schedule.openingDate,
+      kind: "recount",
+      openingSessionId:
+        source.kind === "opening" ? source.id : source.openingSessionId!,
+      settingsRevision: settings.revision,
+      policySnapshot: settings,
+      assignedTo,
+      createdBy: ctx.actorId,
+    })
+    .returning();
+  const rows: CountManifestRow[] = scope.rows.map((row) => ({
+    ...row,
+    entryId: randomUUID(),
+    entryRevision: 1,
+  }));
+  await tx
+    .insert(manifests)
+    .values({
+      sessionId: session.id,
+      branchId: ctx.branchId,
+      revision: 1,
+      settingsRevision: settings.revision,
+      fingerprint: scope.fingerprint,
+      rows,
+      createdBy: ctx.actorId,
+    });
+  await tx.insert(entries).values(
+    rows.map(({ entryId, entryRevision, ...row }) => ({
+      ...row,
+      id: entryId,
+      sessionId: session.id,
+      branchId: ctx.branchId,
+      originalEntryId:
+        selected.find((entry) => key(entry) === key(row))?.id ?? null,
+      manifestRevision: 1,
+      revision: entryRevision,
+    })),
+  );
+  return session;
+}
+
+/** Called only by the private authorized detail query. A later catalogue or
+ * tolerance edit never changes the submitted manifest or its coverage. */
+export async function readCountReviewScopeOptions(
+  tx: Tx,
+  ctx: OperationalContext,
+  source: typeof sessions.$inferSelect,
+) {
+  const sourceEntries = await tx
+    .select()
+    .from(entries)
+    .where(
+      and(eq(entries.sessionId, source.id), eq(entries.branchId, ctx.branchId)),
+    );
+  const settings = await readCountSettings(tx, ctx);
+  const scope = await readCountScope(tx, settings, sourceEntries);
+  const additionalScopes: CountAdditionalScopeOption[] = scope.rows
+    .filter(
+      (row) =>
+        eligibleAdditionalScope(row) &&
+        !sourceEntries.some((entry) => key(entry) === key(row)),
+    )
+    .map(
+      ({
+        itemId,
+        locationId,
+        itemCode,
+        itemName,
+        locationName,
+        baseUnit,
+        conversions,
+      }) => ({
+        itemId,
+        locationId,
+        itemCode,
+        itemName,
+        locationName,
+        baseUnit,
+        conversions,
+      }),
+    );
+  const [manifest] = await tx
+    .select()
+    .from(manifests)
+    .where(
+      and(
+        eq(manifests.sessionId, source.id),
+        eq(manifests.branchId, ctx.branchId),
+        eq(manifests.revision, source.manifestRevision),
+      ),
+    );
+  const fingerprint =
+    source.kind === "recount" && sourceEntries.length
+      ? (await readRecountScope(tx, settings, sourceEntries)).fingerprint
+      : scope.fingerprint;
+  const physicalDayChanged =
+    settings.timeZone !== source.policySnapshot.timeZone ||
+    settings.dayBoundary !== source.policySnapshot.dayBoundary ||
+    settings.policyVersion !== source.policySnapshot.policyVersion;
+  const scopeChangeNote =
+    source.status !== "submitted" || manifest?.fingerprint === fingerprint
+      ? null
+      : physicalDayChanged
+        ? "Cambió la definición de la jornada después del envío. La cobertura original se conserva; realizá un recuento con la jornada vigente para conciliar."
+        : "El catálogo o la configuración cambió después del envío. La cobertura original se conserva; los cambios se aplican a próximas aperturas y recuentos.";
+  return { scopeChangeNote, recountOptions: { additionalScopes } };
+}
 async function loadSession(tx: Tx, ctx: OperationalContext, sessionId: string) {
   const [session] = await tx
     .select()
@@ -256,7 +458,10 @@ async function materializeCountScope(
       ),
     )
     .orderBy(asc(entries.id));
-  const currentScope = await readCountScope(tx, settings, previousEntries);
+  const currentScope =
+    session.kind === "recount"
+      ? await readRecountScope(tx, settings, previousEntries)
+      : await readCountScope(tx, settings, previousEntries);
   if (!currentScope.rows.length)
     throw new AppError(
       "COUNT_SCOPE_EMPTY",
@@ -288,17 +493,15 @@ async function materializeCountScope(
       entryRevision: old ? old.revision + (changed ? 1 : 0) : 1,
     };
   });
-  await tx
-    .insert(manifests)
-    .values({
-      sessionId: session.id,
-      branchId: ctx.branchId,
-      revision: manifestRevision,
-      settingsRevision: settings.revision,
-      fingerprint: currentScope.fingerprint,
-      rows,
-      createdBy: ctx.actorId,
-    });
+  await tx.insert(manifests).values({
+    sessionId: session.id,
+    branchId: ctx.branchId,
+    revision: manifestRevision,
+    settingsRevision: settings.revision,
+    fingerprint: currentScope.fingerprint,
+    rows,
+    createdBy: ctx.actorId,
+  });
   const added: (typeof entries.$inferInsert)[] = [];
   for (const { entryId, entryRevision, ...row } of rows) {
     const old = oldByKey.get(key(row));
@@ -345,19 +548,17 @@ async function materializeCountScope(
     )
     .returning();
   if (previous)
-    await tx
-      .insert(events)
-      .values({
-        branchId: ctx.branchId,
-        sessionId: session.id,
-        settingsRevision: settings.revision,
-        sessionRevision: saved.revision,
-        operationId,
-        kind: "scope_revised",
-        actorId: ctx.actorId,
-        reason: "Actualización del alcance del control",
-        data: { previousManifestRevision: previous.revision, manifestRevision },
-      });
+    await tx.insert(events).values({
+      branchId: ctx.branchId,
+      sessionId: session.id,
+      settingsRevision: settings.revision,
+      sessionRevision: saved.revision,
+      operationId,
+      kind: "scope_revised",
+      actorId: ctx.actorId,
+      reason: "Actualización del alcance del control",
+      data: { previousManifestRevision: previous.revision, manifestRevision },
+    });
   return saved;
 }
 
@@ -426,20 +627,18 @@ export async function ensureOpeningSession(
         settings,
         operationId,
       );
-      await tx
-        .insert(events)
-        .values({
-          branchId: ctx.branchId,
-          sessionId: saved.id,
-          settingsRevision: settings.revision,
-          sessionRevision: saved.revision,
-          operationId,
-          kind: "session_created",
-          actorId: ctx.actorId,
-          assignmentTo: ctx.actorId,
-          reason: "Asignación inicial de apertura",
-          data: { manifestRevision: saved.manifestRevision },
-        });
+      await tx.insert(events).values({
+        branchId: ctx.branchId,
+        sessionId: saved.id,
+        settingsRevision: settings.revision,
+        sessionRevision: saved.revision,
+        operationId,
+        kind: "session_created",
+        actorId: ctx.actorId,
+        assignmentTo: ctx.actorId,
+        reason: "Asignación inicial de apertura",
+        data: { manifestRevision: saved.manifestRevision },
+      });
       return countSessionSummary(saved);
     },
     { isolationLevel: "read committed" },
@@ -523,7 +722,10 @@ export async function assertCurrentCountManifest(
     branchId,
     timeZone: session.policySnapshot.timeZone,
   });
-  const current = await readCountScope(tx, settings, currentEntries);
+  const current =
+    session.kind === "recount"
+      ? await readRecountScope(tx, settings, currentEntries)
+      : await readCountScope(tx, settings, currentEntries);
   if (!manifest || manifest.fingerprint !== current.fingerprint)
     throw new AppError(
       "COUNT_SCOPE_CHANGED",
@@ -559,19 +761,17 @@ export async function assignCountSession(
       // The command guard validated and locked actor + assignee before this
       // session lock, including current target membership on an idempotent replay.
       const revision = session.revision + 1;
-      await tx
-        .insert(events)
-        .values({
-          branchId: ctx.branchId,
-          sessionId: session.id,
-          sessionRevision: revision,
-          operationId,
-          kind: "session_assigned",
-          actorId: ctx.actorId,
-          assignmentFrom: session.assignedTo,
-          assignmentTo: input.assignedTo,
-          reason: input.reason,
-        });
+      await tx.insert(events).values({
+        branchId: ctx.branchId,
+        sessionId: session.id,
+        sessionRevision: revision,
+        operationId,
+        kind: "session_assigned",
+        actorId: ctx.actorId,
+        assignmentFrom: session.assignedTo,
+        assignmentTo: input.assignedTo,
+        reason: input.reason,
+      });
       const [saved] = await tx
         .update(sessions)
         .set({ assignedTo: input.assignedTo, revision, updatedAt: new Date() })

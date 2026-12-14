@@ -358,7 +358,7 @@ export function TaskDetail({
           Actualizar tarea conservando lo escrito
         </Button>
       )}
-      {!closed && (
+      {!closed && current.kind !== "count" && (
         <div className="space-y-5">
           {canManage && (
             <div className="space-y-2">

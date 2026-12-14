@@ -14,6 +14,9 @@ export type CountSaleIntervalEvidence = {
   reservationsAtBaseline: CountSaleReservationEvidence[] | null;
   /** Subject-scope ledger members, never companion component rows. */
   movementIds: string[];
+  /** Subject rows recorded between the frozen cutoffs, regardless of physical
+   * timing attribution. Optional for already published version-1 evidence. */
+  recordedMovementIds?: string[];
   /** A discovery hint, not proof of physical interval membership. */
   legacyContext: boolean;
   ambiguousExecutionIds: string[];
@@ -189,11 +192,13 @@ export function inspectCountSaleEvidence(
             (sum, row) => sum + integer(row.consumed),
             0n,
           ) - before.reduce((sum, row) => sum + integer(row.consumed), 0n);
-        const memberIds = new Set(line.interval.movementIds);
+        const recordedIds = new Set(
+          line.interval.recordedMovementIds ?? line.interval.movementIds,
+        );
         const recorded = -lineMovements
           .filter(
             (row) =>
-              memberIds.has(row.movementId) &&
+              recordedIds.has(row.movementId) &&
               ["sale_consume", "direct_dispatch"].includes(row.action),
           )
           .reduce((sum, row) => sum + integer(row.quantity), 0n);
@@ -326,6 +331,11 @@ export function inspectCountSaleEvidence(
                   ...row,
                 })) ?? null,
               movementIds: [...line.interval.movementIds],
+              ...(line.interval.recordedMovementIds !== undefined
+                ? {
+                    recordedMovementIds: [...line.interval.recordedMovementIds],
+                  }
+                : {}),
               ambiguousExecutionIds: [...line.interval.ambiguousExecutionIds],
             },
           }

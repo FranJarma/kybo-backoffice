@@ -262,3 +262,74 @@ The database has no frozen fulfillment-event frontier in the count snapshot. Con
 Read the complete owned code/test diff after formatting. Confirmed that physical calculation inputs are unchanged; companion rows are explanation-only; baseline counters come from the exact linked immutable snapshot; settled-history filtering does not erase published comparisons; and the optional typed interval extension preserves the historical read contract. Existing partial preparation, direct dispatch, combo/modifier, cancellation/return, private access, amendment, attribution, and publication tests all remain green.
 
 I1 and I2 are addressed and ready for the parent's scoped rereview. Existing Task 4 authorization/replay and explicit-version-rebuild obligations remain as documented above. The fix commit SHA is supplied in the handoff; only the six paths listed in this round are committed.
+
+## Fix round 2 of 5 — recording frontier versus attributed physical timing
+
+Reviewed head: `cfddcd7f94c057bbc92651fcfc72a440e4e35397`. The runtime reset removed the original implementer and reviewer before the latter wrote its final round-1 document. `inventory_task_3_recovery` read the persisted task brief, initial and round-1 reports, original review, recovered reviewer messages, integration contracts, repository directives, pertinent installed Next data-security/DAL guidance, and the receiving-code-review/TDD guidance. The parent accepted the recovered Important finding; no new architectural decision was necessary.
+
+### Confirmed finding and fix
+
+Round 1 correctly discovered missing execution evidence and excluded unchanged settled history, but used the complete subject comparison member set when comparing frozen reservation counters. Explicit physical timing attribution can include a movement recorded before A or after B, while those counters describe only changes between the recording frontiers. The same conflation also affected the reader's missing-consumption discovery.
+
+The fix adds optional `CountSaleIntervalEvidence.recordedMovementIds`. New comparisons populate it with subject-scope ledger rows satisfying the exact bigint recording interval `A < sequence <= B`, independently of administrative physical timing. Existing `movementIds` retain comparison membership, including attributed or timing-excluded rows. The counter verifier uses the recording set; the reader independently uses the same exact frontier to determine whether frozen consumption increased beyond recorded consumption. No snapshot, physical arithmetic, movement classification, document, permission, database schema, or ledger writer changed.
+
+The private evidence adapter explicitly preserves the optional field. Published version-1 evidence without it remains readable. The pure verifier's compatibility path retains the former member-set behavior when callers provide older evidence; persisted historical comparisons are read, not silently recalculated. Public builder/query signatures are unchanged. `review-queries.ts` changes only one optional Zod field and is ready for Task 4's separate query integration after this commit.
+
+### Behavioral regressions
+
+Three real-service database cases cover the distinction:
+
+1. **Early-recorded dispatch:** receipt10, real dispatch2 recorded before A, reviewed A physically10, B physically8. An audited attribution assigns that dispatch to A→B. Frozen consumed counters are2 at both cuts. The revised comparison is conclusive with physical net−2, expected8, observed8, period difference0 and book adjustment0; its recording member set is empty. The earlier comparison and original ledger row remain identical.
+2. **Late-recorded dispatch:** reviewed A physically8 while the recorded allocation is still unconsumed; real dispatch2 then records before B8. An audited `covered_by_observation` attribution establishes that A already included the physical dispatch. Counters change0→2, the recording set retains the dispatch, and physical net is0. The revised comparison stays conclusive with no artificial mismatch. This compatibility case was already green before the fix and protects the opposite direction.
+3. **An old attributed dispatch cannot hide a genuinely missing new movement:** a real partial dispatch2 records before A10. Historical incomplete evidence then increments consumed counters2→4 and retains a second delivery event for2 without a ledger row. B declares6, and the earlier dispatch is physically attributed to A→B. Before the fix, its quantity masked the missing recording and falsely produced conclusive coverage. After the fix, physical net remains exactly−2 and difference−2, but the second event is recovered with explicit ambiguous timing and both consumption-mismatch limitations. No missing physical quantity is manufactured.
+
+These cases use the existing submitted-observation fixture and real sales/fulfillment/receipt services. The incomplete historical execution is represented by schema-valid retained rows, as in the original I1 regression; it does not claim that today's atomic writer produces partial history. No guard, constraint, trigger or shared fixture was weakened.
+
+### Commands and observed output
+
+1. **RED**, before any production edits:
+
+   ```sh
+   node node_modules/prettier/bin/prettier.cjs --write tests/inventory-count-sales.integration.test.ts
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-sales.integration.test.ts -t 'dispatch counter coherence|attributed old dispatch'
+   ```
+
+   At15:39:02 UTC: **2 failed,1 passed,15 skipped; exit1;6.81s**. The early-recorded case returned provisional/incomplete with `sale_reservation_consumption_mismatch` instead of conclusive/complete/empty limitations. The missing-new-movement case returned conclusive/complete instead of provisional/incomplete. Both reached their intended assertions; the mirrored late-recorded case passed.
+
+2. **Focused GREEN**, after the three-module fix and explicit persisted recording-set assertions:
+
+   ```sh
+   node node_modules/prettier/bin/prettier.cjs --write src/modules/inventory-counts/comparison.ts src/modules/inventory-counts/sales-evidence.ts src/modules/inventory-counts/review-queries.ts tests/inventory-count-sales.integration.test.ts
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-sales.integration.test.ts -t 'dispatch counter coherence|attributed old dispatch'
+   ```
+
+   At15:39:48 UTC: **3 passed,15 skipped; exit0;6.70s**. The two attributed cases additionally round-trip the new evidence through `getCountReview`, retain their earlier immutable comparison rows, and verify the ledger rows are unchanged.
+
+3. **Final whole Task3 focused regression**, run once after GREEN:
+
+   ```sh
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-sales.integration.test.ts tests/inventory-count-comparison.test.ts tests/fulfillment-quantities.unit.test.ts
+   ```
+
+   At15:40:30 UTC: **3 files passed,57 tests passed; exit0;9.78s** —34 pure Task3,18 disposable DB Task3,5 existing fulfillment cases. This retains both original I1/I2 regressions and all existing physical arithmetic, attribution, historical composition, partial execution, privacy, lineage and publication checks. No production or test edits followed this run.
+
+4. **Scoped lint and isolated typecheck:**
+
+   ```sh
+   node node_modules/eslint/bin/eslint.js src/modules/inventory-counts/comparison.ts src/modules/inventory-counts/sales-evidence.ts src/modules/inventory-counts/review-queries.ts tests/inventory-count-sales.integration.test.ts
+   node node_modules/typescript/bin/tsc --noEmit --pretty false --incremental false --project /tmp/kybo-count-task3-tsconfig.json
+   ```
+
+   Both completed with **no diagnostics**, grouped command **exit0**. The temporary TypeScript scope is the same as the earlier Task3 report. No global or unrelated package-wide suite was run.
+
+5. **Whitespace and self-review:**
+
+   ```sh
+   git diff --check -- src/modules/inventory-counts/comparison.ts src/modules/inventory-counts/sales-evidence.ts src/modules/inventory-counts/review-queries.ts tests/inventory-count-sales.integration.test.ts
+   ```
+
+   **No output; exit0.** Read the complete source and test diff after formatting. The change has four code/test paths: three existing modules plus the DB integration test. The pure test file, schema, migration, access, capture and Task4/Task8 work remain untouched. Only this report was appended after verification.
+
+### Handoff
+
+The new Important regression is addressed, including the opposite timing direction and preservation of missing-consumption detection. No known Task3 correctness concern remains in this fix; independent scoped rereview is the final gate. The commit SHA is supplied in the handoff. Task4 may then take `review-queries.ts`; the optional evidence field and public service signatures are final for this round.

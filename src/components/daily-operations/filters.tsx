@@ -83,6 +83,7 @@ export function DayFiltersBar({
               <option value="transfer">Reposición</option>
               <option value="production">Preparación</option>
               <option value="purchase">Compras</option>
+              <option value="count">Control de Inventario Diario</option>
             </Select>
           </label>
         )}

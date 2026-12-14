@@ -1,5 +1,5 @@
 import { nameOrderKeySql } from "@/db/name-order";
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import type { Actor } from "@/lib/access";
@@ -24,6 +24,9 @@ import { supplyAvailable } from "../supply-alerts/policies";
 import { readSupplySnapshot } from "../supply-alerts/service";
 import type { DailySnapshot, StockRow, TaskRow } from "./types";
 import { getStoreProfile } from "../workplace/access";
+import { inventoryCountSessions } from "@/db/inventory-count-schema";
+import { countTaskFields } from "./presentation";
+import { readCountOpeningReminder } from "../inventory-counts/opening-gate";
 export async function readStock(
   tx: Tx,
   branchId: string,
@@ -166,12 +169,7 @@ export async function getDailyOperationSnapshot(
         .select({ task: tasks, name: user.name })
         .from(tasks)
         .leftJoin(user, eq(user.id, tasks.assignedTo))
-        .where(
-          and(
-            eq(tasks.branchId, ctx.branchId),
-            filters.mine ? eq(tasks.assignedTo, ctx.actorId) : undefined,
-          ),
-        );
+        .where(and(eq(tasks.branchId, ctx.branchId)));
       const dependencies = await tx
         .select()
         .from(deps)
@@ -220,7 +218,58 @@ export async function getDailyOperationSnapshot(
         ctx.role !== "staff" && !filters.history
           ? await readSupplySnapshot(tx, ctx, now)
           : null;
-      const taskRows: TaskRow[] = records.map(({ task: t, name }) => ({
+      const countIds = records
+        .filter(({ task }) => task.kind === "count" && task.documentId)
+        .map(({ task }) => task.documentId!);
+      const countAvailable = countIds.length
+        ? await tx.execute(
+            sql`select to_regclass('public.inventory_count_sessions') as name`,
+          )
+        : null;
+      const controls = countAvailable?.rows[0]?.name
+        ? await tx
+            .select({
+              id: inventoryCountSessions.id,
+              kind: inventoryCountSessions.kind,
+              status: inventoryCountSessions.status,
+              openingDate: inventoryCountSessions.openingDate,
+              revision: inventoryCountSessions.revision,
+              assignedTo: inventoryCountSessions.assignedTo,
+              name: user.name,
+            })
+            .from(inventoryCountSessions)
+            .leftJoin(user, eq(user.id, inventoryCountSessions.assignedTo))
+            .where(
+              and(
+                eq(inventoryCountSessions.branchId, ctx.branchId),
+                inArray(inventoryCountSessions.id, countIds),
+              ),
+            )
+        : [];
+      const projectedRecords = records.flatMap((record) => {
+        if (record.task.kind !== "count") return [record];
+        const control = controls.find(
+          (row) => row.id === record.task.documentId,
+        );
+        if (
+          !control ||
+          ctx.role === "staff" ||
+          (ctx.role !== "admin" && control.assignedTo !== ctx.actorId)
+        )
+          return [];
+        return [
+          {
+            task: {
+              ...record.task,
+              ...countTaskFields(control),
+              assignedTo: control.assignedTo,
+              documentRevision: control.revision,
+            },
+            name: control.name,
+          },
+        ];
+      });
+      const taskRows: TaskRow[] = projectedRecords.map(({ task: t, name }) => ({
         ...t,
         purchaseAlert:
           t.kind === "purchase" && !t.documentId
@@ -256,11 +305,15 @@ export async function getDailyOperationSnapshot(
         dueAt: t.dueAt?.toISOString() ?? null,
         createdAt: t.createdAt.toISOString(),
         updatedAt: t.updatedAt.toISOString(),
-        dependencyIds: dependencies
-          .filter((d) => d.taskId === t.id)
-          .map((d) => d.dependsOnId),
+        dependencyIds:
+          t.kind === "count"
+            ? []
+            : dependencies
+                .filter((d) => d.taskId === t.id)
+                .map((d) => d.dependsOnId),
       }));
       const filtered = taskRows
+        .filter((t) => !filters.mine || t.assignedTo === ctx.actorId)
         .filter((t) =>
           filters.history
             ? ["done", "cancelled", "superseded"].includes(t.state)
@@ -315,6 +368,7 @@ export async function getDailyOperationSnapshot(
         businessDate: today,
         timeZone: ctx.timeZone,
         canManage: ctx.role !== "staff",
+        countReminder: await readCountOpeningReminder(tx, ctx, now),
         tasks: visible.slice(filters.offset, filters.offset + 50),
         total: visible.length,
         summary: {

@@ -10,6 +10,8 @@ import { assignLocator } from "../pickup/service";
 import { lookupProducts } from "./product-lookup";
 import { canSellProduct } from "../products/availability";
 import { requireOperationalContext } from "../branches/context";
+import { assertDailyInventoryGate } from "../inventory-counts/opening-gate";
+import { lockOpeningAuthority } from "../inventory-counts/policy-state";
 import { resolveFulfillmentComposition } from "../products/fulfillment";
 import {
   productFulfillments,
@@ -625,6 +627,7 @@ export function createSalesService(db: AppDb) {
         id = randomUUID();
       return salesTransaction(() =>
         db.transaction(async (tx) => {
+          await lockOpeningAuthority(tx, actor);
           const ctx = await requireOperationalContext(
             tx,
             actor,
@@ -640,6 +643,10 @@ export function createSalesService(db: AppDb) {
             ctx,
           );
           if (old) return replaySaleDetail(tx, old, ctx.branchId);
+          await assertDailyInventoryGate(tx, ctx, {
+            instant: new Date(),
+            operationKind: "sale-create",
+          });
           let preparationContext: OperationalContext | undefined;
           if (input.payments.some((payment) => payment.collector === "local")) {
             // Probe once, retaining the same legacy-schema behavior as the cash helper.
@@ -781,14 +788,15 @@ export function createSalesService(db: AppDb) {
     },
     async addOrder(actor: Actor | null, id: string, raw: unknown) {
       salesAccess(actor);
-      const ctx = await requireOperationalContext(
-        db,
-        actor,
-        actor.branchId ?? "",
-      );
       parse(uuid, id);
       const input = parse(orderSchema, raw);
       return db.transaction(async (tx) => {
+        await lockOpeningAuthority(tx, actor);
+        const ctx = await requireOperationalContext(
+          tx,
+          actor,
+          actor.branchId ?? "",
+        );
         const old = await claim(
           tx,
           actor,
@@ -796,8 +804,13 @@ export function createSalesService(db: AppDb) {
           input.requestId,
           fingerprint("sale-order", { id, ...input }),
           id,
+          ctx,
         );
         if (old) return replaySaleDetail(tx, old, ctx.branchId);
+        await assertDailyInventoryGate(tx, ctx, {
+          instant: new Date(),
+          operationKind: "sale-order",
+        });
         const sale = await lockSale(tx, id, input.revision, ctx.branchId);
         if (sale.status !== "open" || sale.origin !== "table")
           conflict("Solo podés agregar pedidos a una cuenta de mesa abierta.");

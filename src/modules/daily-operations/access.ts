@@ -22,6 +22,12 @@ export async function authorizeTaskCommand(
       "La tarea no pertenece a esta sucursal.",
       404,
     );
+  if (task.kind === "count")
+    throw new AppError(
+      "FORBIDDEN",
+      "La declaración y su responsable se gestionan desde Control de Inventario Diario.",
+      403,
+    );
   if (ctx.role === "staff") {
     if (
       !["start", "report_blocked", "dispatch"].includes(input.action ?? "") ||

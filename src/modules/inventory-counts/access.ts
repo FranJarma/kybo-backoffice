@@ -181,11 +181,23 @@ const captureActions = new Set([
   "inventory-count-revalidate",
   "inventory-count-submit",
 ]);
+const adminActions = new Set([
+  "inventory-count-settings",
+  "inventory-count-assign",
+  "inventory-count-review",
+  "inventory-count-amend",
+  "inventory-count-recount",
+  "inventory-count-timing",
+  "inventory-count-reconcile",
+  "inventory-count-override",
+]);
 const supportedActions = new Set([
   "inventory-count-opening",
   "inventory-count-scope",
   "inventory-count-settings",
   "inventory-count-assign",
+  "inventory-count-correction",
+  ...adminActions,
   ...captureActions,
 ]);
 export async function authorizeCountCommand(
@@ -202,7 +214,10 @@ export async function authorizeCountCommand(
       403,
     );
   let assigneeId: string | undefined;
-  if (action === "inventory-count-assign") {
+  if (
+    action === "inventory-count-assign" ||
+    action === "inventory-count-recount"
+  ) {
     const assignedTo = (payload as { assignedTo?: unknown })?.assignedTo;
     if (typeof assignedTo !== "string" || !assignedTo)
       throw new AppError(
@@ -222,10 +237,9 @@ export async function authorizeCountCommand(
     accountKind: ctx.accountKind,
     sessionId: ctx.sessionId,
   };
-  const current =
-    action === "inventory-count-settings" || action === "inventory-count-assign"
-      ? await requireCountAdministrator(tx, actor)
-      : await requireCountContext(tx, actor);
+  const current = adminActions.has(action)
+    ? await requireCountAdministrator(tx, actor)
+    : await requireCountContext(tx, actor);
   // The account lock may have waited behind a role change after the generic
   // runner first read ctx. Its callback must use the same refreshed authority.
   Object.assign(ctx, current);
@@ -268,6 +282,11 @@ export async function authorizeCountCommand(
   if (
     action === "inventory-count-scope" ||
     action === "inventory-count-assign" ||
+    (adminActions.has(action) &&
+      !["inventory-count-settings", "inventory-count-override"].includes(
+        action,
+      )) ||
+    action === "inventory-count-correction" ||
     captureActions.has(action)
   ) {
     const sessionId = (payload as { sessionId?: unknown })?.sessionId;
@@ -288,7 +307,51 @@ export async function authorizeCountCommand(
         "El control no está disponible en esta sucursal.",
         404,
       );
-    assertCountSessionOwner(current, row);
+    if (action === "inventory-count-correction") {
+      const requested = (payload as { entryIds?: unknown }).entryIds;
+      if (
+        !Array.isArray(requested) ||
+        !requested.length ||
+        requested.some((id) => typeof id !== "string")
+      )
+        throw new AppError(
+          "VALIDATION",
+          "Elegí las filas de tu declaración.",
+          400,
+        );
+      if (row.status !== "submitted")
+        throw new AppError(
+          "COUNT_NOT_SUBMITTED",
+          "El control todavía no fue enviado.",
+          409,
+        );
+      const declared = await tx
+        .select({ entryId: observations.entryId })
+        .from(observations)
+        .where(
+          and(
+            eq(observations.branchId, current.branchId),
+            eq(observations.sessionId, row.id),
+            eq(observations.kind, "measurement"),
+            inArray(observations.entryId, requested as string[]),
+            current.role === "admin"
+              ? undefined
+              : or(
+                  eq(observations.measuredBy, current.actorId),
+                  eq(observations.recordedBy, current.actorId),
+                ),
+          ),
+        );
+      if (
+        new Set(declared.map((observation) => observation.entryId)).size !==
+        new Set(requested).size
+      )
+        throw new AppError(
+          "FORBIDDEN",
+          "Solo podés solicitar correcciones de tus propias declaraciones.",
+          403,
+        );
+    } else assertCountSessionOwner(current, row);
   }
 }
 export function countSessionSummary(

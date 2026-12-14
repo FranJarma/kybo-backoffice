@@ -14,9 +14,9 @@ const expectedSqlHash =
 // PostgreSQL. Only deterministic structure is included: no OIDs, ownership,
 // physical file identifiers, planner statistics or runtime sequence counters.
 const expectedPriorSchema =
-  "9f5919283165a8d65cbece6451a5fcc08de7ec8d14d372b69f9a952739ecedb4";
+  "335a096ba92808c354b614662fa83d11c09167765eb029e06aedb91cf5a13e81";
 const expectedCountSchema =
-  "a833b9ebabd07936ea2fb164daaba324b3ebdd51427f4b64eb6af991af6372b4";
+  "c7c4df7fa248c3b8d9b1973fa5245aa3131cf384bd16683ddee7b24ae16813c5";
 const addedPriorIndexes = [
   "count_movement_scope_identity",
   "count_movement_scope_cutoff",
@@ -104,6 +104,9 @@ async function migrationFiles() {
  * represented by attnotnull already. Invalid or unenforced variants remain
  * visible as drift. Other constraints preserve conenforced, which is implicit
  * true before PG18. No other major-version structure differences are ignored.
+ * Internal enforcement belongs to the constraint's declaring table: a new FK
+ * also creates triggers on its old referenced table. Retain both trigger sides
+ * in the owning manifest without volatile RI_ConstraintTrigger names or OIDs.
  * A server whose metadata differs is refused, never guessed compatible. */
 async function schemaFingerprint(
   client: PoolClient,
@@ -118,6 +121,25 @@ async function schemaFingerprint(
     relevant_functions as (
       select distinct p.oid from pg_proc p join pg_namespace n on n.oid=p.pronamespace
       where n.nspname='public' and (p.proname=any($3::text[]) or exists(select 1 from pg_trigger t join relations r on r.oid=t.tgrelid where not t.tgisinternal and t.tgfoid=p.oid))
+    ), internal_triggers as (
+      select jsonb_build_array(
+        owner_ns.nspname,owner.relname,k.conname,k.contype,
+        host_ns.nspname,host.relname,t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred,
+        referenced_ns.nspname,referenced.relname,index_ns.nspname,supporting_index.relname,
+        function_ns.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.prorettype::regtype::text,
+        t.tgnargs,encode(t.tgargs,'hex'),
+        array(select a.attname::text from unnest(t.tgattr::smallint[]) with ordinality as col(number,position)
+          left join pg_attribute a on a.attrelid=t.tgrelid and a.attnum=col.number order by col.position),
+        pg_get_expr(t.tgqual,t.tgrelid),t.tgoldtable,t.tgnewtable,t.tgparentid<>0
+      ) as definition
+      from pg_trigger t left join pg_constraint k on k.oid=t.tgconstraint
+      left join pg_class owner on owner.oid=k.conrelid left join pg_namespace owner_ns on owner_ns.oid=owner.relnamespace
+      join pg_class host on host.oid=t.tgrelid join pg_namespace host_ns on host_ns.oid=host.relnamespace
+      left join pg_class referenced on referenced.oid=t.tgconstrrelid left join pg_namespace referenced_ns on referenced_ns.oid=referenced.relnamespace
+      left join pg_class supporting_index on supporting_index.oid=t.tgconstrindid left join pg_namespace index_ns on index_ns.oid=supporting_index.relnamespace
+      join pg_proc p on p.oid=t.tgfoid join pg_namespace function_ns on function_ns.oid=p.pronamespace
+      where t.tgisinternal and (k.conrelid in (select oid from relations)
+        or (t.tgconstraint=0 and t.tgrelid in (select oid from relations)))
     )
     select jsonb_build_object(
       'tables',coalesce((select jsonb_agg(jsonb_build_array(c.relname,c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,c.relreplident) order by c.relname) from relations c),'[]'),
@@ -131,6 +153,7 @@ async function schemaFingerprint(
         where n.nspname='public' and (t.relname=any($1::text[]) or c.relname=any($2::text[])) and not c.relname=any($4::text[])),'[]'),
       'triggers',coalesce((select jsonb_agg(jsonb_build_array(c.relname,t.tgname,t.tgenabled,pg_get_triggerdef(t.oid,false)) order by c.relname,t.tgname)
         from relations c join pg_trigger t on t.tgrelid=c.oid where not t.tgisinternal),'[]'),
+      'internalConstraintTriggers',coalesce((select jsonb_agg(definition order by definition::text collate "C") from internal_triggers),'[]'),
       'policies',coalesce((select jsonb_agg(jsonb_build_array(c.relname,p.polname,p.polcmd,p.polpermissive,pg_get_expr(p.polqual,p.polrelid),pg_get_expr(p.polwithcheck,p.polrelid)) order by c.relname,p.polname)
         from relations c join pg_policy p on p.polrelid=c.oid),'[]'),
       'functions',coalesce((select jsonb_agg(jsonb_build_array(p.proname,pg_get_function_identity_arguments(p.oid),p.prorettype::regtype::text,l.lanname,p.prosrc,p.provolatile,p.proisstrict,p.prosecdef,p.proleakproof,p.proparallel,p.proconfig) order by p.proname,pg_get_function_identity_arguments(p.oid))

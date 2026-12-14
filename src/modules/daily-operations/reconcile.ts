@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
@@ -15,6 +15,9 @@ import { readDailySuggestions } from "./read-suggestions";
 import { purchaseOrders } from "@/db/procurement-schema";
 import { procurementAvailable } from "../procurement/queries";
 import { syncPurchaseTask } from "../procurement/tasks";
+import { inventoryCountSessions } from "@/db/inventory-count-schema";
+import { lockCountSettings } from "../inventory-counts/policy-state";
+import { countTaskFields } from "./presentation";
 export async function reconcileDailyOperations(
   db: AppDb,
   actor: Actor,
@@ -29,6 +32,9 @@ export async function reconcileDailyOperations(
     "daily-reconcile",
     input,
     async (tx, ctx) => {
+      // Count writers take this before sessions. The projection never holds a
+      // task/document/stock lock and then waits for the count policy.
+      await lockCountSettings(tx, ctx.branchId);
       await tx
         .insert(settings)
         .values({ branchId: ctx.branchId })
@@ -38,6 +44,85 @@ export async function reconcileDailyOperations(
         .from(settings)
         .where(eq(settings.branchId, ctx.branchId))
         .for("update");
+      let countCreated = 0,
+        countUpdated = 0;
+      const countAvailable = await tx.execute(
+        sql`select to_regclass('public.inventory_count_sessions') as name`,
+      );
+      if (countAvailable.rows[0]?.name) {
+        const controls = await tx
+          .select()
+          .from(inventoryCountSessions)
+          .where(eq(inventoryCountSessions.branchId, ctx.branchId))
+          .orderBy(asc(inventoryCountSessions.id))
+          .for("share");
+        for (const control of controls) {
+          const projection = {
+            ...countTaskFields(control),
+            assignedTo: control.assignedTo,
+            documentRevision: control.revision,
+          };
+          const [old] = await tx
+            .select()
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.branchId, ctx.branchId),
+                eq(tasks.kind, "count"),
+                eq(tasks.documentId, control.id),
+              ),
+            )
+            .for("update");
+          if (
+            old &&
+            old.state === projection.state &&
+            old.assignedTo === projection.assignedTo &&
+            old.documentRevision === projection.documentRevision &&
+            old.quantity === null &&
+            old.unit === null &&
+            old.itemId === null &&
+            old.locationId === null &&
+            old.originLocationId === null &&
+            old.dueAt === null &&
+            old.title === projection.title &&
+            old.reason === projection.reason
+          )
+            continue;
+          const [saved] = old
+            ? await tx
+                .update(tasks)
+                .set({
+                  ...projection,
+                  revision: old.revision + 1,
+                  updatedAt: new Date(),
+                })
+                .where(eq(tasks.id, old.id))
+                .returning()
+            : await tx
+                .insert(tasks)
+                .values({
+                  ...projection,
+                  branchId: ctx.branchId,
+                  kind: "count",
+                  documentId: control.id,
+                  documentRole: "capture",
+                })
+                .onConflictDoNothing()
+                .returning();
+          if (!saved) continue;
+          await tx
+            .insert(events)
+            .values({
+              branchId: ctx.branchId,
+              taskId: saved.id,
+              revision: saved.revision,
+              action: "count_declaration_sync",
+              actorId: ctx.actorId,
+            });
+          if (old) countUpdated++;
+          else countCreated++;
+        }
+      }
       const orders = await tx
         .select()
         .from(productionOrders)
@@ -74,8 +159,8 @@ export async function reconcileDailyOperations(
           ),
         )
         .for("update");
-      let created = 0,
-        updated = 0,
+      let created = countCreated,
+        updated = countUpdated,
         superseded = 0;
       for (const suggestion of suggested) {
         const old = existing.find((t) => t.needKey === suggestion.needKey);

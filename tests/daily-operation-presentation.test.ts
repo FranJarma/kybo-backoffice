@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   taskNextStep,
   taskIsClosed,
+  taskAction,
 } from "@/modules/daily-operations/presentation";
 import type { TaskRow } from "@/modules/daily-operations/types";
 const base = {
@@ -41,7 +42,7 @@ it("las tareas cerradas o bloqueadas no anuncian una nueva operación", () => {
     "Revisar resultado",
   );
 });
-it("conserva compras unificadas y no inventa una acción para controles de inventario", () => {
+it("conserva compras unificadas y dirige el control a su declaración sin señales privadas", () => {
   expect(
     taskNextStep({ ...base, kind: "purchase", documentId: "order" }, true),
   ).toBe("Seguir pedido en Compras");
@@ -49,6 +50,15 @@ it("conserva compras unificadas y no inventa una acción para controles de inven
     taskNextStep({ ...base, kind: "purchase", quantity: "12" }, true),
   ).toBe("Preparar pedido de compra");
   expect(taskNextStep({ ...base, kind: "count" }, true)).toBe(
-    "Ver detalle del control",
+    "Completar control",
+  );
+  expect(taskNextStep({ ...base, kind: "count", state: "done" }, true)).toBe(
+    "Consultar declaración",
+  );
+  expect(taskAction({ ...base, kind: "count", documentId: "session" })).toEqual(
+    {
+      href: "/operations/inventory-control?sessionId=session",
+      label: "Abrir control",
+    },
   );
 });

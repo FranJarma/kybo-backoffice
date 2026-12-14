@@ -1,4 +1,28 @@
 import type { TaskRow } from "./types";
+/** The daily board mirrors declaration progress only, never private review. */
+export function countTaskFields(session: {
+  status: "draft" | "submitted" | "cancelled";
+  kind: "opening" | "recount";
+  openingDate: string;
+}) {
+  return {
+    state:
+      session.status === "submitted"
+        ? ("done" as const)
+        : session.status === "cancelled"
+          ? ("cancelled" as const)
+          : ("pending" as const),
+    title: "Control de Inventario Diario",
+    reason: `${session.kind === "opening" ? "Apertura" : "Declaración adicional"} del ${session.openingDate}. ${session.status === "submitted" ? "Declaración enviada." : session.status === "cancelled" ? "Declaración cancelada." : "Registrá los insumos en la pantalla del control."}`,
+    urgency: "scheduled" as const,
+    quantity: null,
+    unit: null,
+    itemId: null,
+    locationId: null,
+    originLocationId: null,
+    dueAt: null,
+  };
+}
 export function taskIsClosed(task: Pick<TaskRow, "state">) {
   return ["done", "cancelled", "superseded"].includes(task.state);
 }
@@ -8,6 +32,8 @@ export function taskDateLabel(task: TaskRow, timeZone: string) {
   return `Fecha prevista: ${new Intl.DateTimeFormat("es-AR", { timeZone, day: "numeric", month: "short", year: "numeric" }).format(new Date(task.dueAt))}`;
 }
 export function taskNextStep(task: TaskRow, canManage: boolean) {
+  if (task.kind === "count")
+    return taskIsClosed(task) ? "Consultar declaración" : "Completar control";
   if (taskIsClosed(task)) return "Consultar resultado";
   if (task.assigneeUnavailable)
     return canManage ? "Reasignar responsable" : "Avisar al encargado";
@@ -38,6 +64,13 @@ export function taskNextStep(task: TaskRow, canManage: boolean) {
   return "Ver detalle del control";
 }
 export function taskAction(t: TaskRow) {
+  if (t.kind === "count")
+    return {
+      href: t.documentId
+        ? `/operations/inventory-control?sessionId=${t.documentId}`
+        : "/operations/inventory-control",
+      label: "Abrir control",
+    };
   if (t.kind === "purchase")
     return {
       href: t.documentId

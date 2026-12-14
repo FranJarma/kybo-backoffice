@@ -102,6 +102,53 @@ describe.skipIf(!process.env.KYBO_TEST_DATABASE_URL)(
       );
       return JSON.parse(result.stdout);
     };
+    const withDisabledForeignKeyTrigger = async (
+      scope: { owner: string; constraint: string; relation: string },
+      run: () => Promise<void>,
+    ) => {
+      const read = () =>
+        client.query<{
+          name: string;
+          enabled: string;
+          validated: boolean;
+          enforced: boolean;
+        }>(
+          `select t.tgname as name,t.tgenabled as enabled,k.convalidated as validated,
+            coalesce((to_jsonb(k)->>'conenforced')::boolean,true) as enforced
+           from pg_trigger t join pg_constraint k on k.oid=t.tgconstraint
+           join pg_class owner on owner.oid=k.conrelid join pg_namespace owner_ns on owner_ns.oid=owner.relnamespace
+           join pg_class host on host.oid=t.tgrelid join pg_namespace host_ns on host_ns.oid=host.relnamespace
+           join pg_proc p on p.oid=t.tgfoid
+           where t.tgisinternal and k.contype='f' and owner_ns.nspname='public' and host_ns.nspname='public'
+             and owner.relname=$1 and k.conname=$2 and host.relname=$3
+           order by p.proname,t.tgtype limit 1`,
+          [scope.owner, scope.constraint, scope.relation],
+        );
+      const original = (await read()).rows[0];
+      expect(original).toMatchObject({
+        enabled: "O",
+        validated: true,
+        enforced: true,
+      });
+      const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+      const trigger = `public.${quote(scope.relation)} disable trigger ${quote(original.name)}`;
+      await client.query(`alter table ${trigger}`);
+      try {
+        // PostgreSQL still advertises an enforced, validated constraint. The
+        // independently disabled trigger is the integrity gap under review.
+        expect((await read()).rows[0]).toMatchObject({
+          enabled: "D",
+          validated: true,
+          enforced: true,
+        });
+        await run();
+      } finally {
+        await client.query(
+          `alter table public.${quote(scope.relation)} enable trigger ${quote(original.name)}`,
+        );
+        expect((await read()).rows[0].enabled).toBe("O");
+      }
+    };
 
     it("preflights without schema, data, sequence or history writes", async () => {
       const before = await rows("drizzle.__drizzle_migrations"),
@@ -178,6 +225,34 @@ describe.skipIf(!process.env.KYBO_TEST_DATABASE_URL)(
         ).rows[0].name,
       ).toBeNull();
     });
+
+    it.each([
+      { mode: "preflight", apply: false },
+      { mode: "apply", apply: true },
+    ])(
+      "rejects disabled internal FK enforcement on a preceding table ($mode)",
+      async ({ apply }) => {
+        const history = await rows("drizzle.__drizzle_migrations");
+        await withDisabledForeignKeyTrigger(
+          {
+            owner: "branch_memberships",
+            constraint: "branch_memberships_user_id_user_id_fk",
+            relation: "branch_memberships",
+          },
+          async () => {
+            await expect(cli(apply)).rejects.toMatchObject({
+              code: 1,
+              stdout: "",
+              stderr: expect.stringContaining(
+                '"error":"MIGRATION_PRIOR_SCHEMA_DRIFT"',
+              ),
+            });
+          },
+        );
+        expect(await rows("drizzle.__drizzle_migrations")).toEqual(history);
+        await expect(cli()).resolves.toMatchObject({ schemaVerified: true });
+      },
+    );
 
     it("rejects partial preexisting target objects instead of silently repairing them", async () => {
       await client.query(
@@ -325,6 +400,48 @@ describe.skipIf(!process.env.KYBO_TEST_DATABASE_URL)(
         applied: false,
       });
     });
+
+    it.each(
+      [
+        {
+          owner: "inventory_count_comparisons",
+          constraint: "count_comparison_scope_fk",
+          relation: "inventory_count_entries",
+        },
+        {
+          owner: "inventory_count_entries",
+          constraint: "inventory_count_entries_item_id_items_id_fk",
+          relation: "items",
+        },
+      ].flatMap((scope) =>
+        [
+          { mode: "preflight", apply: false },
+          { mode: "repeated apply", apply: true },
+        ].map((mode) => ({ ...scope, ...mode })),
+      ),
+    )(
+      "rejects disabled internal FK enforcement for $constraint on $relation ($mode)",
+      async ({ apply, ...scope }) => {
+        // The case also runs alone against the initial 0037 fixture. New FKs
+        // install referenced-side triggers on both new and preceding tables.
+        await cli(true);
+        const history = await rows("drizzle.__drizzle_migrations"),
+          stock = await rows("lot_location_balances");
+        await withDisabledForeignKeyTrigger(scope, async () => {
+          await expect(cli(apply)).rejects.toMatchObject({
+            code: 1,
+            stdout: "",
+            stderr: expect.stringContaining('"error":"MIGRATION_SCHEMA_DRIFT"'),
+          });
+        });
+        expect(await rows("drizzle.__drizzle_migrations")).toEqual(history);
+        expect(await rows("lot_location_balances")).toEqual(stock);
+        await expect(cli()).resolves.toMatchObject({
+          schemaVerified: true,
+          pending: false,
+        });
+      },
+    );
 
     it("runs the CLI read-only and rejects arbitrary target flags without printing credentials", async () => {
       const env = {

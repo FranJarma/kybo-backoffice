@@ -19,6 +19,10 @@ import {
   requirePersonalProductionAccess,
 } from "../staff-work/access";
 import { authorizeCountCommand } from "../inventory-counts/access";
+import {
+  lockCountSettings,
+  lockOpeningAuthority,
+} from "../inventory-counts/policy-state";
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -51,6 +55,9 @@ export async function executeCommand<T>(
     .update(JSON.stringify(canonical({ action, branchId, payload })))
     .digest("hex");
   return db.transaction(async (tx) => {
+    const openingCash =
+      action === "cash" && (payload as { action?: string })?.action === "open";
+    if (openingCash) await lockOpeningAuthority(tx, actor);
     // Current membership is checked even for a successful replay.
     const ctx = await requireOperationalContext(tx, actor, branchId);
     // Command-level authorization runs before claiming or replaying an operation.
@@ -138,6 +145,11 @@ export async function executeCommand<T>(
       })
       .onConflictDoNothing()
       .returning();
+    if (openingCash) {
+      // The callback enforces only a NEW opening. Taking the common policy
+      // lock here, before cash configuration, prevents a cash→policy inversion.
+      await lockCountSettings(tx, branchId);
+    }
     if (cashCommand || action === "cash-settings") {
       // Keep the common identity-then-branch lock order, including replay.
       await lockCashConfiguration(tx, branchId);
