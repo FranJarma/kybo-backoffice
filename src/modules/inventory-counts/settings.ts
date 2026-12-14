@@ -176,15 +176,16 @@ export async function saveCountSettings(db: AppDb, actor: Actor, raw: unknown) {
         policy,
         createdBy: ctx.actorId,
       });
+      const { locationIds: scopeLocationIds, exclusions, ...stored } = policy;
       const scopeRows: (typeof scope.$inferInsert)[] = [
-        ...policy.locationIds.map((locationId) => ({
+        ...scopeLocationIds.map((locationId) => ({
           branchId: ctx.branchId,
           settingsRevision: revision,
           kind: "location" as const,
           locationId,
           createdBy: ctx.actorId,
         })),
-        ...policy.exclusions.map((e) => ({
+        ...exclusions.map((e) => ({
           branchId: ctx.branchId,
           settingsRevision: revision,
           kind: "exclusion" as const,
@@ -194,11 +195,6 @@ export async function saveCountSettings(db: AppDb, actor: Actor, raw: unknown) {
       ];
       for (let offset = 0; offset < scopeRows.length; offset += 200)
         await tx.insert(scope).values(scopeRows.slice(offset, offset + 200));
-      const {
-        locationIds: _locations,
-        exclusions: _exclusions,
-        ...stored
-      } = policy;
       await tx
         .insert(settings)
         .values({ ...stored, updatedBy: ctx.actorId })

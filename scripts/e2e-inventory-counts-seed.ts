@@ -3,7 +3,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { createInventoryCountPostgresContext } from "../tests/helpers/inventory-count-postgres";
 import { provisionUser } from "../src/lib/auth";
-import { branches } from "../src/db/branch-schema";
+import {
+  branches,
+  branchMemberships,
+  locations,
+} from "../src/db/branch-schema";
 import { items } from "../src/db/item-schema";
 import { workplaceStoreAccounts } from "../src/db/workplace-schema";
 import { inventoryLots } from "../src/db/inventory-schema";
@@ -76,6 +80,24 @@ try {
     };
   }
   const adminId = users.qa_count_admin.id;
+  const [alternateBranch] = await fixture.db
+    .insert(branches)
+    .values({
+      code: "QA-COUNT-OTHER",
+      name: "PRUEBAS · Otra sucursal",
+      timeZone: "America/Argentina/Buenos_Aires",
+    })
+    .returning();
+  await fixture.db.insert(locations).values({
+    branchId: alternateBranch.id,
+    code: "DEPOSITO",
+    name: "Depósito de otra sucursal",
+  });
+  await fixture.db.insert(branchMemberships).values({
+    branchId: alternateBranch.id,
+    userId: users.qa_count_manager.id,
+    role: "manager",
+  });
   await fixture.db.insert(workplaceStoreAccounts).values({
     userId: users.qa_count_store.id,
     branchId,
@@ -157,6 +179,7 @@ try {
     JSON.stringify(
       {
         branchId,
+        alternateBranchId: alternateBranch.id,
         locationId,
         users,
         itemCount,

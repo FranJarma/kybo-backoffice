@@ -34,7 +34,6 @@ import type {
   CountMode,
   CountMovementDisposition,
   CountReviewEventKind,
-  CountSchedulePolicy,
   CountScopeIssue,
   CountSessionKind,
   CountSettings,

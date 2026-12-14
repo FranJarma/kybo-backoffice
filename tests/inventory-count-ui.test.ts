@@ -9,6 +9,7 @@ import {
 } from "./helpers/inventory-count-fixtures";
 import {
   captureIdentity,
+  CountClientError,
   createCountDraft,
   filterCountEntries,
   getCountProgress,
@@ -282,6 +283,20 @@ describe("adaptadores reales del control diario", () => {
       JSON.stringify({ result, operationId: "operation", replayed: false }),
       { status, headers: { "Content-Type": "application/json" } },
     );
+  const captureFetch = (branchId: string, perform: typeof fetch) =>
+    vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
+      if (url === "/api/auth/get-session")
+        return Promise.resolve(
+          new Response(JSON.stringify({ user: { id: "manager" } })),
+        );
+      if (url === "/api/branches/current")
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ branch: { id: branchId }, role: "manager" }),
+          ),
+        );
+      return perform(url, init);
+    });
   it("reintenta bytes y requestId sólo ante resultado incierto; un nuevo intento confirmado recibe otra clave", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
@@ -314,7 +329,7 @@ describe("adaptadores reales del control diario", () => {
 
   it("conserva el DTO de una invalidación confirmada con HTTP409 y no reusa su clave", async () => {
     const capture = countCaptureFixture(1);
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    const fetch = captureFetch(capture.branchId, async () =>
       response(
         {
           status: "recount_required",
@@ -324,7 +339,7 @@ describe("adaptadores reales del control diario", () => {
         409,
       ),
     );
-    const client = createCaptureClient(capture.branchId);
+    const client = createCaptureClient(capture.branchId, "manager", "manager");
     const input = {
       sessionId: capture.sessionId,
       entryId: capture.entries[0].entryId,
@@ -345,9 +360,9 @@ describe("adaptadores reales del control diario", () => {
     await expect(client.actions.saveEntry(input)).rejects.toMatchObject({
       kind: "conflict",
     });
-    const sent = fetch.mock.calls.map(([, init]) =>
-      JSON.parse(String(init?.body)),
-    );
+    const sent = fetch.mock.calls
+      .filter(([, init]) => init?.method)
+      .map(([, init]) => JSON.parse(String(init?.body)));
     expect(sent[0]).toMatchObject({
       action: "save",
       expectedRevision: 1,
@@ -363,8 +378,8 @@ describe("adaptadores reales del control diario", () => {
   it("recupera una respuesta perdida antes de revalidar con revisiones actuales y nunca mide implícitamente", async () => {
     const capture = countCaptureFixture(1);
     capture.revision = 4;
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
+    const perform = vi
+      .fn<typeof globalThis.fetch>()
       .mockRejectedValueOnce(new TypeError("lost save response"))
       .mockResolvedValueOnce(response(capture))
       .mockResolvedValueOnce(new Response(JSON.stringify(capture)))
@@ -376,7 +391,8 @@ describe("adaptadores reales del control diario", () => {
           affectedEntryIds: [],
         }),
       );
-    const client = createCaptureClient(capture.branchId);
+    const fetch = captureFetch(capture.branchId, perform);
+    const client = createCaptureClient(capture.branchId, "manager", "manager");
     await expect(
       client.actions.saveDeclaration({
         sessionId: capture.sessionId,
@@ -404,6 +420,127 @@ describe("adaptadores reales del control diario", () => {
     expect(commands[2].expectedRevision).toBe(4);
     expect(commands[3].expectedRevision).toBe(5);
   });
+
+  it("descarta respuestas antiguas incluso si terminan después de ocultar y reanudar la planilla", async () => {
+    let finish!: (response: Response) => void;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const client = createCountClient();
+    const old = expect(client.get("/session")).rejects.toMatchObject({
+      kind: "offline",
+    });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    client.pause();
+    client.resume();
+    finish(new Response(JSON.stringify({ previousIdentity: true })));
+    await old;
+  });
+
+  it("invalida sincrónicamente la autorización pendiente y bloquea trabajo en cola tras perder acceso", async () => {
+    let finish!: () => void;
+    const authorize = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const client = createCountClient({ authorize });
+    const old = expect(
+      client.command("/session", "PATCH", { action: "declaration" }),
+    ).rejects.toMatchObject({ kind: "forbidden" });
+    client.dispose();
+    finish();
+    await old;
+    await expect(
+      client.command("/session", "PATCH", { action: "declaration" }),
+    ).rejects.toMatchObject({ kind: "forbidden" });
+    await client.recover();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("ignora una denegación vieja que termina después de una nueva verificación", async () => {
+    let reject!: (error: Error) => void;
+    const authorize = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, fail) => {
+            reject = fail;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    const lost = vi.fn();
+    const client = createCountClient({ authorize, onForbidden: lost });
+    const old = expect(client.verify()).rejects.toMatchObject({
+      kind: "offline",
+    });
+    client.pause();
+    await client.verify();
+    client.resume();
+    reject(new CountClientError("forbidden"));
+    await old;
+    expect(lost).not.toHaveBeenCalled();
+    await expect(client.verify()).resolves.toBeUndefined();
+  });
+
+  it.each(["actor", "branch", "role"])(
+    "descarta un guardado incierto al cambiar %s antes de reproducirlo",
+    async (changed) => {
+      let activeActor = "manager",
+        activeBranch = "branch",
+        activeRole = "manager";
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url) => {
+          if (url === "/api/auth/get-session")
+            return new Response(JSON.stringify({ user: { id: activeActor } }));
+          if (url === "/api/branches/current")
+            return new Response(
+              JSON.stringify({
+                branch: { id: activeBranch },
+                role: activeRole,
+              }),
+            );
+          throw new TypeError("response lost after commit");
+        });
+      const lost = vi.fn();
+      const client = createCaptureClient("branch", "manager", "manager", lost);
+      await expect(
+        client.actions.saveDeclaration({
+          sessionId: "session",
+          revision: 1,
+          pendingMovements: false,
+          pendingMovementsNote: "Draft",
+        }),
+      ).rejects.toMatchObject({ kind: "offline" });
+      client.pause();
+      if (changed === "actor") activeActor = "other-manager";
+      if (changed === "branch") activeBranch = "other-branch";
+      if (changed === "role") activeRole = "staff";
+      await expect(client.verify()).rejects.toMatchObject({
+        kind: "forbidden",
+      });
+      activeActor = "manager";
+      activeBranch = "branch";
+      activeRole = "manager";
+      await expect(
+        client.actions.revalidate({
+          sessionId: "session",
+          revision: 1,
+          manifestRevision: 1,
+        }),
+      ).rejects.toMatchObject({ kind: "forbidden" });
+      expect(lost).toHaveBeenCalledOnce();
+      expect(
+        fetch.mock.calls.filter(([, init]) => init?.method === "PATCH"),
+      ).toHaveLength(1);
+    },
+  );
 
   it("carga la política completa después del resultado resumido de guardar configuración", async () => {
     const settings = {

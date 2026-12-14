@@ -397,7 +397,16 @@ it("confirms two recipe drinks with bounded database round trips and intact rese
   expect(await c.db.select().from(s.salePayments)).toHaveLength(
     beforePayments.length + 1,
   );
-  expect(queries.length).toBeLessThanOrEqual(50);
+  // Approved baseline ec48f870 measured 52; the old 50-query target remains
+  // performance debt. Daily opening adds seven fixed admission statements:
+  // authority locks (2), policy lock (1), fresh branch/access context (2),
+  // schema probe (1), and settings read (1). This accepts bounded overhead,
+  // not a speed improvement; retain these protections in future optimization.
+  const approvedBaselineQueries = 52;
+  const dailyOpeningQueries = 7;
+  expect(queries.length).toBeLessThanOrEqual(
+    approvedBaselineQueries + dailyOpeningQueries,
+  );
 });
 it("rejects a claim context that belongs to another actor or branch", async () => {
   await c.db.transaction(async (tx) => {

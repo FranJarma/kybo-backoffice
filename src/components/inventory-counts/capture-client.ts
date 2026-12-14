@@ -11,11 +11,25 @@ import type {
 import { CountClientError, type CountCaptureActions } from "./capture-state";
 import type { CountCorrectionRequest } from "./count-history";
 import { createCountClient } from "./count-client";
+import { assertCountIdentity } from "./count-identity";
 
-export function createCaptureClient(branchId: string) {
-  const client = createCountClient();
+export function createCaptureClient(
+  branchId: string,
+  actorId: string,
+  role: "admin" | "manager",
+  onAccessLost?: () => void,
+) {
+  let accessLostHandler = onAccessLost;
+  const client = createCountClient({
+    authorize: (signal) => assertCountIdentity(actorId, branchId, role, signal),
+    onForbidden: () => accessLostHandler?.(),
+  });
   function scoped<T extends { branchId: string }>(value: T) {
-    if (value.branchId !== branchId) throw new CountClientError("forbidden");
+    if (value.branchId !== branchId) {
+      client.dispose();
+      accessLostHandler?.();
+      throw new CountClientError("forbidden");
+    }
     return value;
   }
   const capture = async (sessionId: string) =>
@@ -121,6 +135,13 @@ export function createCaptureClient(branchId: string) {
     },
   };
   return {
+    setAccessLostHandler(handler?: () => void) {
+      accessLostHandler = handler;
+    },
+    pause: client.pause,
+    resume: client.resume,
+    dispose: client.dispose,
+    verify: client.verify,
     actions,
     capture,
     async index(signal?: AbortSignal) {

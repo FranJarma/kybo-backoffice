@@ -24,6 +24,71 @@ const spec =
   process.env.E2E_COUNT_SPEC ?? "tests/e2e/daily-inventory-control.spec.ts";
 if (!/^tests\/e2e\/[a-z0-9-]+\.spec\.ts$/.test(spec))
   throw new Error("E2E_COUNT_SPEC must name one test file under tests/e2e.");
+const appLog: string[] = [];
+let clusterStarted = false;
+let server: ChildProcess | undefined;
+const children = new Set<ChildProcess>();
+const stopping = new WeakMap<ChildProcess, Promise<void>>();
+const interrupted = new AbortController();
+let interruption: "SIGINT" | "SIGTERM" | null = null;
+let finishing = false;
+let cleanupPromise: Promise<void> | undefined;
+
+function checkInterrupted() {
+  if (interruption)
+    throw new Error(`Count E2E interrupted by ${interruption}.`);
+}
+function signalChild(child: ChildProcess, signal: NodeJS.Signals) {
+  if (!child.pid) return;
+  try {
+    // Each child owns a fresh process group on POSIX, including its Next or
+    // Playwright descendants. Never signal a shared shell or unrelated process.
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+function stopChild(child: ChildProcess) {
+  const existing = stopping.get(child);
+  if (existing) return existing;
+  const result = (async () => {
+    signalChild(child, "SIGTERM");
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((accept) => {
+        const done = () => {
+          clearTimeout(timer);
+          child.removeListener("exit", done);
+          accept();
+        };
+        const timer = setTimeout(done, 5000);
+        child.once("exit", done);
+      });
+    }
+    // The parent may have exited before a worker. The group is exclusively
+    // runner-owned, so a final kill also removes any surviving descendants.
+    signalChild(child, "SIGKILL");
+  })();
+  stopping.set(child, result);
+  return result;
+}
+function interrupt(signal: "SIGINT" | "SIGTERM") {
+  if (interruption) return;
+  interruption = signal;
+  process.exitCode = signal === "SIGINT" ? 130 : 143;
+  interrupted.abort();
+  if (!finishing)
+    for (const child of children)
+      void stopChild(child).catch(() => {
+        process.exitCode = 1;
+      });
+}
+const onSigint = () => interrupt("SIGINT");
+const onSigterm = () => interrupt("SIGTERM");
+// Install before the first asynchronous resource allocation, including initdb.
+process.on("SIGINT", onSigint);
+process.on("SIGTERM", onSigterm);
+
 const directory = await mkdtemp(join(tmpdir(), "kybo-count-e2e-"));
 const dataDirectory = join(directory, "postgres");
 const buildDirectory = join(".next-e2e", basename(directory));
@@ -33,9 +98,6 @@ const originalTsconfig = await readFile("tsconfig.json", "utf8");
 const binaries = process.env.KYBO_TEST_POSTGRES_BIN;
 const postgres = (name: string) => (binaries ? join(binaries, name) : name);
 const postgresLog = join(directory, "postgres.log");
-const appLog: string[] = [];
-let clusterStarted = false;
-let server: ChildProcess | undefined;
 
 async function freePort() {
   const probe = createServer();
@@ -57,15 +119,25 @@ async function run(
   args: string[],
   env: NodeJS.ProcessEnv,
   quiet = false,
+  cleanup = false,
 ) {
+  if (!cleanup) checkInterrupted();
   const child = spawn(command, args, {
     env,
     stdio: quiet ? "ignore" : "inherit",
+    detached: process.platform !== "win32",
   });
-  const code = await new Promise<number>((accept, reject) => {
-    child.once("error", reject);
-    child.once("exit", (value) => accept(value ?? 1));
-  });
+  if (!cleanup) children.add(child);
+  let code: number;
+  try {
+    code = await new Promise<number>((accept, reject) => {
+      child.once("error", reject);
+      child.once("exit", (value) => accept(value ?? 1));
+    });
+  } finally {
+    children.delete(child);
+  }
+  if (!cleanup) checkInterrupted();
   if (code) throw new Error(`Disposable test process failed (exit ${code}).`);
 }
 
@@ -122,9 +194,13 @@ try {
   clusterStarted = true;
   const client = new Client({
     connectionString: testUrl.replace(`/${databaseName}`, "/postgres"),
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 5000,
   });
   try {
+    checkInterrupted();
     await client.connect();
+    checkInterrupted();
     // Name consists only of our constant prefix and random hexadecimal bytes.
     await client.query(`CREATE DATABASE ${databaseName}`);
   } finally {
@@ -141,6 +217,7 @@ try {
     env,
   );
   const appEnv = { ...env, DATABASE_URL: testUrl };
+  checkInterrupted();
   server = spawn(
     process.execPath,
     [
@@ -151,8 +228,13 @@ try {
       "--hostname",
       "127.0.0.1",
     ],
-    { env: appEnv, stdio: ["ignore", "pipe", "pipe"] },
+    {
+      env: appEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    },
   );
+  children.add(server);
   for (const stream of [server.stdout, server.stderr])
     stream?.on("data", (chunk) => {
       appLog.push(String(chunk));
@@ -161,11 +243,15 @@ try {
   let ready = false;
   const deadline = Date.now() + 150_000;
   while (Date.now() < deadline) {
+    checkInterrupted();
     if (server.exitCode !== null)
       throw new Error("The disposable Next app exited before readiness.");
     try {
       const response = await fetch(`${baseURL}/login`, {
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.any([
+          interrupted.signal,
+          AbortSignal.timeout(15_000),
+        ]),
       });
       if (response.ok) {
         ready = true;
@@ -197,44 +283,68 @@ try {
   console.error(
     "See .next-e2e/inventory-counts/app.log for the disposable app output.",
   );
-  process.exitCode = 1;
+  process.exitCode =
+    interruption === "SIGINT" ? 130 : interruption === "SIGTERM" ? 143 : 1;
 } finally {
-  if (server && server.exitCode === null) {
-    server.kill("SIGTERM");
-    await Promise.race([
-      new Promise((accept) => server!.once("exit", accept)),
-      new Promise((accept) => setTimeout(accept, 5000)),
-    ]);
-    if (server.exitCode === null) server.kill("SIGKILL");
-  }
-  if (clusterStarted) {
-    try {
-      await run(
-        postgres("pg_ctl"),
-        ["-D", dataDirectory, "-m", "fast", "-w", "-t", "20", "stop"],
-        env,
-        true,
-      );
-    } catch {
+  await cleanup();
+}
+
+function cleanup() {
+  if (cleanupPromise) return cleanupPromise;
+  finishing = true;
+  cleanupPromise = (async () => {
+    const stopped = await Promise.allSettled([...children].map(stopChild));
+    if (stopped.some((result) => result.status === "rejected"))
       process.exitCode = 1;
+    // pg_ctl can be interrupted after spawning PostgreSQL but before returning.
+    const postgresPid = await readFile(
+      join(dataDirectory, "postmaster.pid"),
+      "utf8",
+    ).catch(() => "");
+    if (clusterStarted || postgresPid) {
+      try {
+        await run(
+          postgres("pg_ctl"),
+          ["-D", dataDirectory, "-m", "fast", "-w", "-t", "20", "stop"],
+          env,
+          true,
+          true,
+        );
+      } catch {
+        process.exitCode = 1;
+      }
     }
-  }
-  const redact = (text: string) =>
-    [env.E2E_PASSWORD, env.BETTER_AUTH_SECRET, testUrl].reduce(
-      (value, secret) => value.replaceAll(secret, "[redacted]"),
-      text,
-    );
-  await writeFile(join(evidenceDirectory, "app.log"), redact(appLog.join("")));
-  try {
-    await writeFile(
-      join(evidenceDirectory, "postgres.log"),
-      redact(await readFile(postgresLog, "utf8")),
-    );
-  } catch {
-    /* initdb may have failed */
-  }
-  await writeFile("next-env.d.ts", originalNextEnv);
-  await writeFile("tsconfig.json", originalTsconfig);
-  await rm(buildDirectory, { recursive: true, force: true });
-  await rm(directory, { recursive: true, force: true });
+    try {
+      const redact = (text: string) =>
+        [env.E2E_PASSWORD, env.BETTER_AUTH_SECRET, testUrl].reduce(
+          (value, secret) => value.replaceAll(secret, "[redacted]"),
+          text,
+        );
+      await writeFile(
+        join(evidenceDirectory, "app.log"),
+        redact(appLog.join("")),
+      );
+      try {
+        await writeFile(
+          join(evidenceDirectory, "postgres.log"),
+          redact(await readFile(postgresLog, "utf8")),
+        );
+      } catch {
+        /* initdb may have failed */
+      }
+    } finally {
+      // Restoring files and removing the fixture must not depend on log writing.
+      const restored = await Promise.allSettled([
+        writeFile("next-env.d.ts", originalNextEnv),
+        writeFile("tsconfig.json", originalTsconfig),
+        rm(buildDirectory, { recursive: true, force: true }),
+        rm(directory, { recursive: true, force: true }),
+      ]);
+      if (restored.some((result) => result.status === "rejected"))
+        process.exitCode = 1;
+      process.removeListener("SIGINT", onSigint);
+      process.removeListener("SIGTERM", onSigterm);
+    }
+  })();
+  return cleanupPromise;
 }

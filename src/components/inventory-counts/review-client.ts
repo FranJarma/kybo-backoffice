@@ -14,6 +14,7 @@ import type {
 } from "@/modules/inventory-counts/reconciliation";
 import { CountClientError } from "./capture-state";
 import { createCountClient } from "./count-client";
+import { assertCountIdentity } from "./count-identity";
 import type { CountReviewFilters } from "./review-model";
 import type { CountSettingsInput } from "./count-settings";
 
@@ -59,29 +60,7 @@ export function createReviewClient(branchId: string, actorId: string) {
     return data;
   }
   async function identity() {
-    try {
-      const response = await fetch("/api/auth/get-session", {
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-      const value = await response.json();
-      if (!response.ok || value?.user?.id !== actorId)
-        throw new CountClientError("forbidden");
-      const branchResponse = await fetch("/api/branches/current", {
-        cache: "no-store",
-        credentials: "same-origin",
-      });
-      const current = await branchResponse.json();
-      if (
-        !branchResponse.ok ||
-        current?.branch?.id !== branchId ||
-        current?.role !== "admin"
-      )
-        throw new CountClientError("forbidden");
-    } catch (error) {
-      if (error instanceof CountClientError) throw error;
-      throw new CountClientError("offline");
-    }
+    await assertCountIdentity(actorId, branchId, "admin");
   }
   async function command<T>(
     path: string,
