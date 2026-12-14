@@ -164,7 +164,7 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 - [x] Implementar preflight de sólo lectura: insumos y ubicaciones requeridos, seguimiento, equivalencias, composiciones de ventas/envases, preparados, pendientes de cumplimiento, costos faltantes y usuarios/roles y condiciones del corte (protocolo de writers/secuencia). Separar configurable/incompleto de error estructural. No inferir que una receta está correcta sólo porque existe.
 - [x] Preparar migración aditiva con verificación de historial/hash, próximo número real, transacción, timeout/lock, repetición segura y comparación de contenido previo. Ensayar en DB descartable; el script sin `--apply` informa el estado y no escribe. Mantener control deshabilitado al instalar esquema.
-- [ ] Revisión independiente de seguridad y contabilidad sobre el diff completo. Resolver hallazgos antes de habilitar la función; no ampliar pruebas por rutina si no hay riesgo pendiente.
+- [x] Revisión independiente de seguridad y contabilidad sobre el diff completo. Resolver hallazgos antes de habilitar la función; no ampliar pruebas por rutina si no hay riesgo pendiente.
 - [x] Demostrar los 12 criterios de aceptación del diseño con pruebas focalizadas y recorridos de manager/admin. Registrar comando/resultado y limitaciones reales. Build/typecheck/lint pertinentes deben distinguir fallas previas de regresiones.
 - [ ] Dejar migración, configuración y despliegue concretos y revisables. Aplicar sólo en el entorno/sucursal autorizado, sin usar datos reales para tests ni alterar cantidades como parte de instalar tablas.
 - [ ] Configurar jornada/alcance con el dueño, corregir datos operativos por sus circuitos autorizados y tomar el primer conteo supervisado. Conservar brecha inicial; conciliarla mediante acción separada.
@@ -173,11 +173,13 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 ## Resultado de la implementación — 2026-12-14
 
-Las tareas 1–7 están implementadas y tienen revisión independiente, incluidas las correcciones de concurrencia, atribución temporal y cambio de identidad en la captura. Task 8 dispone de diagnóstico de sólo lectura, migración específica ensayada, guía de operación y validación técnica. La revisión final del conjunto es el siguiente hito de cierre; los pasos de instalación y piloto real permanecen abiertos.
+Las tareas 1–7 están implementadas y tienen revisión independiente, incluidas las correcciones de concurrencia, atribución temporal y cambio de identidad en la captura. Task 8 dispone de diagnóstico de sólo lectura, migración específica ensayada, guía de operación y validación técnica. La revisión independiente del conjunto y la revisión puntual de su corrección final están aprobadas, sin hallazgos críticos o importantes abiertos. Los pasos de instalación y piloto real permanecen abiertos.
 
 - [Guía de operación y puesta en marcha](../../operations/daily-inventory-control.md).
 - [Resultados, comandos y matriz de los doce criterios](../../operations/daily-inventory-control-validation.md).
-- Código reproducible publicado: `bfd6102c2487fe40df9f106c71ec41d9926c95d1`, con el mismo árbol Git que la versión local comprobada `4e44c3d9af3d5685f3d02663074277e672277ea8`.
+- Código final reproducible publicado: `057fac368a243913ab1b3b290b744c896425bf18`, con el mismo árbol Git `74eedba8b7fec4bbc0cae03cd73e489c477d16e3` que la versión local comprobada `21075a4e1715a2c16fb1f449cbfb52f6f60c6e13`.
+
+El único hallazgo importante de la revisión final fue la clasificación de un movimiento tardío cuando los conteos se envían en un orden distinto del de su medición física. La corrección usa primero el momento físico, publica la política de clasificación 2 y conserva legible la evidencia anterior. Las listas identifican comparaciones pendientes de actualizar sin escribir; abrir el detalle agrega una sola versión corregida y mantiene el historial. Se observaron fallos de regresión antes del arreglo y luego aprobaron los 76 casos relacionados de comparación, revisión y ventas, TypeScript, lint de los cuatro archivos corregidos y el build final. La revisión independiente de esa corrección está aprobada. Los resultados anteriores conservan sus propios commits; no se repitió ni se presenta como aprobada toda la suite general.
 
 La validación distingue las pruebas aprobadas del módulo, las comprobaciones finales de compilación/tipos/lint y las fallas heredadas de preparación de fixtures. El costo medido del checkout pasa de 52 consultas en la base aprobada a 59 con las protecciones de apertura; el límite de la prueba se actualizó con esa justificación. El objetivo anterior de 50 queda registrado como deuda de rendimiento, sin afirmar una mejora de velocidad.
 
