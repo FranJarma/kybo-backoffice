@@ -16,11 +16,7 @@ import type { Actor } from "@/lib/access";
 import { AppError } from "@/lib/errors";
 import { executeCommand } from "@/modules/operations/command";
 import type { OperationalContext } from "@/modules/operations/types";
-import {
-  assertCountSessionOwner,
-  countSessionSummary,
-  requireCountAssignee,
-} from "./access";
+import { assertCountSessionOwner, countSessionSummary } from "./access";
 import {
   lockCountSettings,
   readCountSettings,
@@ -560,7 +556,8 @@ export async function assignCountSession(
           "El control cambió o ya está cerrado. Actualizá antes de asignar.",
           409,
         );
-      await requireCountAssignee(tx, ctx, input.assignedTo);
+      // The command guard validated and locked actor + assignee before this
+      // session lock, including current target membership on an idempotent replay.
       const revision = session.revision + 1;
       await tx
         .insert(events)

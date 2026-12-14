@@ -6,17 +6,67 @@ import {
   legacyRedirects,
   resolveNavigation,
   navigationIsActive,
+  canNavigate,
 } from "../src/lib/navigation";
 describe("navegación por áreas", () => {
   it("pone Inicio antes del día bajo Negocio e integra las compras", () => {
     const entries = visibleNavigation({ role: "admin" });
-    expect(entries.slice(0, 3).map((n) => [n.id, n.area])).toEqual([
+    expect(entries.slice(0, 4).map((n) => [n.id, n.area])).toEqual([
       ["home", "Negocio"],
       ["daily-operations", "Negocio"],
+      ["daily-inventory", "Negocio"],
       ["cash", "Negocio"],
     ]);
     expect(entries.some((n) => n.id === "supply-alerts")).toBe(false);
     expect(entries.find((n) => n.id === "purchases")?.label).toBe("Compras");
+  });
+  it("permite el Control de Inventario Diario sólo a cuentas personales de encargada y admin", () => {
+    const capture = navigation.find((entry) => entry.id === "daily-inventory")!;
+    expect(capture).toMatchObject({
+      label: "Control de Inventario Diario",
+      area: "Negocio",
+      href: "/operations/inventory-control",
+      access: "manager",
+    });
+    for (const role of ["admin", "manager"])
+      expect(canNavigate(capture, { role, accountKind: "personal" })).toBe(
+        true,
+      );
+    for (const role of ["admin", "manager", "staff"])
+      expect(canNavigate(capture, { role, accountKind: "store" })).toBe(false);
+    expect(canNavigate(capture, { role: "staff", catalogManager: true })).toBe(
+      false,
+    );
+  });
+  it("reserva las rutas de revisión y configuración a admin sin duplicar el menú", () => {
+    for (const href of [
+      "/operations/inventory-control/reviews",
+      "/operations/inventory-control/settings",
+    ]) {
+      const entry = resolveNavigation(href)!;
+      expect(
+        canNavigate(entry, { role: "admin", accountKind: "personal" }),
+      ).toBe(true);
+      expect(canNavigate(entry, { role: "manager" })).toBe(false);
+      expect(canNavigate(entry, { role: "staff", catalogManager: true })).toBe(
+        false,
+      );
+      expect(canNavigate(entry, { role: "admin", accountKind: "store" })).toBe(
+        false,
+      );
+      expect(
+        visibleNavigation({ role: "admin" }).some((row) => row.href === href),
+      ).toBe(false);
+      expect(navigationIsActive("/operations/inventory-control", href)).toBe(
+        true,
+      );
+    }
+    expect(
+      navigationIsActive(
+        "/operations/inventory-control",
+        "/operations/inventory-control/unknown",
+      ),
+    ).toBe(false);
   });
   it("da acceso a mínimos en inventario solo al encargado y administrador", () => {
     for (const role of ["manager", "admin"]) {

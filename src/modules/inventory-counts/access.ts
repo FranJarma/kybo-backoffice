@@ -1,4 +1,4 @@
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import { operationalUsers } from "@/db/auth-schema";
@@ -19,6 +19,32 @@ import type { CountSessionSummary } from "./types";
 
 /** This module deliberately does not import settings, scope or executeCommand:
  * the generic command runner calls its guard before claiming/replaying a key. */
+/** Multi-person commands must call this at the first authorization step with
+ * their COMPLETE identity set, before requireCountContext/Administrator or any
+ * count-session lock. Match lockUserAdministration's database ordering; do not
+ * collect the actor and later discover/lock an earlier assignee. This helper
+ * only retains account locks: callers must resolve current permissions after it.
+ * Recount assignment uses the same protocol as handoff. */
+export async function lockCountAccounts(
+  tx: Tx,
+  userIds: readonly string[],
+): Promise<void> {
+  const ids = [...new Set(userIds)];
+  if (!ids.length) return;
+  const locked = await tx
+    .select({ id: operationalUsers.userId })
+    .from(operationalUsers)
+    .where(inArray(operationalUsers.userId, ids))
+    .orderBy(asc(operationalUsers.userId))
+    .for("share");
+  if (locked.length !== ids.length)
+    throw new AppError(
+      "FORBIDDEN",
+      "Las cuentas indicadas no están habilitadas para este control.",
+      403,
+    );
+}
+
 export async function requireCountContext(
   db: AppDb | Tx,
   actor: Actor,
@@ -132,6 +158,7 @@ export async function requireCountAssignee(
   ctx: OperationalContext,
   userId: string,
 ): Promise<void> {
+  // The command guard has already locked actor + target together, in order.
   const target = await requireCountContext(tx, {
     id: userId,
     role: "manager",
@@ -147,11 +174,19 @@ export async function requireCountAssignee(
       403,
     );
 }
-const foundationActions = new Set([
+const captureActions = new Set([
+  "inventory-count-start",
+  "inventory-count-draft",
+  "inventory-count-declaration",
+  "inventory-count-revalidate",
+  "inventory-count-submit",
+]);
+const supportedActions = new Set([
   "inventory-count-opening",
   "inventory-count-scope",
   "inventory-count-settings",
   "inventory-count-assign",
+  ...captureActions,
 ]);
 export async function authorizeCountCommand(
   tx: Tx,
@@ -160,12 +195,26 @@ export async function authorizeCountCommand(
   payload: unknown,
   requestId: string,
 ): Promise<void> {
-  if (!foundationActions.has(action))
+  if (!supportedActions.has(action))
     throw new AppError(
       "FORBIDDEN",
       "La acción de control todavía no está habilitada.",
       403,
     );
+  let assigneeId: string | undefined;
+  if (action === "inventory-count-assign") {
+    const assignedTo = (payload as { assignedTo?: unknown })?.assignedTo;
+    if (typeof assignedTo !== "string" || !assignedTo)
+      throw new AppError(
+        "VALIDATION",
+        "Elegí una persona para el control.",
+        400,
+      );
+    assigneeId = assignedTo;
+    // This must precede requireCountAdministrator, which retains the actor's
+    // account lock. Reordering only the callback would retain the inversion.
+    await lockCountAccounts(tx, [ctx.actorId, assigneeId]);
+  }
   const actor: Actor = {
     id: ctx.actorId,
     role: ctx.role,
@@ -180,6 +229,8 @@ export async function authorizeCountCommand(
   // The account lock may have waited behind a role change after the generic
   // runner first read ctx. Its callback must use the same refreshed authority.
   Object.assign(ctx, current);
+  if (assigneeId !== undefined)
+    await requireCountAssignee(tx, current, assigneeId);
   if (action === "inventory-count-opening") {
     const [previous] = await tx
       .select({ result: stockOperations.result })
@@ -216,7 +267,8 @@ export async function authorizeCountCommand(
   }
   if (
     action === "inventory-count-scope" ||
-    action === "inventory-count-assign"
+    action === "inventory-count-assign" ||
+    captureActions.has(action)
   ) {
     const sessionId = (payload as { sessionId?: unknown })?.sessionId;
     if (typeof sessionId !== "string")

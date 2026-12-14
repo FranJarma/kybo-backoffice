@@ -21,6 +21,34 @@ export const navigation = [
     access: "all",
   },
   {
+    id: "daily-inventory",
+    area: "Negocio",
+    label: "Control de Inventario Diario",
+    href: "/operations/inventory-control",
+    icon: "ListChecks",
+    access: "manager",
+  },
+  {
+    id: "daily-inventory-reviews",
+    area: "Negocio",
+    label: "Revisión de controles",
+    href: "/operations/inventory-control/reviews",
+    icon: "ListChecks",
+    access: "admin",
+    parent: "daily-inventory",
+    sidebar: false,
+  },
+  {
+    id: "daily-inventory-settings",
+    area: "Negocio",
+    label: "Configuración del control",
+    href: "/operations/inventory-control/settings",
+    icon: "ListChecks",
+    access: "admin",
+    parent: "daily-inventory",
+    sidebar: false,
+  },
+  {
     id: "cash",
     area: "Negocio",
     label: "Caja",
@@ -329,7 +357,12 @@ export function visibleNavigation(actor: NavigationAccess) {
 export function navigationIsActive(href: string, path: string) {
   return (
     href === path ||
-    (href === "/products/modifiers" && path === "/products/combo-groups")
+    (href === "/products/modifiers" && path === "/products/combo-groups") ||
+    (href === "/operations/inventory-control" &&
+      [
+        "/operations/inventory-control/reviews",
+        "/operations/inventory-control/settings",
+      ].includes(path))
   );
 }
 export function resolveNavigation(path: string) {

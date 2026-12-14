@@ -10,6 +10,7 @@ export async function lockStock(
   ctx: OperationalContext,
   pairs: { itemId: string; locationId: string }[],
   allowArchived = false,
+  options: { initializeMissing?: boolean } = {},
 ) {
   const ordered = [
     ...new Map(pairs.map((p) => [`${p.itemId}/${p.locationId}`, p])).values(),
@@ -41,17 +42,20 @@ export async function lockStock(
     if (item.stockTracked) tracked.add(id);
   }
   if (tracked.size) {
-    await tx
-      .insert(inventoryValuations)
-      .values(
-        [...tracked].map((id) => ({
-          itemId: id,
-          branchId: ctx.branchId,
-          quantity: "0.000000",
-          value: "0.000000",
-        })),
-      )
-      .onConflictDoNothing();
+    // Observations take the same item locks as writers without materializing
+    // empty balances. The item lock also serializes the first future writer.
+    if (options.initializeMissing !== false)
+      await tx
+        .insert(inventoryValuations)
+        .values(
+          [...tracked].map((id) => ({
+            itemId: id,
+            branchId: ctx.branchId,
+            quantity: "0.000000",
+            value: "0.000000",
+          })),
+        )
+        .onConflictDoNothing();
     await tx
       .select()
       .from(inventoryValuations)
@@ -87,16 +91,17 @@ export async function lockStock(
   }
   const trackedPairs = ordered.filter((p) => tracked.has(p.itemId));
   if (trackedPairs.length) {
-    await tx
-      .insert(locationStockBalances)
-      .values(
-        trackedPairs.map((pair) => ({
-          itemId: pair.itemId,
-          locationId: pair.locationId,
-          branchId: ctx.branchId,
-        })),
-      )
-      .onConflictDoNothing();
+    if (options.initializeMissing !== false)
+      await tx
+        .insert(locationStockBalances)
+        .values(
+          trackedPairs.map((pair) => ({
+            itemId: pair.itemId,
+            locationId: pair.locationId,
+            branchId: ctx.branchId,
+          })),
+        )
+        .onConflictDoNothing();
     await tx
       .select()
       .from(locationStockBalances)

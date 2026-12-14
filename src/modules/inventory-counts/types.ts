@@ -81,6 +81,8 @@ export type CountManifestRow = CountScopeRow & {
 /** Private and immutable: no bare hash/token computed from guessable quantities. */
 export type CountStockSnapshot = {
   version: 1;
+  /** Preserve aggregate presence as well as lot detail; absence is not a write. */
+  locationBalance?: { quantity: string; reserved: string } | null;
   /** Missing/unknown is never coerced to a zero cost. */
   valuation?: {
     quantity: string;
