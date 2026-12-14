@@ -3,7 +3,7 @@ import { integer, six } from "@/modules/inventory/decimal";
 import type { CountMovementDisposition } from "./types";
 
 /** Changes to these rules require a new policy and a new comparison version. */
-export const COUNT_CLASSIFICATION_POLICY_VERSION = 1;
+export const COUNT_CLASSIFICATION_POLICY_VERSION = 2;
 
 export type CountMovementScope = {
   branchId: string;
@@ -14,7 +14,7 @@ export type CountMovementBoundary = CountMovementScope & {
   observationId: string;
   /** Amendments retain the identity of the original physical measurement. */
   canonicalObservationId?: string;
-  /** Sequence of the original physical measurement, never its later amendment. */
+  /** Original measurement's insertion sequence; only breaks equal-time ties. */
   observationSequence?: string;
   cutoffSequence: bigint;
   measuredAt: string;
@@ -207,13 +207,19 @@ export function classifyCountMovement(
 
   if (attribution?.assignment === "covered_by_observation") {
     const covered = attribution.coveredObservation;
+    const coveredAt = Date.parse(covered?.measuredAt ?? "");
+    const baselineAt = Date.parse(baseline.measuredAt);
+    // Measurements can be submitted out of physical order. Insertion sequence
+    // only breaks a tie between valid physical times, never replaces them.
     const coveredEarlier =
-      covered?.observationSequence && baseline.observationSequence
-        ? BigInt(covered.observationSequence) <
-          BigInt(baseline.observationSequence)
-        : !!covered &&
-          new Date(covered.measuredAt).getTime() <
-            new Date(baseline.measuredAt).getTime();
+      Number.isFinite(coveredAt) &&
+      Number.isFinite(baselineAt) &&
+      (coveredAt < baselineAt ||
+        (coveredAt === baselineAt &&
+          !!covered?.observationSequence &&
+          !!baseline.observationSequence &&
+          BigInt(covered.observationSequence) <
+            BigInt(baseline.observationSequence)));
     if (
       covered &&
       (isBoundary(covered.observationId, baseline) || coveredEarlier)

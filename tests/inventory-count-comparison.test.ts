@@ -4,9 +4,10 @@ import {
   type CountComparisonInput,
   type CountPhysicalObservation,
 } from "../src/modules/inventory-counts/comparison-calculation";
-import type {
-  CountLedgerMovement,
-  CountTimingAttribution,
+import {
+  classifyCountMovement,
+  type CountLedgerMovement,
+  type CountTimingAttribution,
 } from "../src/modules/inventory-counts/movement-classification";
 import {
   inspectCountSaleEvidence,
@@ -532,6 +533,145 @@ describe("recording time versus physical time", () => {
       periodDifference: "0.000000",
       status: "conclusive",
     });
+  });
+
+  it.each([
+    {
+      name: "an earlier measurement submitted later",
+      measuredAt: "2026-12-10T08:59:00.000Z",
+      sequence: "21",
+      expected: "100.000000",
+      difference: "0.000000",
+      disposition: "covered_by_observation",
+    },
+    {
+      name: "a later measurement submitted earlier",
+      measuredAt: "2026-12-10T09:01:00.000Z",
+      sequence: "19",
+      expected: "110.000000",
+      difference: "-10.000000",
+      disposition: "physical",
+    },
+    {
+      name: "an equal-time measurement submitted later",
+      measuredAt: baseline.measuredAt,
+      sequence: "21",
+      expected: "110.000000",
+      difference: "-10.000000",
+      disposition: "physical",
+    },
+    {
+      name: "an equal-time measurement without an insertion sequence",
+      measuredAt: baseline.measuredAt,
+      sequence: undefined,
+      expected: "110.000000",
+      difference: "-10.000000",
+      disposition: "physical",
+    },
+    {
+      name: "an earlier measurement without an insertion sequence",
+      measuredAt: "2026-12-10T08:59:00.000Z",
+      sequence: undefined,
+      expected: "100.000000",
+      difference: "0.000000",
+      disposition: "covered_by_observation",
+    },
+  ])(
+    "orders covered movement evidence by physical time for $name",
+    (testCase) => {
+      const result = calculateCountComparison(
+        input({
+          baseline: { ...baseline, observationSequence: "20" },
+          observation: current,
+          movements: [receipt],
+          attributions: [
+            {
+              ...attribution,
+              coveredObservation: {
+                observationId: "another-physical-measurement",
+                measuredAt: testCase.measuredAt,
+                observationSequence: testCase.sequence,
+              },
+            },
+          ],
+        }),
+      );
+      expect(result).toMatchObject({
+        expectedFromPreviousObservation: testCase.expected,
+        periodDifference: testCase.difference,
+      });
+      expect(result.movements[0].disposition).toBe(testCase.disposition);
+      if (testCase.disposition === "physical") {
+        expect(result.status).toBe("provisional");
+        expect(result.limitations).toContain(
+          "covered_observation_does_not_establish_baseline_timing",
+        );
+      } else {
+        expect(result.status).toBe("conclusive");
+        expect(result.limitations).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    ["invalid covered time", "not-a-time", baseline.measuredAt],
+    ["missing covered time", "", baseline.measuredAt],
+    ["invalid baseline time", baseline.measuredAt, "not-a-time"],
+    ["missing baseline time", baseline.measuredAt, ""],
+  ])(
+    "does not establish earlier physical coverage from insertion order with %s",
+    (_name, coveredAt, baselineAt) => {
+      const result = classifyCountMovement(
+        receipt,
+        { ...baseline, measuredAt: baselineAt, observationSequence: "20" },
+        current,
+        {
+          ...attribution,
+          coveredObservation: {
+            observationId: "another-physical-measurement",
+            measuredAt: coveredAt,
+            observationSequence: "19",
+          },
+        },
+      );
+      expect(result).toMatchObject({
+        disposition: "physical",
+        physicalQuantity: "10.000000",
+        limitations: expect.arrayContaining([
+          "covered_observation_does_not_establish_baseline_timing",
+        ]),
+      });
+    },
+  );
+
+  it("recognizes the canonical physical identity of an amended baseline", () => {
+    const result = calculateCountComparison(
+      input({
+        baseline: {
+          ...baseline,
+          observationId: "transcription-amendment",
+          canonicalObservationId: baseline.observationId,
+          observationSequence: "20",
+        },
+        observation: current,
+        movements: [receipt],
+        attributions: [
+          {
+            ...attribution,
+            coveredObservation: {
+              ...attribution.coveredObservation!,
+              observationSequence: "20",
+            },
+          },
+        ],
+      }),
+    );
+    expect(result).toMatchObject({
+      expectedFromPreviousObservation: "100.000000",
+      periodDifference: "0.000000",
+      status: "conclusive",
+    });
+    expect(result.movements[0].disposition).toBe("covered_by_observation");
   });
 
   it("uses the newest timing attribution and can include a later-recorded movement in its documented physical interval", () => {

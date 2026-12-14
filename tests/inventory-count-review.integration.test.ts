@@ -6,6 +6,7 @@ import {
   prepareReviewFixture,
   captureReviewCount,
   writeReviewWaste,
+  reviewLots,
   reviewFrontier,
   type ReviewFixture,
   type ReviewTestDatabase,
@@ -13,6 +14,7 @@ import {
 import {
   operationalUsers,
   stockMovements,
+  stockDocuments,
   stockOperations,
   items,
   branches,
@@ -20,6 +22,7 @@ import {
   inventoryCountSessions as sessions,
   inventoryCountObservations as observations,
   inventoryCountComparisons as comparisons,
+  inventoryCountComparisonMovements as members,
   inventoryCountReviewEvents as events,
   inventoryCountEntries as entries,
   inventoryCountSnapshots as snapshots,
@@ -35,8 +38,17 @@ import {
 import {
   getCountReview,
   listCountReviews,
+  readCountComparisonEvidence,
 } from "../src/modules/inventory-counts/review-queries";
 import { getCountCapture } from "../src/modules/inventory-counts/capture-queries";
+import {
+  startCountMeasurement,
+  saveCountDraft,
+  saveCountDeclaration,
+  submitCountSession,
+} from "../src/modules/inventory-counts/commands";
+import type { CountCaptureDTO } from "../src/modules/inventory-counts/types";
+import type { PersistedCountComparisonEvidence } from "../src/modules/inventory-counts/comparison";
 
 vi.mock("server-only", () => ({}));
 let c: ReviewTestDatabase;
@@ -364,6 +376,472 @@ it("versions a late receipt attribution without altering movements or inventing 
   expect(decisions[0].data).not.toHaveProperty("occurredAt");
 });
 
+async function prepareOutOfOrderRecounts() {
+  const f = await prepareReviewFixture(c, ["90"]);
+  const source = await captureReviewCount(f, "90");
+  async function createRecount() {
+    const detail = await getCountReview(c.db, f.admin, source.sessionId);
+    return (
+      await createRecountSession(c.db, f.admin, {
+        requestId: uid(),
+        sessionId: source.sessionId,
+        entryIds: [source.observation.entryId],
+        expectedRevision: detail.revision,
+        expectedReviewSequence: detail.comparisons[0].reviewSequence,
+        assignedTo: f.manager.id,
+        reason: "Medición complementaria del mismo ámbito físico",
+      })
+    ).result.sessionId;
+  }
+  async function saveMeasurement(sessionId: string) {
+    const capture = await getCountCapture(c.db, f.manager, sessionId);
+    const entry = capture.entries[0];
+    const token = await startCountMeasurement(c.db, f.manager, {
+      requestId: uid(),
+      sessionId,
+      entryId: entry.entryId,
+      expectedRevision: entry.revision,
+      expectedSessionRevision: capture.revision,
+    });
+    const saved = await saveCountDraft(c.db, f.manager, {
+      requestId: uid(),
+      sessionId,
+      entryId: entry.entryId,
+      expectedRevision: entry.revision,
+      expectedSessionRevision: capture.revision,
+      stockToken: token.result.stockToken,
+      input: "100",
+      inputUnit: "unit",
+      conversionRevision: 1,
+      remainderInput: "",
+      note: "Declaración física de prueba",
+    });
+    if (saved.result.status !== "saved")
+      throw new Error("The physical measurement must remain valid.");
+    return (
+      await saveCountDeclaration(c.db, f.manager, {
+        requestId: uid(),
+        sessionId,
+        expectedRevision: saved.result.capture.revision,
+        pendingMovements: false,
+        pendingMovementsNote: "",
+      })
+    ).result;
+  }
+  async function submitMeasurement(capture: CountCaptureDTO) {
+    const submitted = await submitCountSession(c.db, f.manager, {
+      requestId: uid(),
+      sessionId: capture.sessionId,
+      expectedRevision: capture.revision,
+      expectedManifestRevision: capture.manifestRevision,
+    });
+    if (submitted.result.status !== "submitted")
+      throw new Error("Submission order must not invalidate unchanged stock.");
+    const [observation] = await c.db
+      .select()
+      .from(observations)
+      .where(eq(observations.sessionId, capture.sessionId));
+    return {
+      sessionId: capture.sessionId,
+      observation,
+      revision: submitted.result.revision,
+    };
+  }
+  const aSessionId = await createRecount();
+  const xSessionId = await createRecount();
+  vi.setSystemTime(new Date("2026-12-14T09:01:00Z"));
+  const aDraft = await saveMeasurement(aSessionId);
+  vi.setSystemTime(new Date("2026-12-14T09:02:00Z"));
+  const xDraft = await saveMeasurement(xSessionId);
+  vi.setSystemTime(new Date("2026-12-14T09:03:00Z"));
+  const x = await submitMeasurement(xDraft);
+  vi.setSystemTime(new Date("2026-12-14T09:04:00Z"));
+  const a = await submitMeasurement(aDraft);
+  expect(a.observation.measuredAt.getTime()).toBeLessThan(
+    x.observation.measuredAt.getTime(),
+  );
+  expect(a.observation.sequence).toBeGreaterThan(x.observation.sequence);
+  expect(a.observation.cutoffSequence).toBe(x.observation.cutoffSequence);
+  await reviewPublicDeclaration(f, x, "Referencia física posterior revisada");
+  vi.setSystemTime(new Date("2026-12-14T09:05:00Z"));
+  await f.inventory.receive(f.admin, {
+    requestId: uid(),
+    supplierId: f.supplierId,
+    locationId: f.locationId,
+    receivedOn: "2026-12-13",
+    lines: [{ itemId: f.itemId, quantity: "10", unitPrice: "2" }],
+  });
+  vi.setSystemTime(new Date("2026-12-15T09:00:00Z"));
+  const b = await captureReviewCount(f, "100");
+  expect(b.observation.previousObservationId).toBe(x.observation.id);
+  const movementRows = await c.db
+    .select()
+    .from(stockMovements)
+    .where(eq(stockMovements.branchId, f.branchId))
+    .orderBy(stockMovements.sequence);
+  return { f, a, x, b, movementRows };
+}
+
+it("absorbs a late receipt covered by an older physical recount submitted after its newer baseline", async () => {
+  const { f, a, x, b, movementRows } = await prepareOutOfOrderRecounts();
+  const before = (await getCountReview(c.db, f.admin, b.sessionId))
+    .comparisons[0];
+  expect(before).toMatchObject({
+    expectedFromPreviousObservation: "110.000000",
+    periodDifference: "-10.000000",
+  });
+  const [oldComparison] = await c.db
+    .select()
+    .from(comparisons)
+    .where(eq(comparisons.id, before.comparisonId));
+  const oldMembership = await c.db
+    .select()
+    .from(members)
+    .where(eq(members.comparisonId, before.comparisonId));
+  const lots = await reviewLots(f);
+  const endpoint = await getCountReview(c.db, f.admin, a.sessionId);
+  const late = movementRows.at(-1)!;
+  const classified = await classifyMovementTiming(c.db, f.admin, {
+    requestId: uid(),
+    sessionId: b.sessionId,
+    expectedReviewSequence: before.reviewSequence,
+    endpointReviewSequences: [
+      {
+        sessionId: a.sessionId,
+        expectedReviewSequence: endpoint.reviewSequence,
+      },
+    ],
+    movements: [{ movementId: late.id, expectedVersion: 0 }],
+    assignment: "covered_by_observation",
+    coveredObservationId: a.observation.id,
+    reason: "La entrega ya estaba incluida antes de la referencia física X",
+    evidence: "Remito y medición A identifican las diez unidades incluidas",
+  });
+  expect(classified.result.status).toBe("classified");
+  const after = await getCountReview(c.db, f.admin, b.sessionId);
+  expect(after.comparisons[0]).toMatchObject({
+    baselineObservationId: x.observation.id,
+    expectedFromPreviousObservation: "100.000000",
+    periodDifference: "0.000000",
+    status: "conclusive",
+    comparisonVersion: before.comparisonVersion + 1,
+    movements: [
+      {
+        movementId: late.id,
+        disposition: "covered_by_observation",
+        physicalQuantity: "0.000000",
+      },
+    ],
+  });
+  expect(
+    after.history.find((row) => row.comparisonId === before.comparisonId)
+      ?.coverage,
+  ).toEqual(before.coverage);
+  expect(
+    await c.db
+      .select()
+      .from(comparisons)
+      .where(eq(comparisons.id, oldComparison.id)),
+  ).toEqual([oldComparison]);
+  expect(
+    await c.db
+      .select()
+      .from(members)
+      .where(eq(members.comparisonId, oldComparison.id)),
+  ).toEqual(oldMembership);
+  expect(
+    await c.db
+      .select()
+      .from(stockMovements)
+      .where(eq(stockMovements.branchId, f.branchId))
+      .orderBy(stockMovements.sequence),
+  ).toEqual(movementRows);
+  expect(await reviewLots(f)).toEqual(lots);
+});
+
+it("keeps published policy-1 history readable and refreshes stale analysis once under policy 2", async () => {
+  const { f, a, x, b, movementRows } = await prepareOutOfOrderRecounts();
+  const late = movementRows.at(-1)!;
+  const [entry] = await c.db
+    .select()
+    .from(entries)
+    .where(eq(entries.id, b.observation.entryId));
+  const [document] = await c.db
+    .select()
+    .from(stockDocuments)
+    .where(eq(stockDocuments.id, late.documentId));
+  // Seed the immutable timing decision and the result published by policy 1.
+  // The command's current behavior is exercised separately above.
+  const timing = await c.db.transaction(async (tx) => {
+    const [operation] = await tx
+      .insert(stockOperations)
+      .values({
+        requestId: uid(),
+        branchId: f.branchId,
+        actorId: f.admin.id,
+        action: "inventory-count-timing",
+        fingerprint: uid(),
+      })
+      .returning();
+    const [event] = await tx
+      .insert(events)
+      .values({
+        branchId: f.branchId,
+        sessionId: b.sessionId,
+        entryId: entry.id,
+        observationId: b.observation.id,
+        operationId: operation.id,
+        kind: "movement_timing_classified",
+        actorId: f.admin.id,
+        reason: "La entrega ya estaba incluida antes de la referencia física X",
+        evidence: "Remito y medición A identifican las diez unidades incluidas",
+        data: { movementIds: [late.id], assignment: "covered_by_observation" },
+      })
+      .returning();
+    const [attribution] = await tx
+      .insert(attributions)
+      .values({
+        eventId: event.id,
+        movementId: late.id,
+        branchId: f.branchId,
+        itemId: f.itemId,
+        locationId: f.locationId,
+        version: 1,
+        assignment: "covered_by_observation",
+        coveredObservationId: a.observation.id,
+      })
+      .returning();
+    return attribution;
+  });
+  const legacyLimitations = [
+    "covered_observation_does_not_establish_baseline_timing",
+    "receipt_predates_baseline",
+  ];
+  // A frozen supported historical shape, seeded through the real publication
+  // constraints. Do not create it with the current calculation or mutate a seal.
+  const legacyEvidence: PersistedCountComparisonEvidence = {
+    complete: false,
+    pendingMovements: false,
+    provisionalBaseline: false,
+    limitations: legacyLimitations,
+    classificationPolicyVersion: 1,
+    interval: {
+      baselineObservationId: x.observation.id,
+      observationId: b.observation.id,
+      cutoffStart: x.observation.cutoffSequence.toString(),
+      cutoffEnd: b.observation.cutoffSequence.toString(),
+      startAt: x.observation.measuredAt.toISOString(),
+      endAt: b.observation.measuredAt.toISOString(),
+      elapsedDays: 1438 / 1440,
+    },
+    valuationKnown: true,
+    costReference: {
+      unitCost: "2.000000",
+      method: "weighted_average_at_cutoff",
+      asOf: b.observation.measuredAt.toISOString(),
+    },
+    toleranceReference: {
+      absoluteQuantity: "0.000000",
+      relativePercent: "0.000000",
+      settingsRevision: 1,
+    },
+    movements: [
+      {
+        branchId: f.branchId,
+        itemId: f.itemId,
+        locationId: f.locationId,
+        movementId: late.id,
+        sequence: late.sequence.toString(),
+        operationId: late.operationId,
+        documentId: late.documentId,
+        documentKind: "receipt",
+        action: "receipt",
+        quantity: "10.000000",
+        reason: late.reason,
+        receivedOn: "2026-12-13",
+        recordedAt: late.createdAt.toISOString(),
+        category: "receipt",
+        disposition: "physical",
+        physicalQuantity: "10.000000",
+        attributionId: timing.id,
+        attributionVersion: 1,
+        limitations: legacyLimitations,
+      },
+    ],
+    baselinePendingMovementsNote: null,
+    pendingMovementsNote: null,
+    physicalNetMovement: "10.000000",
+    accountingNetMovement: "0.000000",
+    documentedWaste: "0.000000",
+    documentedInternalUse: "0.000000",
+    estimatedPeriodDifferenceValue: "-20.000000",
+    estimatedBookAdjustmentValue: "0.000000",
+    effectiveTolerance: "0.000000",
+    withinTolerance: false,
+    evidenceReadAt: new Date().toISOString(),
+    subject: {
+      entryId: entry.id,
+      itemId: f.itemId,
+      locationId: f.locationId,
+      itemName: entry.itemName,
+      locationName: entry.locationName,
+      baseUnit: "unit",
+    },
+    observation: {
+      observationId: b.observation.id,
+      originalObservationId: b.observation.id,
+      observedQuantity: "100.000000",
+      measuredAt: b.observation.measuredAt.toISOString(),
+      measuredBy: b.observation.measuredBy,
+      reviewState: "pending",
+    },
+    baseline: {
+      observationId: x.observation.id,
+      originalObservationId: x.observation.id,
+      observedQuantity: "100.000000",
+      measuredAt: x.observation.measuredAt.toISOString(),
+      measuredBy: x.observation.measuredBy,
+      reviewState: "reviewed",
+    },
+    latestReviewEventSequence: (await reviewFrontier(f, b.observation.id))
+      .expectedReviewSequence,
+    sales: { lines: [], limitations: [] },
+    documents: [
+      {
+        documentId: document.id,
+        kind: document.kind,
+        receiptId: document.receiptId,
+        receivedOn: "2026-12-13",
+        saleLineId: null,
+        saleId: null,
+        productionOrderId: null,
+        transferId: null,
+        adjustmentId: null,
+        internalUseId: null,
+        returnId: null,
+        production: null,
+      },
+    ],
+  };
+  const legacy = await c.db.transaction(async (tx) => {
+    const [draft] = await tx
+      .insert(comparisons)
+      .values({
+        branchId: f.branchId,
+        sessionId: b.sessionId,
+        entryId: entry.id,
+        itemId: f.itemId,
+        locationId: f.locationId,
+        observationId: b.observation.id,
+        baselineObservationId: x.observation.id,
+        version: 1,
+        cutoffStart: x.observation.cutoffSequence,
+        cutoffEnd: b.observation.cutoffSequence,
+        movementCount: 1,
+        status: "provisional",
+        expectedQuantity: "110.000000",
+        observedQuantity: "100.000000",
+        bookQuantity: "100.000000",
+        periodVariance: "-10.000000",
+        bookVariance: "0.000000",
+        unitCost: "2.000000",
+        tolerance: "0.000000",
+        coverage: legacyEvidence,
+        createdBy: f.admin.id,
+      })
+      .returning();
+    await tx.insert(members).values({
+      comparisonId: draft.id,
+      movementId: late.id,
+      branchId: f.branchId,
+      itemId: f.itemId,
+      locationId: f.locationId,
+      sequence: BigInt(late.sequence),
+      disposition: "physical",
+      attributionId: timing.id,
+    });
+    const [published] = await tx
+      .update(comparisons)
+      .set({ publishedAt: new Date() })
+      .where(eq(comparisons.id, draft.id))
+      .returning();
+    return published;
+  });
+  const legacyMembers = await c.db
+    .select()
+    .from(members)
+    .where(eq(members.comparisonId, legacy.id));
+  expect(readCountComparisonEvidence(legacy.coverage)).toEqual(legacyEvidence);
+  expect(() =>
+    readCountComparisonEvidence({
+      ...legacyEvidence,
+      classificationPolicyVersion: 999,
+    }),
+  ).toThrow(expect.objectContaining({ code: "COUNT_EVIDENCE_INVALID" }));
+  const before = await listCountReviews(c.db, f.admin);
+  expect
+    .soft(before.rows.find((row) => row.sessionId === b.sessionId))
+    .toMatchObject({
+      pendingComparisonCount: 1,
+      comparableCount: 0,
+      provisionalCount: 0,
+    });
+  expect(
+    await c.db
+      .select()
+      .from(comparisons)
+      .where(eq(comparisons.sessionId, b.sessionId)),
+  ).toEqual([legacy]);
+  const refreshed = await getCountReview(c.db, f.admin, b.sessionId);
+  expect.soft(refreshed.comparisons[0]).toMatchObject({
+    comparisonVersion: 2,
+    expectedFromPreviousObservation: "100.000000",
+    periodDifference: "0.000000",
+    status: "conclusive",
+    coverage: { classificationPolicyVersion: 2 },
+    movements: [
+      {
+        movementId: late.id,
+        disposition: "covered_by_observation",
+        physicalQuantity: "0.000000",
+      },
+    ],
+  });
+  expect.soft(refreshed.history).toHaveLength(2);
+  expect(
+    refreshed.history.find((row) => row.comparisonId === legacy.id),
+  ).toMatchObject({
+    comparisonVersion: 1,
+    expectedFromPreviousObservation: "110.000000",
+    periodDifference: "-10.000000",
+    status: "provisional",
+    coverage: legacyEvidence,
+  });
+  const repeated = await getCountReview(c.db, f.admin, b.sessionId);
+  expect(repeated.comparisons[0].comparisonId).toBe(
+    refreshed.comparisons[0].comparisonId,
+  );
+  expect.soft(repeated.history).toHaveLength(2);
+  expect(
+    await c.db.select().from(comparisons).where(eq(comparisons.id, legacy.id)),
+  ).toEqual([legacy]);
+  expect(
+    await c.db
+      .select()
+      .from(members)
+      .where(eq(members.comparisonId, legacy.id)),
+  ).toEqual(legacyMembers);
+  expect(
+    (await listCountReviews(c.db, f.admin)).rows.find(
+      (row) => row.sessionId === b.sessionId,
+    ),
+  ).toMatchObject({
+    pendingComparisonCount: 0,
+    comparableCount: 1,
+    conclusiveCount: 1,
+  });
+});
+
 it("counts a new catalogue item in a complementary selection without changing or disputing the submitted opening", async () => {
   const f = await prepareReviewFixture(c);
   const a = await captureReviewCount(f, "100");
@@ -479,22 +957,18 @@ it("rejects duplicate, foreign and inapplicable added scopes without making a co
     .returning();
   const foreignBranch = uid(),
     foreignLocation = uid();
-  await c.db
-    .insert(branches)
-    .values({
-      id: foreignBranch,
-      code: `F-${foreignBranch.toUpperCase()}`,
-      name: "Otra sucursal",
-      timeZone: "UTC",
-    });
-  await c.db
-    .insert(locations)
-    .values({
-      id: foreignLocation,
-      branchId: foreignBranch,
-      code: "MAIN",
-      name: "Otro depósito",
-    });
+  await c.db.insert(branches).values({
+    id: foreignBranch,
+    code: `F-${foreignBranch.toUpperCase()}`,
+    name: "Otra sucursal",
+    timeZone: "UTC",
+  });
+  await c.db.insert(locations).values({
+    id: foreignLocation,
+    branchId: foreignBranch,
+    code: "MAIN",
+    name: "Otro depósito",
+  });
   const input = {
     ...(await reviewFrontier(f, a.observation.id)),
     sessionId: a.sessionId,

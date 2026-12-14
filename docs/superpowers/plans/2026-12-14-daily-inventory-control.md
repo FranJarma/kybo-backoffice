@@ -53,13 +53,13 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Contracts:** `CountMode = "disabled" | "monitor" | "required"`; tipo `opening/recount`, captura `draft/submitted/cancelled`, revisión privada independiente. Una apertura por sucursal/fecha, recuentos complementarios autorizados con IDs propios. `ensureOpeningSession(db, actor, {requestId, expectedSettingsRevision})`; `saveCountSettings(...)` sólo admin. Usar la matriz de entidades y FK de §7 del diseño. La lista congelada incluye artículo/ubicación/unidad/conversión/revisión, además de excepciones explícitas.
 
-- [ ] Escribir primero casos fallidos: sesión duplicada de la misma apertura, FK cruzada entre sucursales, cantidad cero, inmutabilidad de observaciones enviadas, más de 100 artículos, insumos sin saldo, artículo archivado con saldo, insumo nuevo y artículo no controlado visible como no comparable.
-- [ ] Probar alcance que cambia durante borrador: manifiesto con nueva revisión y filas nuevas requeridas; revisión anterior no se envía. Después de enviado, la lista original permanece y el cambio rige para siguiente apertura/recuento complementario. Probar asignación inicial y relevo admin con autor por fila conservado.
-- [ ] Implementar schema/migración aditiva, contratos y consultas de alcance completo. No poblar cantidades reales ni reusar baselines de transición. Los borradores pueden cambiar; la evidencia enviada y sus decisiones se anexan.
-- [ ] Implementar configuración por sucursal: vigencia/días/horario de apertura y frontera de jornada, política, ubicaciones y exclusiones admin. No inventar horarios. Derivar día vigente y vencimiento sin bloquear al cruzar medianoche; una fecha cerrada no crea incumplimiento.
-- [ ] Probar rollback de migración, repetición segura del esquema y conservación de tablas previas. Garantizar que cambios de alcance posteriores no alteran el manifiesto de una sesión enviada.
-- [ ] Verificar: `pnpm test tests/inventory-count-schedule.test.ts`; luego `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-schema.integration.test.ts tests/inventory-count-scope.integration.test.ts`.
-- [ ] Commit acotado: `feat(inventory): add daily count sessions and immutable evidence`.
+- [x] Escribir primero casos fallidos: sesión duplicada de la misma apertura, FK cruzada entre sucursales, cantidad cero, inmutabilidad de observaciones enviadas, más de 100 artículos, insumos sin saldo, artículo archivado con saldo, insumo nuevo y artículo no controlado visible como no comparable.
+- [x] Probar alcance que cambia durante borrador: manifiesto con nueva revisión y filas nuevas requeridas; revisión anterior no se envía. Después de enviado, la lista original permanece y el cambio rige para siguiente apertura/recuento complementario. Probar asignación inicial y relevo admin con autor por fila conservado.
+- [x] Implementar schema/migración aditiva, contratos y consultas de alcance completo. No poblar cantidades reales ni reusar baselines de transición. Los borradores pueden cambiar; la evidencia enviada y sus decisiones se anexan.
+- [x] Implementar configuración por sucursal: vigencia/días/horario de apertura y frontera de jornada, política, ubicaciones y exclusiones admin. No inventar horarios. Derivar día vigente y vencimiento sin bloquear al cruzar medianoche; una fecha cerrada no crea incumplimiento.
+- [x] Probar rollback de migración, repetición segura del esquema y conservación de tablas previas. Garantizar que cambios de alcance posteriores no alteran el manifiesto de una sesión enviada.
+- [x] Verificar: `pnpm test tests/inventory-count-schedule.test.ts`; luego `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-schema.integration.test.ts tests/inventory-count-scope.integration.test.ts`.
+- [x] Commit acotado: `feat(inventory): add daily count sessions and immutable evidence`.
 
 ## Task 2. Captura con borradores y corte verificable
 
@@ -69,12 +69,12 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Contracts:** `getCountCapture(db, actor, sessionId)` con allowlist de campos neutros; `startCountEntry(tx, ctx, entryId)` devuelve token opaco; `saveCountDraft(...)` usa revisión; `submitCountSession(...)` devuelve sólo ID/estado/revisión/cobertura de captura. El cliente no manda esperado, actor ni tiempos confiables.
 
-- [ ] Escribir casos fallidos: cero válido, vacío incompleto, delta cero válido, actor falso rechazado, envío repetido idéntico, otra sucursal/otro responsable, borrador obsoleto y stock/reservas/valor/ledger idénticos antes y después de observar/enviar.
-- [ ] Implementar el contrato fijo del diseño: `READ COMMITTED` explícito; locks de filas de conteo, después todos los ámbitos mediante una sola llamada ordenada a `lockStock`; lectura de `MAX(sequence)` por `(branchId,itemId,locationId)` en sentencia posterior a adquirir locks. Persistir corte (0 si vacío) y calcular intervalo `A < sequence <= B` del mismo ámbito. Confirmar secuencia ascendente `CACHE 1`, sin ciclo/reinicio/preasignación. Si se viola, bloquear activación, no reemplazar por un timestamp. Ampliar de forma aditiva el tipo `transactionConfig` de `executeCommand` para permitir este aislamiento explícito.
-- [ ] Implementar snapshots internos por fila con lotes, físico, reservado, bloqueo/revisión global de lote y bloqueo/revisión de saldo local separados, configuración/conversión y frontera; incluir membresía y contadores allocated/consumed/released de todas las asignaciones, incluso liquidadas, para detectar reservar→liberar. Tokens aleatorios opacos que referencian snapshots del servidor, sin cantidades codificadas legibles para el cliente. Medir consulta histórica indexada sin truncarla; no adoptar una optimización que pierda cambios ABA. Envío bajo locks breves en orden estable, incluida detección de movimientos con neto cero.
-- [ ] Si hubo cambios, marcar únicamente filas afectadas para recuento, conservar texto como borrador y exigir nueva medición. Validar toda la lista al enviar; una fila omitida no se convierte en cero. Permitir cierre con exclusiones sólo por decisión admin, conservando cobertura parcial.
-- [ ] Ejecutar pruebas PGlite del primer paso. Ejecutar concurrencia real con dos conexiones a PostgreSQL descartable: transacción anterior pendiente con commit y rollback, writer posterior esperando locks, commit fuera de orden de otro artículo, reserva/liberación sin incremento de revisión, bloqueo/desbloqueo local y recall/liberación global con saldo final idéntico, primer movimiento en saldo cero y transferencias entre ubicaciones. No adquirir locks de documentos después del stock; retry por deadlock no duplica evidencia. Un pase en PGlite no prueba concurrencia multi conexión.
-- [ ] Commit acotado: `feat(inventory): capture opening counts without mutating stock`.
+- [x] Escribir casos fallidos: cero válido, vacío incompleto, delta cero válido, actor falso rechazado, envío repetido idéntico, otra sucursal/otro responsable, borrador obsoleto y stock/reservas/valor/ledger idénticos antes y después de observar/enviar.
+- [x] Implementar el contrato fijo del diseño: `READ COMMITTED` explícito; locks de filas de conteo, después todos los ámbitos mediante una sola llamada ordenada a `lockStock`; lectura de `MAX(sequence)` por `(branchId,itemId,locationId)` en sentencia posterior a adquirir locks. Persistir corte (0 si vacío) y calcular intervalo `A < sequence <= B` del mismo ámbito. Confirmar secuencia ascendente `CACHE 1`, sin ciclo/reinicio/preasignación. Si se viola, bloquear activación, no reemplazar por un timestamp. Ampliar de forma aditiva el tipo `transactionConfig` de `executeCommand` para permitir este aislamiento explícito.
+- [x] Implementar snapshots internos por fila con lotes, físico, reservado, bloqueo/revisión global de lote y bloqueo/revisión de saldo local separados, configuración/conversión y frontera; incluir membresía y contadores allocated/consumed/released de todas las asignaciones, incluso liquidadas, para detectar reservar→liberar. Tokens aleatorios opacos que referencian snapshots del servidor, sin cantidades codificadas legibles para el cliente. Medir consulta histórica indexada sin truncarla; no adoptar una optimización que pierda cambios ABA. Envío bajo locks breves en orden estable, incluida detección de movimientos con neto cero.
+- [x] Si hubo cambios, marcar únicamente filas afectadas para recuento, conservar texto como borrador y exigir nueva medición. Validar toda la lista al enviar; una fila omitida no se convierte en cero. Permitir cierre con exclusiones sólo por decisión admin, conservando cobertura parcial.
+- [x] Ejecutar pruebas PGlite del primer paso. Ejecutar concurrencia real con dos conexiones a PostgreSQL descartable: transacción anterior pendiente con commit y rollback, writer posterior esperando locks, commit fuera de orden de otro artículo, reserva/liberación sin incremento de revisión, bloqueo/desbloqueo local y recall/liberación global con saldo final idéntico, primer movimiento en saldo cero y transferencias entre ubicaciones. No adquirir locks de documentos después del stock; retry por deadlock no duplica evidencia. Un pase en PGlite no prueba concurrencia multi conexión.
+- [x] Commit acotado: `feat(inventory): capture opening counts without mutating stock`.
 
 ## Task 3. Comparación privada entre aperturas y ventas
 
@@ -84,14 +84,14 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Contracts:** `buildCountComparison(tx, adminCtx, observationId)` persiste versión reproducible; `getCountReview(...)` sólo admin. Campos distintos: `expectedFromPreviousObservation`, `bookPhysicalAtCutoff`, `observedQuantity`, `periodDifference`, `bookAdjustmentNeeded`, `coverage`, `limitations`, `movementIds`, `comparisonVersion` y costo/tolerancia de referencia.
 
-- [ ] Pruebas fallidas de fórmula: ejemplo 100+20−40−2→73 da −5; primer conteo sin pérdida diaria atribuida; salto de varios días; traslado dentro de sucursal neto cero; costo desconocido frente a costo real cero; ajuste libre previo no oculta faltante; merma sigue visible cuando diferencia final es cero.
-- [ ] Clasificar movimientos físicos y separar correcciones `count/opening`/conciliaciones. Guardar membresía/desglose y política de clasificación usada. Una reclasificación administrativa crea otra versión; no modifica el documento original.
-- [ ] Detectar indicios de registro tardío (fecha declarada anterior al baseline) y pendientes declarados al enviar; mantener resultado provisional. Probar A100 incluye recepción10 pendiente de registrar, +10 asentado después y B100: no tratar −10 como pérdida concluyente. La atribución admin `covered_by_observation` produce nueva comparación de 0 sin modificar ledger; mismo día sin hora no permite inferir momento físico.
-- [ ] Unir ventas con componentes históricos y cumplimiento físico: preparación de receta, despacho directo, porciones parciales, modificadores, combos, cancelación antes/después de preparar, devolución física frente a reembolso. Verificar coherencia de consumos y señalar pendientes/datos faltantes sin asumir robo.
-- [ ] Probar producción de preparado: materia prima sale al producir; preparado entra y después sale con la venta, sin nueva explosión de ingredientes. Agregar envase configurado y componente faltante/no controlado para validar cobertura, no inventar consumos.
-- [ ] Mantener diferencias bajo tolerancia para tendencias, valorar a costo de referencia conocido y mostrar cobertura. Una referencia pendiente de revisión es provisional. Cambiar la receta actual no cambia la comparación histórica.
-- [ ] Verificar `pnpm test tests/inventory-count-comparison.test.ts tests/fulfillment-quantities.unit.test.ts`; `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-sales.integration.test.ts`.
-- [ ] Commit: `feat(inventory): explain daily differences from physical movements`.
+- [x] Pruebas fallidas de fórmula: ejemplo 100+20−40−2→73 da −5; primer conteo sin pérdida diaria atribuida; salto de varios días; traslado dentro de sucursal neto cero; costo desconocido frente a costo real cero; ajuste libre previo no oculta faltante; merma sigue visible cuando diferencia final es cero.
+- [x] Clasificar movimientos físicos y separar correcciones `count/opening`/conciliaciones. Guardar membresía/desglose y política de clasificación usada. Una reclasificación administrativa crea otra versión; no modifica el documento original.
+- [x] Detectar indicios de registro tardío (fecha declarada anterior al baseline) y pendientes declarados al enviar; mantener resultado provisional. Probar A100 incluye recepción10 pendiente de registrar, +10 asentado después y B100: no tratar −10 como pérdida concluyente. La atribución admin `covered_by_observation` produce nueva comparación de 0 sin modificar ledger; mismo día sin hora no permite inferir momento físico.
+- [x] Unir ventas con componentes históricos y cumplimiento físico: preparación de receta, despacho directo, porciones parciales, modificadores, combos, cancelación antes/después de preparar, devolución física frente a reembolso. Verificar coherencia de consumos y señalar pendientes/datos faltantes sin asumir robo.
+- [x] Probar producción de preparado: materia prima sale al producir; preparado entra y después sale con la venta, sin nueva explosión de ingredientes. Agregar envase configurado y componente faltante/no controlado para validar cobertura, no inventar consumos.
+- [x] Mantener diferencias bajo tolerancia para tendencias, valorar a costo de referencia conocido y mostrar cobertura. Una referencia pendiente de revisión es provisional. Cambiar la receta actual no cambia la comparación histórica.
+- [x] Verificar `pnpm test tests/inventory-count-comparison.test.ts tests/fulfillment-quantities.unit.test.ts`; `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-sales.integration.test.ts`.
+- [x] Commit: `feat(inventory): explain daily differences from physical movements`.
 
 ## Task 4. Revisión administrativa y conciliación que conserva evidencia
 
@@ -101,13 +101,13 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Contracts:** `recordCountReview`, `requestCountCorrection`, `amendCountTranscription`, `assignCountSession`, `createRecountSession`, `classifyMovementTiming`, `reconcileCountEntry(tx, adminCtx, operationId, {observationId, expectedRevision, reason, lots, excess?})`. Revisar y ajustar son acciones distintas. `lots` contiene IDs/cantidades/revisiones explícitos; un excedente necesita información/origen de lote. Vínculo único observación→conciliación.
 
-- [ ] Pruebas fallidas: manager no revisa ni concilia; un admin degradado no recupera resultado por replay; igualdad se revisa sin movimiento; doble conciliación no duplica; falta en segundo lote revierte el primero; reservas protegidas y valor desconocido conservado.
-- [ ] Implementar eventos privados sin mutar evidencia. Separar enmienda de transcripción (admin, evidencia, conserva corte original y versiona comparaciones dependientes) de recuento físico (sesión complementaria asignable a manager, token/corte nuevos, nuevo baseline posterior). Un recuento de hoy no sobrescribe ayer ni cierra incidentes; un baseline en disputa produce resultado provisional. Probar ambos con movimientos intermedios.
-- [ ] Anexar atribuciones temporales de movimientos con ámbito, IDs, motivo/evidencia y versión; regenerar comparaciones afectadas preservando anteriores. Probar recepción tardía cubierta por baseline, ausencia de precisión intradía y prohibición de alterar el ledger.
-- [ ] Conciliar sólo contra snapshot vigente bajo locks; si hubo movimiento/reserva posterior, devolver conflicto neutro donde corresponda y pedir nuevo recuento. No aplicar como stock actual una cantidad observada horas antes. No liberar reservas ni adivinar reparto entre lotes.
-- [ ] Probar la cadena completa: A100−30→B65 (−5), conciliar −5, siguiente65−20→C42 (−3). Probar también que una conciliación pendiente cambia la brecha del libro pero no se cuenta como nueva pérdida cada mañana.
-- [ ] Verificar `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-review.integration.test.ts tests/inventory-count-reconciliation.integration.test.ts tests/stock-tracking.integration.test.ts`.
-- [ ] Commit: `feat(inventory): review and reconcile counts with preserved history`.
+- [x] Pruebas fallidas: manager no revisa ni concilia; un admin degradado no recupera resultado por replay; igualdad se revisa sin movimiento; doble conciliación no duplica; falta en segundo lote revierte el primero; reservas protegidas y valor desconocido conservado.
+- [x] Implementar eventos privados sin mutar evidencia. Separar enmienda de transcripción (admin, evidencia, conserva corte original y versiona comparaciones dependientes) de recuento físico (sesión complementaria asignable a manager, token/corte nuevos, nuevo baseline posterior). Un recuento de hoy no sobrescribe ayer ni cierra incidentes; un baseline en disputa produce resultado provisional. Probar ambos con movimientos intermedios.
+- [x] Anexar atribuciones temporales de movimientos con ámbito, IDs, motivo/evidencia y versión; regenerar comparaciones afectadas preservando anteriores. Probar recepción tardía cubierta por baseline, ausencia de precisión intradía y prohibición de alterar el ledger.
+- [x] Conciliar sólo contra snapshot vigente bajo locks; si hubo movimiento/reserva posterior, devolver conflicto neutro donde corresponda y pedir nuevo recuento. No aplicar como stock actual una cantidad observada horas antes. No liberar reservas ni adivinar reparto entre lotes.
+- [x] Probar la cadena completa: A100−30→B65 (−5), conciliar −5, siguiente65−20→C42 (−3). Probar también que una conciliación pendiente cambia la brecha del libro pero no se cuenta como nueva pérdida cada mañana.
+- [x] Verificar `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-review.integration.test.ts tests/inventory-count-reconciliation.integration.test.ts tests/stock-tracking.integration.test.ts`.
+- [x] Commit: `feat(inventory): review and reconcile counts with preserved history`.
 
 ## Task 5. API privada y cierre de correcciones que eluden el control
 
@@ -117,13 +117,13 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Contracts:** captura GET/POST/PATCH explícitos, acciones de fila `start/save`, envío POST neutro; revisión/configuración/conciliación admin, consultas por ID+sucursal. Reutilizar `requestInput` y `privateJson`. Todas las rutas devuelven tipos permitidos, no filas completas con propagación de objetos.
 
-- [ ] Pruebas fallidas de matriz admin/manager/staff/store: lectura directa de revisión, filtros privados, otra sucursal, roles revocados, replay de acciones administrativas y del ajuste legado, origen/tamaño inválido, esquema faltante con 503 seguro.
-- [ ] Integrar permisos antes de replay, incluyendo `adjust` con `kind=count/opening` si la política de sucursal está habilitada. No depender de ocultar el botón. Mantener lectura operativa existente y recepciones/mermas/producción/consumo interno con trazabilidad.
-- [ ] Permitir solicitudes neutras de corrección propias; la encargada no puede abrir nuevas versiones finales libremente ni resolver la investigación; sí puede capturar un recuento complementario autorizado y asignado por admin con DTO neutro. Datos administrativos nunca se incorporan a `stockOperations.result` de una acción de captura.
-- [ ] Inspeccionar todos los serializados: ningún esperado/delta/costo/tolerancia/`hasAlert`/estado privado en JSON, error, cache compartida, RSC o tarea. No reutilizar el DTO de `getDailyOperationSnapshot` para la planilla.
-- [ ] Separar razones públicas de movimientos de notas privadas de investigación; documentar el límite de inferencia desde inventario existente, sin prometer ceguera global.
-- [ ] Verificar `pnpm test tests/inventory-count.http.test.ts`; `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-access.integration.test.ts tests/inventory-count-capture.integration.test.ts`.
-- [ ] Commit: `feat(inventory): enforce private count review and controlled adjustments`.
+- [x] Pruebas fallidas de matriz admin/manager/staff/store: lectura directa de revisión, filtros privados, otra sucursal, roles revocados, replay de acciones administrativas y del ajuste legado, origen/tamaño inválido, esquema faltante con 503 seguro.
+- [x] Integrar permisos antes de replay, incluyendo `adjust` con `kind=count/opening` si la política de sucursal está habilitada. No depender de ocultar el botón. Mantener lectura operativa existente y recepciones/mermas/producción/consumo interno con trazabilidad.
+- [x] Permitir solicitudes neutras de corrección propias; la encargada no puede abrir nuevas versiones finales libremente ni resolver la investigación; sí puede capturar un recuento complementario autorizado y asignado por admin con DTO neutro. Datos administrativos nunca se incorporan a `stockOperations.result` de una acción de captura.
+- [x] Inspeccionar todos los serializados: ningún esperado/delta/costo/tolerancia/`hasAlert`/estado privado en JSON, error, cache compartida, RSC o tarea. No reutilizar el DTO de `getDailyOperationSnapshot` para la planilla.
+- [x] Separar razones públicas de movimientos de notas privadas de investigación; documentar el límite de inferencia desde inventario existente, sin prometer ceguera global.
+- [x] Verificar `pnpm test tests/inventory-count.http.test.ts`; `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-access.integration.test.ts tests/inventory-count-capture.integration.test.ts`.
+- [x] Commit: `feat(inventory): enforce private count review and controlled adjustments`.
 
 ## Task 6. Pantalla diaria táctil y revisión del dueño
 
@@ -131,14 +131,14 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Files:** crear `src/app/(operations)/operations/inventory-control/page.tsx`, `src/app/(operations)/operations/inventory-control/reviews/page.tsx`, `src/components/inventory-counts/{count-page,count-form,count-history,review-list,review-detail,count-settings}.tsx`, `tests/inventory-count-ui.test.ts`, `tests/e2e/daily-inventory-control.spec.ts`; modificar `src/lib/navigation.ts`, extender `tests/navigation.unit.test.ts`. Si hace falta helper admin para página, añadirlo en `src/lib/page-access.ts` delegando autorización al servidor existente.
 
-- [ ] Probar primero navegación por rol, ausencia de revisión en RSC de manager, cero/vacío, grupos con más de 100 insumos, avance global con filtros, cambio de sucursal y limpieza de datos privados al cambiar usuario.
-- [ ] Implementar carga sin valores esperados/prellenado; búsqueda estable por nombre, ubicación, unidad y presentaciones versionadas, notas, declaración de movimientos físicos aún sin registrar, guardado en servidor, indicador de guardado y envío neutro. Conservar texto tras desconexión/conflicto, exigir revalidación antes de enviar. No anunciar guardado exitoso si falló.
-- [ ] Implementar revisión con pestañas/rutas realmente protegidas, rango de fechas/insumo/sucursal en query string siguiendo el patrón existente; distinguir brecha del período, del libro, pérdidas declaradas y datos no comparables. Enlazar documentos que explican cada fila.
-- [ ] Crear pruebas de navegador admin/manager: carga completa con un faltante, confirmación idéntica, revisión sólo admin, recuperación de borrador, recuento pedido y error por cambio de stock. Examinar respuestas de red además de texto visible.
-- [ ] Verificar a 768×1024, 1024×768 y móvil 390×844: objetivos 44–48px, teclado/foco, scroll, unidades, botón final y progreso. Reutilizar `SearchCombobox` y tokens; no instalar UI nueva.
-- [ ] Preparar un runner de E2E seguro si el actual sigue dependiendo del migrador genérico deshabilitado: `scripts/e2e-inventory-counts.ts`, con base/directorio y usuarios ficticios propios, migraciones explícitas y limpieza. No reactivar `scripts/migrate.ts` para hacer pasar el test.
-- [ ] Verificar `pnpm test tests/inventory-count-ui.test.ts tests/navigation.unit.test.ts`; E2E focalizado con el runner descartable creado; `pnpm typecheck`, lint sólo de archivos tocados y `pnpm build`.
-- [ ] Commit: `feat(inventory): add daily count and owner review screens`.
+- [x] Probar primero navegación por rol, ausencia de revisión en RSC de manager, cero/vacío, grupos con más de 100 insumos, avance global con filtros, cambio de sucursal y limpieza de datos privados al cambiar usuario.
+- [x] Implementar carga sin valores esperados/prellenado; búsqueda estable por nombre, ubicación, unidad y presentaciones versionadas, notas, declaración de movimientos físicos aún sin registrar, guardado en servidor, indicador de guardado y envío neutro. Conservar texto tras desconexión/conflicto, exigir revalidación antes de enviar. No anunciar guardado exitoso si falló.
+- [x] Implementar revisión con pestañas/rutas realmente protegidas, rango de fechas/insumo/sucursal en query string siguiendo el patrón existente; distinguir brecha del período, del libro, pérdidas declaradas y datos no comparables. Enlazar documentos que explican cada fila.
+- [x] Crear pruebas de navegador admin/manager: carga completa con un faltante, confirmación idéntica, revisión sólo admin, recuperación de borrador, recuento pedido y error por cambio de stock. Examinar respuestas de red además de texto visible.
+- [x] Verificar a 768×1024, 1024×768 y móvil 390×844: objetivos 44–48px, teclado/foco, scroll, unidades, botón final y progreso. Reutilizar `SearchCombobox` y tokens; no instalar UI nueva.
+- [x] Preparar un runner de E2E seguro si el actual sigue dependiendo del migrador genérico deshabilitado: `scripts/e2e-inventory-counts.ts`, con base/directorio y usuarios ficticios propios, migraciones explícitas y limpieza. No reactivar `scripts/migrate.ts` para hacer pasar el test.
+- [x] Verificar `pnpm test tests/inventory-count-ui.test.ts tests/navigation.unit.test.ts`; E2E focalizado con el runner descartable creado; `pnpm typecheck`, lint sólo de archivos tocados y `pnpm build`.
+- [x] Commit: `feat(inventory): add daily count and owner review screens`.
 
 ## Task 7. Jornada, recordatorio neutro y política de apertura
 
@@ -148,13 +148,13 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Contract:** `assertDailyInventoryGate(tx, ctx, {instant, operationKind})`; `authorizeOpeningOverride(...)` sólo admin, motivo/vigencia por sucursal/jornada. Estado leído atómicamente con operación para evitar carreras con cambios de política. Orden de locks compatible con Caja/stock, sin invertirlo entre create/addOrder/apertura/reconciliación.
 
-- [ ] Implementar la política aprobada: piloto `monitor` y posterior `required` con excepción admin; conservar `disabled` al instalar. `monitor` informa pendiente al dueño; `required` exige envío completo o excepción. La revisión privada posterior nunca bloquea la apertura.
-- [ ] Probar modo obligatorio por mostrador/mesa/delivery y agregado de comandas, con Caja activa e inactiva. Cubrir directamente servicios, no sólo botones o apertura de Caja. Un replay de una venta ya existente no crea otra ni exige inventar un nuevo conteo.
-- [ ] Probar transición de jornada según frontera configurada, sesión posterior a medianoche, días cerrados, cambio de zona horaria/configuración, exclusión parcial, excepción admin y revocación antes de replay. No filtrar los movimientos del informe por `sales.businessDate`.
-- [ ] Permitir completar/preparar/entregar/cobrar pedidos existentes y resolver devoluciones/cancelaciones; si alteran stock durante un conteo se aplica el conflicto de T2. La excepción permite operar, no resuelve ni borra el incumplimiento.
-- [ ] Sincronizar una tarea neutra `count` por sesión y abrir su ruta desde el tablero. No usar `task.quantity` como observado ni exponer `awaiting_review` como señal de discrepancia. Avisos privados calculados al leer; no configurar notificaciones externas/cron en este alcance.
-- [ ] Verificar `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-opening.integration.test.ts tests/cash-sales.integration.test.ts`; `pnpm test tests/daily-operation-presentation.test.ts` y un E2E por cada modo configurado.
-- [ ] Commit: `feat(inventory): integrate opening controls with daily operations`.
+- [x] Implementar la política aprobada: piloto `monitor` y posterior `required` con excepción admin; conservar `disabled` al instalar. `monitor` informa pendiente al dueño; `required` exige envío completo o excepción. La revisión privada posterior nunca bloquea la apertura.
+- [x] Probar modo obligatorio por mostrador/mesa/delivery y agregado de comandas, con Caja activa e inactiva. Cubrir directamente servicios, no sólo botones o apertura de Caja. Un replay de una venta ya existente no crea otra ni exige inventar un nuevo conteo.
+- [x] Probar transición de jornada según frontera configurada, sesión posterior a medianoche, días cerrados, cambio de zona horaria/configuración, exclusión parcial, excepción admin y revocación antes de replay. No filtrar los movimientos del informe por `sales.businessDate`.
+- [x] Permitir completar/preparar/entregar/cobrar pedidos existentes y resolver devoluciones/cancelaciones; si alteran stock durante un conteo se aplica el conflicto de T2. La excepción permite operar, no resuelve ni borra el incumplimiento.
+- [x] Sincronizar una tarea neutra `count` por sesión y abrir su ruta desde el tablero. No usar `task.quantity` como observado ni exponer `awaiting_review` como señal de discrepancia. Avisos privados calculados al leer; no configurar notificaciones externas/cron en este alcance.
+- [x] Verificar `KYBO_ALLOW_TEST_MIGRATIONS=disposable-only pnpm test tests/inventory-count-opening.integration.test.ts tests/cash-sales.integration.test.ts`; `pnpm test tests/daily-operation-presentation.test.ts` y un E2E por cada modo configurado.
+- [x] Commit: `feat(inventory): integrate opening controls with daily operations`.
 
 ## Task 8. Preflight, migración revisable y piloto
 
@@ -162,14 +162,26 @@ Separar sólo responsabilidades que tengan contrato propio; se puede agrupar un 
 
 **Files:** crear `src/modules/inventory-counts/readiness.ts`, `scripts/inventory-count-readiness.ts`, `scripts/apply-inventory-counts.ts`, `tests/inventory-count-readiness.test.ts`, `docs/operations/daily-inventory-control.md`; actualizar el resultado de ejecución del presente plan con evidencia concreta, no casillas asumidas.
 
-- [ ] Implementar preflight de sólo lectura: insumos y ubicaciones requeridos, seguimiento, equivalencias, composiciones de ventas/envases, preparados, pendientes de cumplimiento, costos faltantes y usuarios/roles y condiciones del corte (protocolo de writers/secuencia). Separar configurable/incompleto de error estructural. No inferir que una receta está correcta sólo porque existe.
-- [ ] Preparar migración aditiva con verificación de historial/hash, próximo número real, transacción, timeout/lock, repetición segura y comparación de contenido previo. Ensayar en DB descartable; el script sin `--apply` informa el estado y no escribe. Mantener control deshabilitado al instalar esquema.
+- [x] Implementar preflight de sólo lectura: insumos y ubicaciones requeridos, seguimiento, equivalencias, composiciones de ventas/envases, preparados, pendientes de cumplimiento, costos faltantes y usuarios/roles y condiciones del corte (protocolo de writers/secuencia). Separar configurable/incompleto de error estructural. No inferir que una receta está correcta sólo porque existe.
+- [x] Preparar migración aditiva con verificación de historial/hash, próximo número real, transacción, timeout/lock, repetición segura y comparación de contenido previo. Ensayar en DB descartable; el script sin `--apply` informa el estado y no escribe. Mantener control deshabilitado al instalar esquema.
 - [ ] Revisión independiente de seguridad y contabilidad sobre el diff completo. Resolver hallazgos antes de habilitar la función; no ampliar pruebas por rutina si no hay riesgo pendiente.
-- [ ] Demostrar los 12 criterios de aceptación del diseño con pruebas focalizadas y recorridos de manager/admin. Registrar comando/resultado y limitaciones reales. Build/typecheck/lint pertinentes deben distinguir fallas previas de regresiones.
+- [x] Demostrar los 12 criterios de aceptación del diseño con pruebas focalizadas y recorridos de manager/admin. Registrar comando/resultado y limitaciones reales. Build/typecheck/lint pertinentes deben distinguir fallas previas de regresiones.
 - [ ] Dejar migración, configuración y despliegue concretos y revisables. Aplicar sólo en el entorno/sucursal autorizado, sin usar datos reales para tests ni alterar cantidades como parte de instalar tablas.
 - [ ] Configurar jornada/alcance con el dueño, corregir datos operativos por sus circuitos autorizados y tomar el primer conteo supervisado. Conservar brecha inicial; conciliarla mediante acción separada.
 - [ ] Hacer piloto en `monitor`, revisar varios intervalos reales y pérdidas declaradas, calibrar tolerancias con evidencia y luego activar la política de apertura acordada. La funcionalidad se da por terminada cuando el conteo llega al dueño con una explicación verificable, no solamente cuando existe una pantalla.
-- [ ] Commit de diagnóstico/documentación: `docs(inventory): document daily control rollout and verification`.
+- [x] Commit de diagnóstico/documentación: `docs(inventory): document daily control rollout and verification`.
+
+## Resultado de la implementación — 2026-12-14
+
+Las tareas 1–7 están implementadas y tienen revisión independiente, incluidas las correcciones de concurrencia, atribución temporal y cambio de identidad en la captura. Task 8 dispone de diagnóstico de sólo lectura, migración específica ensayada, guía de operación y validación técnica. La revisión final del conjunto es el siguiente hito de cierre; los pasos de instalación y piloto real permanecen abiertos.
+
+- [Guía de operación y puesta en marcha](../../operations/daily-inventory-control.md).
+- [Resultados, comandos y matriz de los doce criterios](../../operations/daily-inventory-control-validation.md).
+- Código reproducible publicado: `bfd6102c2487fe40df9f106c71ec41d9926c95d1`, con el mismo árbol Git que la versión local comprobada `4e44c3d9af3d5685f3d02663074277e672277ea8`.
+
+La validación distingue las pruebas aprobadas del módulo, las comprobaciones finales de compilación/tipos/lint y las fallas heredadas de preparación de fixtures. El costo medido del checkout pasa de 52 consultas en la base aprobada a 59 con las protecciones de apertura; el límite de la prueba se actualizó con esa justificación. El objetivo anterior de 50 queda registrado como deuda de rendimiento, sin afirmar una mejora de velocidad.
+
+Las casillas de aplicación del esquema, configuración con datos reales, primer conteo supervisado y piloto en `monitor` siguen pendientes porque requieren la puesta en marcha en el entorno y la sucursal autorizados. No se aplicó una migración a una base real ni se modificó stock real durante la implementación.
 
 ## Entregas y dependencias
 

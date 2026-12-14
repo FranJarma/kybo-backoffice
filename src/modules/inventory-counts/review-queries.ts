@@ -34,6 +34,7 @@ import {
 } from "./comparison";
 import type { CountCaptureStatus, CountReviewEventKind } from "./types";
 import { integer, safeScaled, six } from "@/modules/inventory/decimal";
+import { COUNT_CLASSIFICATION_POLICY_VERSION } from "./movement-classification";
 import {
   lockCountReviewContext,
   type CountObservation,
@@ -208,7 +209,7 @@ const evidenceSchema = z.object({
   pendingMovements: z.boolean(),
   provisionalBaseline: z.boolean(),
   limitations: z.array(z.string()),
-  classificationPolicyVersion: z.literal(1),
+  classificationPolicyVersion: z.union([z.literal(1), z.literal(2)]),
   interval: z.object({
     baselineObservationId: nullableId,
     observationId: z.string(),
@@ -368,18 +369,20 @@ function currentReviewSequence(
       ?.sequence.toString() ?? "0"
   );
 }
-/** A manager can invalidate trust without receiving or publishing private
- * analysis. Match the entire physical lineage by entry, including an amended
- * baseline, and preserve every earlier published comparison unchanged. */
-function needsCorrectionRefresh(
+/** Older supported policies and later correction requests need a new version.
+ * Match corrections across the physical lineage, including amended baselines;
+ * preserve every earlier published comparison unchanged. */
+function needsComparisonRefresh(
   comparison: typeof comparisons.$inferSelect,
   observation: CountObservation,
   context: ReviewRefreshContext,
 ): boolean {
-  const frontier = BigInt(
-    readCountComparisonEvidence(comparison.coverage)
-      .latestReviewEventSequence ?? "0",
-  );
+  const evidence = readCountComparisonEvidence(comparison.coverage);
+  if (
+    evidence.classificationPolicyVersion < COUNT_CLASSIFICATION_POLICY_VERSION
+  )
+    return true;
+  const frontier = BigInt(evidence.latestReviewEventSequence ?? "0");
   const baseline = context.baselines.find(
     (row) => row.id === observation.previousObservationId,
   );
@@ -480,7 +483,7 @@ export async function getCountReview(
         );
         if (
           !published ||
-          needsCorrectionRefresh(published, observation, refresh)
+          needsComparisonRefresh(published, observation, refresh)
         ) {
           await buildCountComparison(tx, ctx, observation.id);
           built = true;
@@ -769,7 +772,7 @@ export async function listCountReviews(
           const observation = latestObservations.get(row.id)!;
           return comparison &&
             comparison.observationId === observation.id &&
-            !needsCorrectionRefresh(comparison, observation, refresh)
+            !needsComparisonRefresh(comparison, observation, refresh)
             ? [comparison]
             : [];
         });

@@ -4,9 +4,69 @@
 
 La instalación del esquema y la activación operativa son pasos separados. Esta entrega prepara un diagnóstico privado de sólo lectura y el circuito específico de la migración `0038_inventory_counts`. La instalación no crea una configuración habilitada, sesiones, observaciones, conciliaciones ni movimientos de inventario.
 
-La implementación fue autorizada el 14 de diciembre de 2026. **No se ejecutó esta migración en una base real, no se activó una sucursal y no se realizó un piloto real como parte de esta entrega.** La aceptación integrada de las demás tareas, la revisión independiente del diff completo y el primer conteo supervisado siguen siendo condiciones previas a la puesta en marcha. No marcar Task 8 completa por disponer de este documento o por obtener un diagnóstico favorable.
+La implementación fue autorizada el 14 de diciembre de 2026. **No se ejecutó esta migración en una base real, no se activó una sucursal y no se realizó un piloto real como parte de esta entrega.** La validación del software y el piloto físico tienen evidencias separadas. La puesta en marcha requiere la revisión del commit a desplegar, el entorno y la sucursal autorizados, la configuración con el dueño y un primer conteo supervisado.
 
-El diseño y los doce criterios de aceptación están en [el diseño aprobado](../superpowers/specs/2026-12-14-daily-inventory-control-design.md). El detalle de comandos y resultados de esta entrega se registra en `.superpowers/sdd/2026-12-14-daily-inventory-control/task-8-report.md`.
+El diseño y los doce criterios de aceptación están en [el diseño aprobado](../superpowers/specs/2026-12-14-daily-inventory-control-design.md). La [validación técnica](daily-inventory-control-validation.md) identifica el commit, los comandos, los resultados observados y las limitaciones de cada criterio, incluidas las fallas heredadas de pruebas cuando corresponda.
+
+## Uso diario de la encargada
+
+La entrada está en **Negocio → Control de Inventario Diario**. La encargada usa su cuenta personal en la sucursal correspondiente. La planilla reúne todos los insumos aplicables y sus ubicaciones, también los que todavía no tienen saldo registrado. Los filtros sirven para encontrar una fila; el avance y la validación del envío abarcan la planilla completa.
+
+1. Abrir el control de la jornada o el recuento que administración le haya asignado. La jornada depende de la zona horaria y los horarios configurados; no se cambia la fecha histórica de las ventas.
+2. Iniciar la medición de cada fila y contar el físico. **Vacío significa pendiente; cero significa que se contó y no hay unidades.** Incluir lo que sigue físicamente en el local aunque esté reservado, bloqueado o vencido. Su salida se registra por el circuito correspondiente.
+3. Ingresar la cantidad en la unidad base o usar una presentación con equivalencia confirmada. Se pueden declarar envases completos más un remanente en unidad base. Una equivalencia usada en una medición enviada queda conservada con ella.
+4. Agregar una nota cuando ayude a explicar la medición y declarar si hay movimientos físicos pendientes de registrar. Esta declaración no crea una recepción, una merma ni una venta.
+5. Confirmar el guardado del borrador. Si se corta la conexión, lo escrito permanece en la pantalla y se puede reintentar. Si el inventario cambió desde que comenzó esa medición, la fila pide medir nuevamente; el sistema no cambia la cantidad escrita para hacerla coincidir.
+6. Revalidar y enviar. El envío deja la declaración registrada con su responsable y corte. **No modifica existencias, reservas, valuación ni movimientos.** La confirmación que recibe la encargada no revela diferencias ni resultados de la investigación.
+
+Una declaración enviada no se edita libremente. Si la encargada detecta un error, puede solicitar una corrección de sus propias filas. Administración decide si existe evidencia de una transcripción equivocada o si corresponde un nuevo recuento físico. Los recuentos pendientes de fechas anteriores siguen disponibles; no desaparecen al cambiar la jornada.
+
+## Revisión privada del dueño
+
+Desde el control, una cuenta personal con rol `admin` accede a la revisión y la configuración. La protección se aplica también a las páginas, los endpoints y las respuestas repetidas de una operación. Las cuentas `manager`, `staff` y compartidas no reciben este análisis. **El permiso corresponde a todos los administradores personales vigentes**, no a una persona identificada por su nombre.
+
+La revisión distingue datos que conviene interpretar por separado:
+
+| Dato                                              | Qué permite decidir                                                                                                                           |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cantidad declarada                                | Qué dijo haber contado la persona responsable, con su momento físico y su unidad.                                                             |
+| Existencia esperada desde la observación anterior | Cuánto debería quedar después de los movimientos del intervalo, incluyendo consumos físicos vinculados a ventas.                              |
+| Diferencia del período                            | Qué parte del cambio físico no explica ese intervalo.                                                                                         |
+| Diferencia con el libro                           | Qué separa la observación del stock registrado y podría requerir una conciliación.                                                            |
+| Mermas y consumos declarados                      | Qué pérdidas o usos ya se registraron, aunque la diferencia final sea cero.                                                                   |
+| Calidad de la comparación y costo                 | Si hay información suficiente para interpretar la diferencia y si su valoración es conocida. Un costo desconocido no se representa como cero. |
+
+El primer conteo establece una referencia: su diferencia con el libro es una **brecha inicial**, no una pérdida atribuible al día anterior. Si faltan aperturas, el siguiente análisis abarca el intervalo real entre observaciones. Una comparación provisional expone sus limitaciones; no se presenta como una confirmación de que todo está correcto.
+
+Por ejemplo, en la secuencia ficticia usada para verificar el sistema, una referencia de 100 unidades y un consumo de 30 dejan una expectativa de 70. Declarar 65 produce una diferencia de −5. Si administración concilia esas cinco unidades y luego se consumen 20, una nueva declaración de 42 produce **−3 para el nuevo período**. La diferencia anterior de −5 sigue en el historial. Si no se hubiera conciliado, la brecha contra el libro puede acumularse, pero no se vuelve a computar la misma pérdida como si fuera nueva.
+
+### Qué acción elegir
+
+| Acción                                 | Uso y efecto                                                                                                                                                      |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registrar revisión                     | Dejar una decisión y su motivo. Puede cuestionar una observación o registrar la investigación sin mover stock.                                                    |
+| Corregir una transcripción             | Con evidencia, corregir lo que se escribió conservando el corte y la medición originales. Las comparaciones dependientes se versionan; las anteriores permanecen. |
+| Solicitar recuento                     | Pedir una medición física nueva de filas seleccionadas o de un insumo agregado después del envío. Se asigna a una persona y tiene un corte nuevo.                 |
+| Documentar el momento de un movimiento | Atribuir un movimiento al intervalo físico respaldado por la evidencia, sin editar el ledger. Se exige revisar información vigente.                               |
+| Conciliar existencias                  | Hacer coincidir el libro con una observación que todavía es válida, mediante un ajuste administrativo separado y explícito.                                       |
+
+La conciliación exige distribuir la cantidad por lotes y respetar las reservas. Si hay un excedente, se identifica su lote y origen; no se inventa un costo. Esta versión rechaza distribuciones que intenten compensar un aumento en un lote con una disminución en otro: se conserva lo ingresado para revisar la identificación y las cantidades. Tampoco se aplica una observación vieja si hubo cambios físicos posteriores; en ese caso corresponde un recuento. Una cantidad igual al libro se revisa sin crear un movimiento innecesario.
+
+Las notas privadas de investigación permanecen en la revisión. El movimiento de inventario conserva un motivo público neutro. Los documentos disponibles se enlazan por sus rutas existentes y su evidencia queda visible en el detalle; no se generan enlaces a fichas que el sistema no ofrece.
+
+Una diferencia es información para investigar: puede corresponder a una venta o recepción sin registrar, receta incorrecta, porción distinta, merma, error de conteo o faltante no explicado. El sistema conserva la evidencia para distinguir esas causas. Su utilidad depende también de la exactitud del conteo físico y del registro operativo; no atribuye automáticamente una sustracción a una persona.
+
+## Modos de apertura
+
+| Modo       | Conducta                                                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `disabled` | Estado inicial de la instalación. No impone una apertura por conteo.                                                                              |
+| `monitor`  | Permite operar y muestra a administración si falta el control, incluso si nadie creó todavía una planilla. Es el modo del piloto.                 |
+| `required` | Exige una apertura enviada con cobertura física completa o una excepción administrativa vigente para crear ventas, agregar comandas y abrir Caja. |
+
+Revisar diferencias no es un requisito para que un control completo habilite la operación. Las preparaciones, entregas, cobros, cancelaciones y devoluciones de pedidos existentes continúan por sus circuitos. Una excepción tiene motivo, responsable, jornada y vencimiento; no corrige stock ni borra el incumplimiento. Un cambio de configuración invalida la excepción anterior y una nueva jornada requiere su propio control.
+
+Mientras el control esté habilitado, una encargada no puede ejecutar ni repetir un ajuste libre de tipo conteo o ingreso manual para compensar una diferencia. Administración conserva sus acciones autorizadas. Las recepciones, mermas, producción y consumo interno mantienen sus circuitos y trazabilidad. Los permisos existentes de consulta del inventario operativo no se restringen globalmente con esta función.
 
 ## Qué hace el diagnóstico
 
@@ -132,23 +192,16 @@ Habilitar `required` después de validar el piloto y los doce criterios integrad
 
 Si hay un problema operativo, administración puede volver a `monitor` o deshabilitar mediante una nueva configuración, según el problema y la autorización del dueño. Si el protocolo de corte es inseguro, usar `disabled` mientras se resuelve. Conservar esquema, observaciones, investigaciones y ledger; este circuito no incluye una migración destructiva de reversión.
 
-## Aceptación integrada pendiente
+## Aceptación y puesta en marcha
 
-La evidencia de pruebas se reúne por tarea. Esta base de Task 8 no reemplaza la revisión del sistema completo ni el piloto físico.
+La [matriz de validación técnica](daily-inventory-control-validation.md#matriz-de-los-doce-criterios) reúne las pruebas de los doce criterios en una sola referencia. Distingue servicios con datos ficticios, concurrencia real de PostgreSQL, recorridos del navegador y comprobaciones que requieren observar el local. Revisar su tabla de resultados y sus limitaciones para el commit que se propone desplegar.
 
-| Criterio del diseño                 | Evidencia necesaria antes de activar                                                 | Estado de esta entrega                                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| 1. Menú y catálogo completo         | Manager en la página real y catálogo superior a cien filas.                          | Diagnóstico con 271 insumos verificado; recorrido integrado pendiente.                       |
-| 2. Cero, vacío y borradores         | Recarga, desconexión y recuperación en navegador real.                               | Aceptación integrada pendiente.                                                              |
-| 3. Envío sin cambios e idempotencia | Contenido de stock/reservas/valoración/ledger antes y después del envío.             | Preflight sin escrituras verificado; envío integrado pendiente.                              |
-| 4. Confidencialidad                 | JSON, RSC, errores, replay, URL y sucursal para cada rol.                            | Servicio/CLI de diagnóstico con permisos vigentes verificados; matriz completa pendiente.    |
-| 5. Flujos físicos                   | Directo, receta, modificador, preparado, envase, cancelación y devolución.           | Incidencias de cobertura y pendientes verificadas; recorridos integrados/físicos pendientes. |
-| 6. Historia del faltante            | Secuencia ficticia 100−30→65, ajuste −5, 65−20→42 = −3.                              | Integración administrativa pendiente.                                                        |
-| 7. Concurrencia                     | Dos conexiones, reservas, movimientos neto cero y conciliación vieja.                | Evidencia de tareas de captura/conciliación por integrar.                                    |
-| 8. Conciliación                     | Atomicidad, idempotencia, lotes, reservas y costo desconocido.                       | Aceptación integrada pendiente.                                                              |
-| 9. Versiones y referencias          | Enmiendas, recuentos parciales, ausencias, primer día y períodos reales.             | Diagnóstico de referencia inicial verificado; integración pendiente.                         |
-| 10. Registro tardío y permisos      | Atribución temporal versionada, ajustes restringidos y pérdidas declaradas visibles. | Advertencias de diagnóstico verificadas; matriz integrada pendiente.                         |
-| 11. Apertura requerida              | Todos los canales, excepción admin y atención después de medianoche.                 | Aceptación integrada pendiente.                                                              |
-| 12. Instalación y validación        | Migración descartable, contenido preservado, build/typecheck/pruebas finales.        | Ensayo de migración focalizado; verificación final del branch y activación pendientes.       |
+La puesta en marcha mantiene tres hitos distintos:
+
+1. **Validación del software:** revisión independiente, migración ensayada, pruebas y compilación con sus resultados documentados.
+2. **Instalación autorizada:** diagnóstico del entorno, migración específica y configuración de jornada, ubicaciones, responsables y equivalencias. Instalar las tablas conserva el modo deshabilitado y no corrige existencias.
+3. **Piloto físico:** primer conteo supervisado, varios intervalos en `monitor` y revisión de ventas, pérdidas declaradas y diferencias. El dueño decide el paso a `required` con esa evidencia.
+
+Un test aprobado no acredita un conteo físico ni habilita por sí solo una sucursal.
 
 Registrar para el cierre: commit desplegado, entorno/sucursal autorizados, versión del servidor, reporte de migración, reporte de preparación, matriz de aceptación, responsables y fecha de la configuración, primera referencia supervisada, intervalos del piloto y decisión sobre `required`. No inventar resultados donde aún falta evidencia.
