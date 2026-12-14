@@ -143,3 +143,52 @@ Both commands completed with **exit 0 and no diagnostics** after the final code/
 - Mixed positive/negative lot corrections remain an explicit bounded rejection approved by the coordinator; the UI must surface the actionable distribution error and preserve the entered quantities. Net equality is review only.
 - Dedicated browser/API/UI integration belongs to Tasks 5/6. This task exposes the service contracts and current eligibility; it does not claim the full feature or production rollout is complete.
 - Independent Task 4 review and the coordinator's integration gate remain pending; implementation is ready for them.
+
+## Fix round 1 — I1 timing frontier mismatch
+
+### Finding and change
+
+The independent review of `cfacd42158f825fe045115790aeda8b33a036b3d` found I1: in the physical chain X → A → B, the timing command expanded A's own baseline X into its optimistic frontier, while a refreshed B detail correctly published only the B/A frontier. A later review of X therefore caused an unrecoverable `COUNT_REVIEW_CHANGED` for a valid B/A decision. The reproduced defect was accepted after checking the helper, command and actual published DTO.
+
+The fix preserves the published API and the guard. `readCountReviewSequence` now accepts optional explicit additional session IDs. `classifyMovementTiming` passes only its selected subject observations for direct-baseline expansion and adds the validated physical endpoints' session IDs separately. Consequently its event-session set is exactly:
+
+- The selected subject session.
+- Its direct physical-baseline session.
+- The sessions of the explicitly chosen physical endpoints.
+
+No endpoint ancestor is added implicitly. Full affected-session lock discovery remains unchanged and broader where necessary for safe comparison rebuilding; locks do not define the UI decision frontier. No query, route, DTO, schema, reconciliation implementation or UI code changed in this fix.
+
+### Final timing integration contract
+
+For usual B/A interval attribution or coverage by A, continue passing B's current comparison `reviewSequence`. A later review of X alone is irrelevant to that decision; a new event in A or B still makes the earlier token stale.
+
+Previously valid older explicit endpoints remain supported. Compose their action token from the bigint maximum of the subject comparison's `reviewSequence` and each additional endpoint session detail's **top-level `reviewSequence`**, read with the existing authorized `getCountReview`. That top-level field covers only its session. Do not substitute the endpoint comparison's `reviewSequence`, which would reintroduce an unrelated ancestor. Serialize the maximum to its canonical string. Each movement still supplies its independent `expectedVersion`.
+
+The coordinator approved this exact scope and existing-GET composition; Task 6 was notified that its usual B/A contract is unchanged. The same contract was appended to the shared `integration-contracts.md` working document.
+
+### RED/GREEN evidence
+
+The new tests use real capture/review/correction/attribution services and obtain all decision tokens from public private-detail DTOs, never from the fixture SQL frontier helper.
+
+```sh
+DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts -t 'timing frontier'
+```
+
+- **RED before the production fix:** start **16:35:24**, duration **8.50s**, **exit 1**, **2 failed / 1 passed / 8 skipped**. Both usual `physical_interval` and `covered_by_observation` decisions failed at `assertCountReviewSequence` with `COUNT_REVIEW_CHANGED` after the older X review, using the freshly fetched B token. The advanced older-endpoint scope case passed and established that real subject/explicit-endpoint changes still need the composed token.
+- **GREEN after the fix:** start **16:36:13**, duration **9.14s**, **exit 0**, **3 passed / 8 skipped**. Both usual forms now accept that exact fresh public token. The cases also reject stale tokens after a direct-baseline or subject correction, accept a refreshed token, and verify the ledger is unchanged. The advanced case composes subject/older-endpoint tokens through public GETs, rejects changes to each selected scope, then accepts the refreshed composition with exactly one attribution.
+
+### Focused regression and static checks
+
+```sh
+DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts tests/inventory-count-comparison.test.ts
+node node_modules/typescript/bin/tsc --noEmit --incremental false --pretty false --project .superpowers/sdd/2026-12-14-daily-inventory-control/tsconfig.task-4.json
+node node_modules/eslint/bin/eslint.js src/modules/inventory-counts/review-context.ts src/modules/inventory-counts/review-commands.ts tests/inventory-count-review.integration.test.ts
+```
+
+- Regression run: start **16:37:10**, duration **14.24s**, **2 files / 45 tests passed**, **exit 0**. This includes all 11 real review integration cases and 34 comparison/timing calculation cases.
+- Focused TypeScript and ESLint: **exit 0, no diagnostics**. Prettier was applied only to the two changed source modules and the changed review test file.
+- No native database run or broad suite repeat was necessary: lock acquisition, posting and reconciliation were unchanged. All executed database tests used new in-memory PGlite with both database URL variables explicitly empty and the disposable migration permission.
+
+### Self-review and handoff
+
+Checked that optional session IDs default to an empty list for existing helper callers; explicit endpoints are validated in the same authorized branch/item/location before their sessions are added; the complete lock order, immutable lineage, genuine stale guard and per-movement attribution versions are retained. Reviewed the focused diff and preserved all unrelated Task 5/7/UI and root privacy-test work. I1 is addressed and ready for the coordinator's independent scoped re-review; no full-feature acceptance or production rollout is claimed.

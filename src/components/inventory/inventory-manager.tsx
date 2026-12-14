@@ -64,6 +64,7 @@ import type {
   StockResult,
   StockRow,
 } from "@/modules/inventory/types";
+import type { CountAdjustmentCapabilities } from "@/modules/inventory-counts/legacy-adjustments";
 import {
   date,
   getJson,
@@ -201,6 +202,8 @@ export function InventoryManager({
     [search, setSearch, flushSearch] = useQuerySearch("q"),
     [error, setError, errorAttempt] = useErrorFeedback(),
     [detailError, setDetailError, detailErrorAttempt] = useErrorFeedback();
+  const [adjustmentCapabilities, setAdjustmentCapabilities] =
+    useState<CountAdjustmentCapabilities | null>(null);
   const adjustmentFormId = useId();
   const adjustmentForm = useRef<HTMLFormElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -321,11 +324,22 @@ export function InventoryManager({
     const sequence = ++stockRequest.current;
     setStockLoading(true);
     try {
-      const result = await getJson<StockResult>(
-        `/api/inventory?q=${encodeURIComponent(search)}&sort=${sort}&direction=${direction}`,
-      );
+      const [stockResult, capabilitiesResult] = await Promise.allSettled([
+        getJson<StockResult>(
+          `/api/inventory?q=${encodeURIComponent(search)}&sort=${sort}&direction=${direction}`,
+        ),
+        getJson<CountAdjustmentCapabilities>(
+          "/api/inventory/daily-controls/capabilities",
+        ),
+      ]);
       if (sequence !== stockRequest.current) return false;
-      setStock(result);
+      setAdjustmentCapabilities(
+        capabilitiesResult.status === "fulfilled"
+          ? capabilitiesResult.value
+          : null,
+      );
+      if (stockResult.status === "rejected") throw stockResult.reason;
+      setStock(stockResult.value);
       setError("");
       return true;
     } catch {
@@ -405,6 +419,8 @@ export function InventoryManager({
   function openAction(kind: Action, row?: LotRow) {
     if (
       operation.locked ||
+      (kind === "opening" && !adjustmentCapabilities?.canAdjustOpening) ||
+      (kind === "count" && !adjustmentCapabilities?.canAdjustCount) ||
       (kind !== "opening" && (detailLoading || detailError))
     )
       return;
@@ -426,6 +442,11 @@ export function InventoryManager({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!action) return;
+    if (
+      (action === "opening" && !adjustmentCapabilities?.canAdjustOpening) ||
+      (action === "count" && !adjustmentCapabilities?.canAdjustCount)
+    )
+      return;
     if (action === "opening" && !openingReady) return;
     const requestId = crypto.randomUUID();
     let input: AdjustmentInput;
@@ -537,14 +558,16 @@ export function InventoryManager({
             <RefreshCw className="size-4" aria-hidden="true" />
             Actualizar inventario
           </Button>
-          <Button
-            type="button"
-            onClick={() => openAction("opening")}
-            disabled={operation.locked}
-          >
-            <Plus aria-hidden="true" />
-            Ingreso manual
-          </Button>
+          {adjustmentCapabilities?.canAdjustOpening && (
+            <Button
+              type="button"
+              onClick={() => openAction("opening")}
+              disabled={operation.locked}
+            >
+              <Plus aria-hidden="true" />
+              Ingreso manual
+            </Button>
+          )}
         </div>
       </header>
       {!action && (
@@ -1029,19 +1052,21 @@ export function InventoryManager({
                                 >
                                   Registrar merma
                                 </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => openAction("count", item)}
-                                  disabled={
-                                    operation.locked ||
-                                    detailLoading ||
-                                    !!detailError
-                                  }
-                                >
-                                  Registrar conteo
-                                </Button>
+                                {adjustmentCapabilities?.canAdjustCount && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => openAction("count", item)}
+                                    disabled={
+                                      operation.locked ||
+                                      detailLoading ||
+                                      !!detailError
+                                    }
+                                  >
+                                    Registrar conteo
+                                  </Button>
+                                )}
                                 <Button
                                   type="button"
                                   size="sm"

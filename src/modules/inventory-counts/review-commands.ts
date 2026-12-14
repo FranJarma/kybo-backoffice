@@ -482,11 +482,15 @@ export async function classifyMovementTiming(
           400,
         );
       const physical = endpoints.map((row) => row!);
+      // The usual subject/baseline action uses the comparison's public frontier.
+      // Older explicit endpoints add only their session frontier, obtainable
+      // from that session's private detail, without pulling in its ancestors.
       const actualSequence = await readCountReviewSequence(
         tx,
         ctx.branchId,
-        [...locked.selectedObservations, ...physical],
+        locked.selectedObservations,
         input.sessionId,
+        physical.map((row) => row.sessionId),
       );
       assertCountReviewSequence(
         { reviewSequence: actualSequence },

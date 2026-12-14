@@ -7,6 +7,7 @@ import {
   captureReviewCount,
   writeReviewWaste,
   reviewFrontier,
+  type ReviewFixture,
   type ReviewTestDatabase,
 } from "./helpers/inventory-count-review";
 import {
@@ -22,6 +23,7 @@ import {
   inventoryCountReviewEvents as events,
   inventoryCountEntries as entries,
   inventoryCountSnapshots as snapshots,
+  inventoryCountMovementAttributions as attributions,
 } from "../src/db/schema";
 import {
   recordCountReview,
@@ -614,4 +616,226 @@ it("requires explicit evidenced receipt classification before an accounting open
       .where(eq(stockMovements.branchId, f.branchId))
       .orderBy(stockMovements.sequence),
   ).toEqual(movementRows);
+});
+
+async function reviewPublicDeclaration(
+  f: ReviewFixture,
+  declaration: Awaited<ReturnType<typeof captureReviewCount>>,
+  reason: string,
+) {
+  const detail = await getCountReview(c.db, f.admin, declaration.sessionId);
+  const comparison = detail.comparisons.find(
+    (row) => row.observationId === declaration.observation.id,
+  )!;
+  return recordCountReview(c.db, f.admin, {
+    requestId: uid(),
+    sessionId: declaration.sessionId,
+    observationId: declaration.observation.id,
+    expectedRevision: comparison.observationRevision,
+    expectedReviewSequence: comparison.reviewSequence,
+    status: "reviewed",
+    reason,
+  });
+}
+
+async function threePhysicalMeasurements() {
+  const f = await prepareReviewFixture(c);
+  const x = await captureReviewCount(f, "100");
+  await reviewPublicDeclaration(f, x, "Primera referencia física revisada");
+  vi.setSystemTime(new Date("2026-12-15T09:00:00Z"));
+  const a = await captureReviewCount(f, "100");
+  await reviewPublicDeclaration(f, a, "Segunda referencia física revisada");
+  await f.inventory.receive(f.admin, {
+    requestId: uid(),
+    supplierId: f.supplierId,
+    locationId: f.locationId,
+    receivedOn: "2026-12-15",
+    lines: [{ itemId: f.itemId, quantity: "10", unitPrice: "2" }],
+  });
+  vi.setSystemTime(new Date("2026-12-16T09:00:00Z"));
+  const b = await captureReviewCount(f, "110");
+  const movements = await c.db
+    .select()
+    .from(stockMovements)
+    .where(eq(stockMovements.branchId, f.branchId))
+    .orderBy(stockMovements.sequence);
+  return { f, x, a, b, movements, receipt: movements.at(-1)! };
+}
+
+it.each(["physical_interval", "covered_by_observation"] as const)(
+  "accepts the public timing frontier for %s after reviewing an older ancestor",
+  async (assignment) => {
+    const { f, x, a, b, movements, receipt } =
+      await threePhysicalMeasurements();
+    const before = await getCountReview(c.db, f.admin, b.sessionId);
+    const earlier = await reviewPublicDeclaration(
+      f,
+      x,
+      "Revisión posterior de la referencia más antigua",
+    );
+    const fresh = await getCountReview(c.db, f.admin, b.sessionId);
+    expect(fresh.comparisons[0].reviewSequence).toBe(
+      before.comparisons[0].reviewSequence,
+    );
+    expect(BigInt(earlier.result.reviewSequence)).toBeGreaterThan(
+      BigInt(fresh.comparisons[0].reviewSequence),
+    );
+    const input = {
+      requestId: uid(),
+      sessionId: b.sessionId,
+      expectedReviewSequence: fresh.comparisons[0].reviewSequence,
+      movements: [{ movementId: receipt.id, expectedVersion: 0 }],
+      reason: "Ubicar la entrega según las mediciones elegidas",
+      evidence:
+        "Planilla y remito firmados identifican las unidades de esta entrega",
+      ...(assignment === "physical_interval"
+        ? {
+            assignment,
+            intervalStartObservationId: a.observation.id,
+            intervalEndObservationId: b.observation.id,
+          }
+        : { assignment, coveredObservationId: a.observation.id }),
+    };
+    expect(
+      (await classifyMovementTiming(c.db, f.admin, input)).result.status,
+    ).toBe("classified");
+
+    const current = await getCountReview(c.db, f.admin, b.sessionId);
+    const disputed = assignment === "physical_interval" ? a : b;
+    await requestCountCorrection(c.db, f.manager, {
+      requestId: uid(),
+      sessionId: disputed.sessionId,
+      expectedRevision: disputed.revision,
+      entryIds: [disputed.observation.entryId],
+      reason: "Revisar esta declaración antes de tomar otra decisión",
+    });
+    await expect(
+      classifyMovementTiming(c.db, f.admin, {
+        ...input,
+        requestId: uid(),
+        expectedReviewSequence: current.comparisons[0].reviewSequence,
+        movements: [{ movementId: receipt.id, expectedVersion: 1 }],
+      }),
+    ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+    const updated = await getCountReview(c.db, f.admin, b.sessionId);
+    expect(BigInt(updated.comparisons[0].reviewSequence)).toBeGreaterThan(
+      BigInt(current.comparisons[0].reviewSequence),
+    );
+    expect(
+      (
+        await classifyMovementTiming(c.db, f.admin, {
+          ...input,
+          requestId: uid(),
+          expectedReviewSequence: updated.comparisons[0].reviewSequence,
+          movements: [{ movementId: receipt.id, expectedVersion: 1 }],
+        })
+      ).result.status,
+    ).toBe("classified");
+    expect(
+      await c.db
+        .select()
+        .from(stockMovements)
+        .where(eq(stockMovements.branchId, f.branchId))
+        .orderBy(stockMovements.sequence),
+    ).toEqual(movements);
+  },
+);
+
+it("builds the older-endpoint timing frontier from public details and rejects changes to its exact scope", async () => {
+  const { f, x, b, movements, receipt } = await threePhysicalMeasurements();
+  await getCountReview(c.db, f.admin, b.sessionId);
+  await reviewPublicDeclaration(
+    f,
+    x,
+    "Revisión actual de la referencia elegida como cobertura",
+  );
+  const publicFrontier = async () => {
+    const subject = await getCountReview(c.db, f.admin, b.sessionId);
+    const endpoint = await getCountReview(c.db, f.admin, x.sessionId);
+    const values = [
+      subject.comparisons[0].reviewSequence,
+      endpoint.reviewSequence,
+    ].map(BigInt);
+    return {
+      subject,
+      sequence: values
+        .reduce((max, value) => (value > max ? value : max))
+        .toString(),
+    };
+  };
+  const initial = await publicFrontier();
+  const input = {
+    sessionId: b.sessionId,
+    assignment: "covered_by_observation" as const,
+    coveredObservationId: x.observation.id,
+    movements: [{ movementId: receipt.id, expectedVersion: 0 }],
+    reason: "La entrega estaba cubierta por la referencia antigua elegida",
+    evidence:
+      "Remito y planilla de la referencia antigua documentan esta cobertura",
+  };
+  expect(BigInt(initial.sequence)).toBeGreaterThan(
+    BigInt(initial.subject.comparisons[0].reviewSequence),
+  );
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: initial.subject.comparisons[0].reviewSequence,
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  await requestCountCorrection(c.db, f.manager, {
+    requestId: uid(),
+    sessionId: x.sessionId,
+    expectedRevision: x.revision,
+    entryIds: [x.observation.entryId],
+    reason: "Corregir la referencia antigua elegida explícitamente",
+  });
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: initial.sequence,
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  const endpointUpdated = await publicFrontier();
+  expect(endpointUpdated.subject.comparisons[0].reviewSequence).toBe(
+    initial.subject.comparisons[0].reviewSequence,
+  );
+  await requestCountCorrection(c.db, f.manager, {
+    requestId: uid(),
+    sessionId: b.sessionId,
+    expectedRevision: b.revision,
+    entryIds: [b.observation.entryId],
+    reason: "Corregir la declaración actual antes de clasificar",
+  });
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: endpointUpdated.sequence,
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  const fresh = await publicFrontier();
+  expect(
+    (
+      await classifyMovementTiming(c.db, f.admin, {
+        ...input,
+        requestId: uid(),
+        expectedReviewSequence: fresh.sequence,
+      })
+    ).result.status,
+  ).toBe("classified");
+  expect(
+    await c.db
+      .select()
+      .from(attributions)
+      .where(eq(attributions.branchId, f.branchId)),
+  ).toHaveLength(1);
+  expect(
+    await c.db
+      .select()
+      .from(stockMovements)
+      .where(eq(stockMovements.branchId, f.branchId))
+      .orderBy(stockMovements.sequence),
+  ).toEqual(movements);
 });

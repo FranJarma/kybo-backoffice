@@ -23,6 +23,10 @@ import {
   lockCountSettings,
   lockOpeningAuthority,
 } from "../inventory-counts/policy-state";
+import {
+  authorizeControlledInventoryAdjustment,
+  isCountControlledAdjustment,
+} from "../inventory-counts/legacy-adjustments";
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -57,7 +61,9 @@ export async function executeCommand<T>(
   return db.transaction(async (tx) => {
     const openingCash =
       action === "cash" && (payload as { action?: string })?.action === "open";
-    if (openingCash) await lockOpeningAuthority(tx, actor);
+    const controlledAdjustment = isCountControlledAdjustment(action, payload);
+    if (openingCash || controlledAdjustment)
+      await lockOpeningAuthority(tx, { ...actor, branchId });
     // Current membership is checked even for a successful replay.
     const ctx = await requireOperationalContext(tx, actor, branchId);
     // Command-level authorization runs before claiming or replaying an operation.
@@ -98,6 +104,10 @@ export async function executeCommand<T>(
     if (action === "deliver") await requireDeliveryAccess(tx, ctx);
     if (action.startsWith("inventory-count-"))
       await authorizeCountCommand(tx, ctx, action, payload, meta.requestId);
+    if (controlledAdjustment)
+      await authorizeControlledInventoryAdjustment(tx, ctx, {
+        retainPolicy: false,
+      });
     const dailyTask =
       action === "daily-task"
         ? await authorizeTaskCommand(tx, ctx, payload)
@@ -145,6 +155,12 @@ export async function executeCommand<T>(
       })
       .onConflictDoNothing()
       .returning();
+    if (controlledAdjustment) {
+      // The competing key may have committed OR rolled back. Recheck both
+      // outcomes, retaining policy before any result/document/stock access.
+      // Keep key→policy ordering shared by settings and cash-open commands.
+      await authorizeControlledInventoryAdjustment(tx, ctx);
+    }
     if (openingCash) {
       // The callback enforces only a NEW opening. Taking the common policy
       // lock here, before cash configuration, prevents a cash→policy inversion.

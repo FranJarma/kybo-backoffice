@@ -32,12 +32,14 @@ function notFound(): never {
 }
 
 /** A fresh UI frontier covers the subject and its linked physical baseline.
+ * Explicit action endpoints add their sessions only, never their ancestors.
  * It is separate from the historical frontier sealed in a comparison version. */
 export async function readCountReviewSequence(
   tx: Tx,
   branchId: string,
   selected: readonly CountObservation[],
   sessionId: string,
+  additionalSessionIds: readonly string[] = [],
 ): Promise<string> {
   const baselineIds = [
     ...new Set(
@@ -62,6 +64,7 @@ export async function readCountReviewSequence(
       sessionId,
       ...selected.map((row) => row.sessionId),
       ...baselineSessions.map((row) => row.sessionId),
+      ...additionalSessionIds,
     ]),
   ];
   const [row] = await tx
