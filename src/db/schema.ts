@@ -40,3 +40,4 @@ export * from "./invitations-schema";
 export * from "./password-policy-schema";
 export * from "./printing-schema";
 export * from "./password-recovery-schema";
+export * from "./inventory-count-schema";

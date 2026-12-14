@@ -18,6 +18,7 @@ import {
   requireDeliveryAccess,
   requirePersonalProductionAccess,
 } from "../staff-work/access";
+import { authorizeCountCommand } from "../inventory-counts/access";
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
@@ -38,7 +39,7 @@ export async function executeCommand<T>(
   action: string,
   payload: unknown,
   run: (tx: Tx, ctx: OperationalContext, operationId: string) => Promise<T>,
-  transactionConfig?: { isolationLevel: "repeatable read" },
+  transactionConfig?: { isolationLevel: "repeatable read" | "read committed" },
 ): Promise<{ result: T; operationId: string; replayed: boolean }> {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(meta.requestId))
     throw new AppError(
@@ -88,6 +89,8 @@ export async function executeCommand<T>(
         403,
       );
     if (action === "deliver") await requireDeliveryAccess(tx, ctx);
+    if (action.startsWith("inventory-count-"))
+      await authorizeCountCommand(tx, ctx, action, payload, meta.requestId);
     const dailyTask =
       action === "daily-task"
         ? await authorizeTaskCommand(tx, ctx, payload)
@@ -148,6 +151,10 @@ export async function executeCommand<T>(
       if (cashCommand) await authorizeCashCommand(tx, ctx, payload);
     }
     if (!claimed) {
+      // An assignment can change while waiting for a concurrent request key.
+      // Count permissions are checked again before returning its persisted DTO.
+      if (action.startsWith("inventory-count-"))
+        await authorizeCountCommand(tx, ctx, action, payload, meta.requestId);
       const [previous] = await tx
         .select()
         .from(stockOperations)

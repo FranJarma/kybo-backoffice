@@ -24,6 +24,7 @@ export async function createDataModelTestContext(
     attendanceAccess?: boolean;
     passwordPolicy?: boolean;
     legacyPrinting?: boolean;
+    legacyInventoryCounts?: boolean;
   } = {},
 ) {
   requireMigrationTestPermission();
@@ -131,6 +132,10 @@ export async function createDataModelTestContext(
     if (!options.legacyCatalog)
       await client.exec(
         await readFile("drizzle/0037_category_photos.sql", "utf8"),
+      );
+    if (!options.legacyInventoryCounts)
+      await client.exec(
+        await readFile("drizzle/0038_inventory_counts.sql", "utf8"),
       );
     return {
       ...fixture,

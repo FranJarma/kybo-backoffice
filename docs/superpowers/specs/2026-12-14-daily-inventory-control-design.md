@@ -1,6 +1,6 @@
 # Control de Inventario Diario — diseño propuesto
 
-**Fecha:** 2026-12-14. **Estado:** propuesta para decisión del dueño; no es una implementación ni una activación aprobada.
+**Fecha:** 2026-12-14. **Estado:** diseño e implementación aprobados por el usuario el 2026-12-14; la activación operativa se realiza después de verificar el piloto.
 **Proyecto:** Sistema de Gestión de Kybo. **Base inspeccionada:** `origin/main` en `ec48f8708e0c98d99ba1d703f5a0f056f0baadb3`.
 **Plan asociado:** [Plan de implementación](../plans/2026-12-14-daily-inventory-control.md).
 
@@ -27,11 +27,11 @@ La aplicación debe aportar evidencia de diferencias sin atribuir automáticamen
 - Comenzar con avisos privados dentro de la aplicación; no incluir correo, WhatsApp, fotografías obligatorias ni otra integración externa en esta versión.
 - Hacer un piloto con información real y configurar recetas/unidades antes de considerar confiables los indicadores. El primer conteo fija una referencia; no inventa pérdidas anteriores.
 
-### Única decisión operativa pendiente
+### Política operativa aprobada
 
-¿El envío completo del conteo será obligatorio para comenzar nuevas ventas, con excepción administrativa motivada, o permitirá vender con un aviso privado al administrador?
+El usuario aprobó avanzar el 2026-12-14. Se implementa piloto con avisos privados (`monitor`) y posterior obligatoriedad de envío completo antes de nuevas ventas (`required`), con excepción administrativa motivada. La instalación del esquema queda deshabilitada; activar/configurar una sucursal y corregir su stock son acciones operativas separadas.
 
-La pregunta ya se presentó al usuario. Recomendación: piloto sin bloqueo y, una vez validada la cobertura, modo obligatorio con excepción del administrador. El diseño contempla ambos modos; **no activar el bloqueo sin resolver esta política**. La aprobación administrativa de diferencias no debe ser requisito para que la encargada comience a trabajar después de enviar.
+La revisión administrativa de diferencias nunca es requisito para comenzar a trabajar después de enviar el conteo. No esperar otra confirmación para construir y verificar estas capacidades.
 
 ## 2. Qué existe realmente
 
