@@ -5,7 +5,12 @@ import { createInventoryService } from "@/modules/inventory/service";
 export const runtime = "nodejs";
 export async function GET(request: Request) {
   return inventoryResponse(null, async (actor) => {
-    const search = new URL(request.url).searchParams.get("q") ?? "";
-    return createInventoryService(await getDb()).getStock(actor, search);
+    const q = new URL(request.url).searchParams;
+    return createInventoryService(await getDb()).getStock(
+      actor,
+      q.get("q") ?? "",
+      q.get("sort") ?? "name",
+      q.get("direction") ?? "asc",
+    );
   });
 }

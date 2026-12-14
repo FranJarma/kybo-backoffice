@@ -70,7 +70,7 @@ function GroupEditor({
     const timer = setTimeout(() => {
       setLoading(true);
       getJson<{ rows: typeof choices }>(
-        `/api/catalog/products?q=${encodeURIComponent(query)}`,
+        `/api/catalog/products?q=${encodeURIComponent(query)}&sort=name&kind=individual`,
       )
         .then((d) => {
           if (live) setChoices(d.rows.filter((p) => p.kind === "individual"));

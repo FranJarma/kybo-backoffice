@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
@@ -112,7 +113,7 @@ export function createProductGroupService(db: AppDb) {
         )
         .leftJoin(memberships, eq(memberships.versionId, versions.id))
         .groupBy(groups.id, versions.id)
-        .orderBy(asc(groups.name));
+        .orderBy(nameOrderKeySql(groups.name), groups.id);
     },
     async get(actor: Actor, id: string, versionId?: string) {
       await requireCatalogRead(db, actor);

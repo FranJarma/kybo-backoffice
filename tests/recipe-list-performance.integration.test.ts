@@ -476,3 +476,16 @@ it("requires branch access before returning costs to a catalog manager", async (
     { code: "FORBIDDEN", status: 403 },
   );
 });
+
+it("sorts the recipe directory before applying its page offset", async () => {
+  const result = await createRecipeService(ctx.db).list(
+    actor,
+    "product",
+    "Batch ",
+    39,
+    "name",
+    "desc",
+  );
+  expect(result.rows).toHaveLength(1);
+  expect(result.rows[0].name).toBe("Batch 00");
+});

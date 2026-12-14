@@ -40,12 +40,14 @@ async function mount(
   page: import("@playwright/test").Page,
   options: {
     transit?: boolean;
+    origin?: boolean;
     paginated?: boolean;
     tiny?: boolean;
     resolved?: boolean;
     noDepot?: boolean;
     ambiguous?: boolean;
     failOnce?: boolean;
+    rejectAllocation?: boolean;
     abortOnce?: boolean;
     failReadOnce?: boolean;
   } = {},
@@ -72,6 +74,11 @@ async function mount(
     const url = new URL(r.request().url());
     if (r.request().method() === "POST") {
       posted.push({ url: url.pathname, body: r.request().postDataJSON() });
+      if (options.rejectAllocation && url.pathname.endsWith("/receive"))
+        return r.fulfill({
+          status: 422,
+          json: { error: "Cantidad rechazada" },
+        });
       if (url.pathname === "/api/transfers/batch") {
         if (options.abortOnce && posted.length === 1) return r.abort("failed");
         if (options.failOnce && posted.length === 1)
@@ -152,10 +159,11 @@ async function mount(
                   {
                     id: order,
                     originBranchId:
-                      options.transit || options.tiny || options.resolved
+                      (options.transit || options.tiny || options.resolved) &&
+                      !options.origin
                         ? foreign
                         : branch,
-                    destinationBranchId: branch,
+                    destinationBranchId: options.origin ? foreign : branch,
                     originLocationId: depot,
                     destinationLocationId: bar,
                     state: options.resolved
@@ -180,6 +188,21 @@ async function mount(
                       },
                     ],
                   },
+                  ...(options.rejectAllocation
+                    ? [
+                        {
+                          id: cups,
+                          originBranchId: branch,
+                          destinationBranchId: foreign,
+                          originLocationId: depot,
+                          destinationLocationId: bar,
+                          state: "confirmed",
+                          reason: "Otra reserva",
+                          revision: 4,
+                          allocations: [],
+                        },
+                      ]
+                    : []),
                 ]
               : [],
         },
@@ -420,9 +443,13 @@ test("a lost response retries exactly the same batch", async ({ page }) => {
   });
   await expect(retry).toBeVisible();
   await expect(
-    page.getByText("Resultado pendiente de verificar · Ver detalle", { exact: true }),
+    page.getByText("Resultado pendiente de verificar · Ver detalle", {
+      exact: true,
+    }),
   ).toBeVisible();
-  await expect(page.getByText("No se confirmó el traslado · Ver detalle", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("No se confirmó el traslado · Ver detalle", { exact: true }),
+  ).toHaveCount(0);
   await expect(draftRow(page, "Leche")).toBeVisible();
   await expect(confirm(page)).toBeDisabled();
   await retry.click();
@@ -572,8 +599,12 @@ test("focuses quantity after choosing an item and explains automatic versus manu
     page.getByText("Destino elegido manualmente: Cocina", { exact: true }),
   ).toBeVisible();
   await page.getByLabel("Destino del insumo", { exact: true }).selectOption("");
-  await expect(page.getByText("Elegí el destino para este insumo.", { exact: true })).toBeVisible();
-  await expect(page.getByText("Destino sugerido por mínimos: Barra", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("Elegí el destino para este insumo.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Destino sugerido por mínimos: Barra", { exact: true }),
+  ).toHaveCount(0);
 });
 test("switching transfer tabs preserves every unsent line and reason", async ({
   page,
@@ -608,4 +639,100 @@ test("a failed directory refresh preserves the draft and pauses confirmation unt
     .click();
   await expect(confirm(page)).toBeEnabled();
   await expect(draftRow(page, "Leche").getByRole("textbox")).toHaveValue("3");
+});
+
+test("allocation history retains received quantity and original allocation", async ({
+  page,
+}) => {
+  const posted = await mount(page, { transit: true });
+  await page.getByRole("tab", { name: "Pendientes", exact: true }).click();
+  const amount = page.getByRole("textbox", {
+    name: "Cantidad recibida (litros)",
+    exact: true,
+  });
+  await amount.fill("2,5");
+  await page.evaluate(() => {
+    const url = new URL(location.href);
+    url.searchParams.set("offset", "100");
+    history.pushState(null, "", url);
+  });
+  await expect(page).toHaveURL(/offset=100/);
+  await page.goBack();
+  await expect(amount).toHaveValue("2,5");
+  expect(posted).toHaveLength(0);
+  await page
+    .getByRole("button", { name: "Registrar recepción", exact: true })
+    .click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0].body.lines).toEqual([
+    { allocationId: milk, quantity: "2500.000000" },
+  ]);
+});
+
+test("transfer resolution history retains kind, quantity and reason for the original transfer", async ({
+  page,
+}) => {
+  const posted = await mount(page, { transit: true, origin: true });
+  await page.getByRole("tab", { name: "Pendientes", exact: true }).click();
+  const qty = page.getByRole("textbox", { name: /Cantidad/ }),
+    reason = page.getByRole("textbox", { name: /Motivo/ }),
+    kind = page.getByRole("combobox", { name: /Resolución/ });
+  await qty.fill("2,5");
+  await reason.fill("Volvió a origen");
+  await kind.selectOption("return");
+  await page.getByRole("tab", { name: "Historial", exact: true }).click();
+  await expect(page).toHaveURL(/selectedTab=history/);
+  await page.goBack();
+  await expect(qty).toHaveValue("2,5");
+  await expect(kind).toHaveValue("return");
+  await expect(reason).toHaveValue("Volvió a origen");
+  expect(posted).toHaveLength(0);
+  await page
+    .getByRole("button", { name: "Resolver diferencia", exact: true })
+    .click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toMatchObject({
+    url: "/api/transfers/" + order + "/resolve",
+    body: {
+      allocationId: milk,
+      quantity: "2500.000000",
+      kind: "return",
+      expectedRevision: 1,
+      reason: "Volvió a origen",
+    },
+  });
+});
+
+test("rejected receipt keeps its allocation draft after another transfer succeeds", async ({
+  page,
+}) => {
+  const posted = await mount(page, { transit: true, rejectAllocation: true });
+  await page.getByRole("tab", { name: "Pendientes", exact: true }).click();
+  const qty = page.getByRole("textbox", {
+    name: "Cantidad recibida (litros)",
+    exact: true,
+  });
+  await qty.fill("2,5");
+  await page
+    .getByRole("button", { name: "Registrar recepción", exact: true })
+    .click();
+  await expect(page.getByText("Cantidad rechazada").first()).toBeVisible();
+  await page
+    .getByRole("button", { name: "Confirmar despacho", exact: true })
+    .click();
+  await expect.poll(() => posted.length).toBe(2);
+  await page.getByRole("tab", { name: "Historial", exact: true }).click();
+  await page.goBack();
+  await expect(qty).toHaveValue("2,5");
+  expect(posted[0]).toMatchObject({
+    url: "/api/transfers/" + order + "/receive",
+    body: {
+      expectedRevision: 1,
+      lines: [{ allocationId: milk, quantity: "2500.000000" }],
+    },
+  });
+  expect(posted[1]).toMatchObject({
+    url: "/api/transfers/" + cups + "/dispatch",
+    body: { expectedRevision: 4 },
+  });
 });

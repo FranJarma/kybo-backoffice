@@ -1,4 +1,5 @@
 "use client";
+import { useDraftField } from "@/components/ui/draft-memory";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,16 +36,30 @@ export function SupplyPolicyEditor({
 }) {
   const id = useId();
   const [itemId, setItem] = useState(policy?.itemId ?? fixedItemId ?? "");
-  const [daily, setDaily] = useState(
+  const scope = String(policy?.revision ?? "new");
+  const [daily, setDaily] = useDraftField(
+    scope + ":daily",
     policy?.dailyConsumption
       ?.replace(/(\.\d*?)0+$/, "$1")
       .replace(/\.$/, "")
       .replace(".", ",") ?? "",
   );
-  const [lead, setLead] = useState(String(policy?.leadDays ?? 7));
-  const [safety, setSafety] = useState(String(policy?.safetyDays ?? 3));
-  const [target, setTarget] = useState(String(policy?.targetDays ?? 17));
-  const [enabled, setEnabled] = useState(policy?.enabled ?? true);
+  const [lead, setLead] = useDraftField(
+    scope + ":lead",
+    String(policy?.leadDays ?? 7),
+  );
+  const [safety, setSafety] = useDraftField(
+    scope + ":safety",
+    String(policy?.safetyDays ?? 3),
+  );
+  const [target, setTarget] = useDraftField(
+    scope + ":target",
+    String(policy?.targetDays ?? 17),
+  );
+  const [enabled, setEnabled] = useDraftField(
+    scope + ":enabled",
+    policy?.enabled ?? true,
+  );
   const [error, setError] = useState("");
   const item = snapshot.items.find((i) => i.id === itemId);
   return (

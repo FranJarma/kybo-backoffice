@@ -1,4 +1,5 @@
-import { and, asc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { nameOrderKeySql } from "@/db/name-order";
+import { and, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
@@ -45,7 +46,7 @@ export async function getBreakEven(
           ),
         )
         .where(isNull(products.archivedAt))
-        .orderBy(asc(products.sortOrder), asc(products.name), asc(products.id)),
+        .orderBy(nameOrderKeySql(products.name), products.id),
       db
         .select({
           productId: saleLines.productId,

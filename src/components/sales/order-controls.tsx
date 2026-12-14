@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import {
@@ -58,7 +59,7 @@ export function OrderControls({
         <legend className="sr-only">Lugar de consumo</legend>
         <label className="pos-setup-select pos-setup-origin">
           <OriginIcon size={17} aria-hidden="true" />
-          <select
+          <Select
             aria-label="Lugar de consumo"
             value={origin}
             disabled={locked || originLocked}
@@ -71,7 +72,7 @@ export function OrderControls({
                 {item.label}
               </option>
             ))}
-          </select>
+          </Select>
           <ChevronDown size={14} aria-hidden="true" />
         </label>
       </fieldset>
@@ -79,7 +80,7 @@ export function OrderControls({
         <legend className="sr-only">Forma de consumo</legend>
         <label className="pos-setup-select">
           <FulfillmentIcon size={17} aria-hidden="true" />
-          <select
+          <Select
             aria-label="Forma de consumo"
             value={fulfillment}
             disabled={locked || origin === "table"}
@@ -90,7 +91,7 @@ export function OrderControls({
                 {item.label}
               </option>
             ))}
-          </select>
+          </Select>
           <ChevronDown size={14} aria-hidden="true" />
         </label>
       </fieldset>
@@ -138,7 +139,7 @@ export function OrderFulfillmentFields({
       {origin === "delivery" ? (
         <>
           <Control label="Plataforma" required>
-            <select
+            <Select
               required
               value={channel}
               disabled={locked || originLocked}
@@ -149,7 +150,7 @@ export function OrderFulfillmentFields({
             >
               <option value="pedidosya">PedidosYa</option>
               <option value="ubereats">Uber Eats</option>
-            </select>
+            </Select>
           </Control>
           <Control label="Número del pedido externo" required>
             <Input
@@ -168,7 +169,7 @@ export function OrderFulfillmentFields({
           required={requiresTable}
           optional={!requiresTable}
         >
-          <select
+          <Select
             required={requiresTable}
             className={selectClass}
             disabled={locked || (requiresTable && originLocked)}
@@ -184,7 +185,7 @@ export function OrderFulfillmentFields({
                 {requiresTable && table.saleId ? " · Cuenta abierta" : ""}
               </option>
             ))}
-          </select>
+          </Select>
         </Control>
       )}
       {accountId && (

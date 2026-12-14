@@ -125,7 +125,13 @@ export async function createDataModelTestContext(
         await readFile("drizzle/0034_attendance_location_policy.sql", "utf8"),
       );
     if (!options.legacyPrinting)
-      await client.exec(await readFile("drizzle/0035_order_printing.sql", "utf8"));
+      await client.exec(
+        await readFile("drizzle/0035_order_printing.sql", "utf8"),
+      );
+    if (!options.legacyCatalog)
+      await client.exec(
+        await readFile("drizzle/0037_category_photos.sql", "utf8"),
+      );
     return {
       ...fixture,
       client,

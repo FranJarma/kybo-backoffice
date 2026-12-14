@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { AppShell } from "../../src/components/app-shell";
@@ -55,4 +56,8 @@ function Fixture() {
     </AppShell>
   );
 }
-createRoot(document.getElementById("root")!).render(<Fixture />);
+createRoot(document.getElementById("root")!).render(
+  <QueryStateProvider>
+    <Fixture />
+  </QueryStateProvider>,
+);

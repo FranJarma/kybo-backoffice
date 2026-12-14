@@ -1,4 +1,16 @@
 "use client";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { workspaceRecord, queryFlag } from "@/lib/workspace-query";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
+import { SortControls, SortHeader, ariaSort } from "@/components/ui/list-sort";
+import { Select } from "@/components/ui/select";
+import {
+  catalogListOrder,
+  catalogSortColumns,
+  catalogPageSize,
+} from "@/modules/catalog/list-order";
+import { useUrlQuery, useQueryState } from "@/components/ui/use-query-state";
+import { queryInteger, queryEnum } from "@/lib/query-state";
 import { money, quantity } from "@/lib/number-format";
 import { stockUnitCost } from "@/components/inventory/stock-format";
 import { decimal } from "@/modules/inventory/decimal";
@@ -38,7 +50,14 @@ import {
   useProductProfitability,
 } from "@/components/products/profitability";
 import { PhotoEditor, ProductPhoto } from "@/components/products/photo";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   Box,
@@ -74,6 +93,19 @@ import type {
   ListResult,
 } from "@/modules/catalog/types";
 
+function CategoryThumbnail({ row }: { row: CatalogRow }) {
+  return (
+    <ProductPhoto
+      id={String(row.imageAssetId ?? row.automaticImageAssetId ?? "") || null}
+      src={
+        !row.imageAssetId
+          ? String(row.automaticPhotoSrc ?? "") || null
+          : undefined
+      }
+      name={row.name}
+    />
+  );
+}
 type Draft = Record<string, string>;
 function priceIssue(value = "") {
   if (!value.trim()) return "";
@@ -270,16 +302,54 @@ export function CatalogManager({
   canManagePaymentMethods?: boolean;
   canManagePurchases?: boolean;
 }) {
+  const { query: urlQuery, updateQuery } = useUrlQuery();
+  const { sort, direction } = catalogListOrder(
+    entity,
+    urlQuery.get("sort"),
+    urlQuery.get("direction"),
+  );
+  const offset = queryInteger(0, 1000000).parse(urlQuery.get("offset"));
+  const [loadedQuery, setLoadedQuery] = useState("");
+  function changeOrder(nextSort: string, nextDirection: string) {
+    if (nextSort === sort && direction === nextDirection) return;
+    setLoading(true);
+    setDropTarget(null);
+    updateQuery({
+      sort: nextSort === "name" ? null : nextSort,
+      direction: nextDirection === "asc" ? null : nextDirection,
+      offset: null,
+    });
+  }
   const [rows, setRows] = useState<CatalogRow[]>([]),
     [total, setTotal] = useState(0),
     [loading, setLoading] = useState(true),
     [loadError, setLoadError, loadErrorAttempt] = useErrorFeedback();
   const [listReadError, setListReadError] = useState("");
-  const [search, setSearch] = useState(""),
+  const [search, setSearch, flushSearch] = useQuerySearch("q", "offset"),
     [copiedFrom, setCopiedFrom] = useState(""),
-    [itemClass, setItemClass] = useState(""),
-    [archived, setArchived] = useState(false),
+    [itemClass, setItemClass] = useQueryState(
+      "class",
+      queryEnum<string>(
+        ["", ...itemClasses.map((c) => c.value), "unclassified"],
+        "",
+      ),
+      { resetKeys: ["offset"] },
+    ),
+    [archived, setArchived] = useQueryState("archived", queryFlag(), {
+      resetKeys: ["offset"],
+    }),
     [refresh, setRefresh] = useState(0);
+  const listQuery = new URLSearchParams({
+    sort,
+    direction,
+    offset: String(offset),
+    q: search,
+    itemScope: ingredientsOnly ? "ingredients" : "",
+    class: entity === "items" ? itemClass : "",
+    archived: archived ? "1" : "0",
+  }).toString();
+  const listUrl = `/api/catalog/${entity}?${listQuery}`;
+  const currentPage = loadedQuery === listUrl;
   const [dropTarget, setDropTarget] = useState<DropPosition | null>(null);
   const [orderNotice, setOrderNotice] = useState("");
   const reorderFocus = useRef<string | null>(null);
@@ -313,20 +383,47 @@ export function CatalogManager({
     [referenceError, setReferenceError] = useState(""),
     [referenceWarning, setReferenceWarning] = useState("");
   const formId = useId();
-  const [productTab, setProductTab] = useState<
-    "product" | "recipe" | "cost" | "preparation"
-  >("product");
-  const [recipeOpened, setRecipeOpened] = useState(false);
+  const contextual = entity === "products" || entity === "items";
+  const record = contextual ? workspaceRecord(urlQuery.get("record")) : null;
+  const [contextFailure, setContextFailure] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const localContext = useRef<string | null>(null);
   const [recipeBusy, setRecipeBusy] = useState(false);
-  const [itemTab, setItemTab] = useState<"details" | "suppliers" | "purchases">(
-    "details",
+  const [itemTab, setItemTab] = useQueryState(
+    "editorTab",
+    queryEnum(
+      editing
+        ? canManagePurchases
+          ? ["details", "suppliers", "purchases"]
+          : ["details", "suppliers"]
+        : ["details"],
+      "details",
+    ),
   );
-  const [suppliersOpened, setSuppliersOpened] = useState(false);
   const [suppliersBusy, setSuppliersBusy] = useState(false);
   const [manualCode, setManualCode] = useState(false);
   const [costRevision, setCostRevision] = useState(0);
   const [productSetup, setProductSetup] = useState<ProductSetupDraft | null>(
     null,
+  );
+  const [productTab, setProductTab] = useQueryState(
+    "editorTab",
+    queryEnum(
+      editing && productSetup
+        ? productSetup.mode === "direct"
+          ? ["product", "cost"]
+          : draft.kind === "combo"
+            ? ["product", "recipe", "cost"]
+            : ["product", "recipe", "cost", "preparation"]
+        : ["product"],
+      "product",
+    ),
+  );
+  const visited = useVisitedTabs(
+    entity === "products" ? productTab : itemTab,
+    editing?.id,
   );
   const [setupGeneration, setSetupGeneration] = useState(0);
   const costs = useProductCosts(
@@ -355,19 +452,14 @@ export function CatalogManager({
         setLoading(true);
         setLoadError("");
         try {
-          const query = new URLSearchParams({
-            q: search,
-            itemScope: ingredientsOnly ? "ingredients" : "",
-            class: entity === "items" ? itemClass : "",
-            archived: archived ? "1" : "0",
-          });
-          const response = await fetch(`/api/catalog/${entity}?${query}`, {
+          const response = await fetch(listUrl, {
             cache: "no-store",
             signal: controller.signal,
           });
           if (!response.ok) throw new Error(await readError(response));
           const result = (await response.json()) as ListResult;
           if (controller.signal.aborted) return;
+          setLoadedQuery(listUrl);
           setRows(result.rows);
           setTotal(result.total);
           setListReadError("");
@@ -390,15 +482,7 @@ export function CatalogManager({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [
-    entity,
-    search,
-    archived,
-    refresh,
-    ingredientsOnly,
-    itemClass,
-    setLoadError,
-  ]);
+  }, [listUrl, search, refresh, setLoadError]);
   useEffect(() => {
     const references = [
       ...new Set(
@@ -414,6 +498,7 @@ export function CatalogManager({
         Promise.all(
           references.map(async (key) => {
             const query = new URLSearchParams({
+              sort: "name",
               archived: "0",
               q: referenceSearch[key] ?? "",
             });
@@ -468,7 +553,7 @@ export function CatalogManager({
       clearTimeout(timer);
     };
   }, [definition, referenceSearch]);
-  function openForm(
+  function initializeForm(
     row: CatalogRow | null,
     duplicate = false,
     opener?: HTMLElement | null,
@@ -481,11 +566,7 @@ export function CatalogManager({
     setProductSetup(null);
     setSetupGeneration((n) => n + 1);
     setManualCode(Boolean(row && !duplicate));
-    setItemTab("details");
-    setSuppliersOpened(false);
     setSuppliersBusy(false);
-    setProductTab("product");
-    setRecipeOpened(false);
     setRecipeBusy(false);
     setEditing(duplicate ? null : row);
     setCopiedFrom(duplicate && row ? row.name : "");
@@ -527,9 +608,128 @@ export function CatalogManager({
     });
     setFormError(referenceError);
   }
+  const [drafts] = useState(
+    () =>
+      new Map<
+        string,
+        {
+          revision?: number;
+          draft: Draft;
+          productSetup: ProductSetupDraft | null;
+          manualCode: boolean;
+          copiedFrom: string;
+        }
+      >(),
+  );
+  function rememberForm() {
+    if (localContext.current && editing !== undefined)
+      drafts.set(localContext.current, {
+        revision: editing?.revision,
+        draft,
+        productSetup,
+        manualCode,
+        copiedFrom,
+      });
+  }
+  function restoreDraft(key: string, row: CatalogRow | null) {
+    const previous = drafts.get(key);
+    if (previous && previous.revision === row?.revision) {
+      setDraft(previous.draft);
+      setProductSetup(previous.productSetup);
+      setManualCode(previous.manualCode);
+      setCopiedFrom(previous.copiedFrom);
+    }
+  }
+  const rememberOnHistory = useEffectEvent(rememberForm);
+  const restoreForm = useEffectEvent((row: CatalogRow | null) => {
+    initializeForm(row);
+    if (localContext.current) restoreDraft(localContext.current, row);
+  });
+  const formLocked = saving || uploading || recipeBusy || suppliersBusy;
+  useEffect(() => {
+    if (!contextual || formLocked) return;
+    const key = record ? entity + ":" + record : null;
+    if (localContext.current === key) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      rememberOnHistory();
+      if (!record) {
+        localContext.current = null;
+        setEditing(undefined);
+        return;
+      }
+      if (record === "new") {
+        localContext.current = key;
+        restoreForm(null);
+        return;
+      }
+      localContext.current = null;
+      setContextFailure(null);
+      setEditing(undefined);
+      try {
+        const response = await fetch("/api/catalog/" + entity + "/" + record, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        const { row } = (await response.json()) as { row: CatalogRow };
+        if (controller.signal.aborted) return;
+        if (
+          ingredientsOnly &&
+          (!row.recipeUsable ||
+            !["food", "beverage"].includes(String(row.class)))
+        )
+          throw new Error("No se encontró el ingrediente.");
+        localContext.current = key;
+        restoreForm(row);
+      } catch (e) {
+        if (!controller.signal.aborted)
+          setContextFailure({
+            key: entity + ":" + record,
+            message:
+              e instanceof Error ? e.message : "No pudimos cargar el registro.",
+          });
+      }
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [record, entity, ingredientsOnly, contextual, formLocked, refresh]);
+  function openForm(
+    row: CatalogRow | null,
+    duplicate = false,
+    opener?: HTMLElement | null,
+  ) {
+    rememberForm();
+    initializeForm(row, duplicate, opener);
+    if (contextual) {
+      const id = duplicate || !row ? "new" : row.id;
+      localContext.current = entity + ":" + id;
+      if (!duplicate) restoreDraft(localContext.current, row);
+      updateQuery({
+        record: id,
+        editorTab: null,
+        costMonth: null,
+        showRemoved: null,
+      });
+    }
+  }
+  function clearForm() {
+    if (localContext.current) drafts.delete(localContext.current);
+    localContext.current = null;
+    setEditing(undefined);
+    if (contextual)
+      updateQuery({
+        record: null,
+        editorTab: null,
+        costMonth: null,
+        showRemoved: null,
+      });
+  }
   function closeForm() {
     if (!saving && !uploading && !recipeBusy && !suppliersBusy) {
-      setEditing(undefined);
+      clearForm();
       setFormError("");
     }
   }
@@ -566,7 +766,8 @@ export function CatalogManager({
     const payload: Record<string, unknown> = Object.fromEntries(
       definition.fields.map((field) => [field.key, draft[field.key] ?? ""]),
     );
-    if (entity === "products") payload.imageAssetId = draft.imageAssetId ?? "";
+    if (entity === "products" || entity === "categories")
+      payload.imageAssetId = draft.imageAssetId || null;
     if (entity === "products" && productSetup) {
       payload.setup = productSetupPayload(productSetup, draft.name);
       payload.kind = productSetup.mode === "combo" ? "combo" : "individual";
@@ -602,22 +803,30 @@ export function CatalogManager({
         setFormError(await readError(response));
         return;
       }
-      if (continueWithSuppliers) {
+      if (localContext.current) drafts.delete(localContext.current);
+      const currentRecord = workspaceRecord(
+        new URLSearchParams(window.location.search).get("record"),
+      );
+      if (contextual && currentRecord !== record) {
+        // History moved while this record was saving. Apply that entry on unlock.
+        localContext.current = null;
+        setEditing(undefined);
+      } else if (continueWithSuppliers) {
         const { row } = (await response.json()) as { row: CatalogRow };
         if (editing) setEditing(row);
-        else openForm(row);
-        setSuppliersOpened(true);
-        setItemTab("suppliers");
+        else initializeForm(row);
+        localContext.current = entity + ":" + row.id;
+        updateQuery({ record: row.id, editorTab: "suppliers" });
       } else if (continueWithRecipe) {
         const { row } = (await response.json()) as { row: CatalogRow };
         if (editing) {
           setEditing(row);
           setProductSetup(null);
           setSetupGeneration((n) => n + 1);
-        } else openForm(row);
-        setRecipeOpened(true);
-        setProductTab("recipe");
-      } else setEditing(undefined);
+        } else initializeForm(row);
+        localContext.current = entity + ":" + row.id;
+        updateQuery({ record: row.id, editorTab: "recipe" });
+      } else clearForm();
       setCostRevision((n) => n + 1);
       setRefresh((n) => n + 1);
     } catch {
@@ -665,7 +874,15 @@ export function CatalogManager({
     row: CatalogRow,
     destination: "up" | "down" | DropPosition,
   ) {
-    if (actionId || loading || listReadError || search.trim() || archived)
+    if (
+      sort !== "manual" ||
+      !currentPage ||
+      actionId ||
+      loading ||
+      listReadError ||
+      search.trim() ||
+      archived
+    )
       return;
     setActionId(row.id);
     setLoadError("");
@@ -772,7 +989,8 @@ export function CatalogManager({
       );
     if (field.type === "select")
       return (
-        <select
+        <Select
+          optionOrder={field.key === "vatRate" ? "preserve" : "name"}
           {...common}
           disabled={field.key === "kind" && !!editing}
           className="form-control"
@@ -783,7 +1001,7 @@ export function CatalogManager({
               {option.label}
             </option>
           ))}
-        </select>
+        </Select>
       );
     if (field.type === "reference") {
       const options = referenceLists[field.reference!] ?? [];
@@ -908,14 +1126,24 @@ export function CatalogManager({
       </div>
     );
   }
+  function columnLabel(column: string) {
+    return column === "name"
+      ? entity === "products"
+        ? "Producto"
+        : entity === "items"
+          ? ingredientsOnly
+            ? "Ingrediente"
+            : "Artículo"
+          : columnNames[column]
+      : (columnNames[column] ?? column);
+  }
   function reorderHandle(row: CatalogRow) {
-    if ((entity !== "products" && entity !== "categories") || archived)
-      return null;
+    if (sort !== "manual" || !currentPage || archived) return null;
     return (
       <ReorderHandle
         id={row.id}
         name={row.name}
-        disabled={!!actionId || loading || !!search.trim()}
+        disabled={!!actionId || loading || !!listReadError || !!search.trim()}
         onTarget={setDropTarget}
         onDrop={(target) => void moveRow(row, target)}
         onStep={(direction) => void moveRow(row, direction)}
@@ -1015,21 +1243,34 @@ export function CatalogManager({
             aria-label={`Buscar ${definition.title.toLowerCase()}`}
             placeholder={`Buscar ${definition.singular}…`}
             value={search}
+            onBlur={flushSearch}
             onChange={(e) => {
               setLoading(true);
+
               setSearch(e.target.value);
             }}
             className="h-12 bg-white pl-11"
           />
         </div>
+        <SortControls
+          sort={sort}
+          direction={direction}
+          onOrder={changeOrder}
+          columns={catalogSortColumns[entity].map((key) => ({
+            key,
+            label: key === "manual" ? "Orden manual" : columnNames[key],
+          }))}
+        />
         {entity === "items" && !ingredientsOnly && (
           <label className="text-xs font-medium text-brand">
             Clase de artículo
-            <select
+            <Select
+              pinnedValues={["", "unclassified"]}
               className="form-control mt-1"
               value={itemClass}
               onChange={(event) => {
                 setLoading(true);
+
                 setItemClass(event.target.value);
               }}
             >
@@ -1040,7 +1281,7 @@ export function CatalogManager({
                 </option>
               ))}
               <option value="unclassified">Sin clasificar</option>
-            </select>
+            </Select>
           </label>
         )}
         <div className="flex min-w-0 items-center gap-3">
@@ -1056,6 +1297,7 @@ export function CatalogManager({
               onClick={() => {
                 if (archived) {
                   setLoading(true);
+
                   setArchived(false);
                 }
               }}
@@ -1074,6 +1316,7 @@ export function CatalogManager({
               onClick={() => {
                 if (!archived) {
                   setLoading(true);
+
                   setArchived(true);
                 }
               }}
@@ -1115,7 +1358,11 @@ export function CatalogManager({
 
       <OperationAlert
         title="No pudimos completar la operación"
-        message={loadError}
+        message={
+          record && contextFailure?.key === entity + ":" + record
+            ? contextFailure.message
+            : loadError
+        }
         eventKey={loadErrorAttempt}
         tone="error"
       />
@@ -1125,18 +1372,20 @@ export function CatalogManager({
           className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
         >
           {listReadError} Actualizá la lista para volver a consultar.{" "}
-          {rows.length > 0 && "Se conservan los últimos resultados."}
+          {currentPage &&
+            rows.length > 0 &&
+            "Se conservan los últimos resultados."}
         </p>
       )}
       <Card
         className="@container surface-panel gap-0 overflow-hidden py-0 shadow-none"
         aria-busy={loading}
       >
-        {listReadError && rows.length === 0 ? (
+        {listReadError && (!currentPage || rows.length === 0) ? (
           <p className="p-8 text-center text-sm text-muted">
             Reintentá la consulta para ver los registros.
           </p>
-        ) : loading && rows.length === 0 ? (
+        ) : !currentPage || (loading && rows.length === 0) ? (
           <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-muted">
             <RefreshCw
               size={18}
@@ -1178,17 +1427,20 @@ export function CatalogManager({
                     {definition.columns.map((column) => (
                       <TableHead
                         key={column}
+                        aria-sort={ariaSort(column, { sort, direction })}
                         className="h-14 font-medium normal-case"
                       >
-                        {column === "name"
-                          ? entity === "products"
-                            ? "Producto"
-                            : entity === "items"
-                              ? ingredientsOnly
-                                ? "Ingrediente"
-                                : "Artículo"
-                              : columnNames[column]
-                          : (columnNames[column] ?? column)}
+                        {catalogSortColumns[entity].includes(column) ? (
+                          <SortHeader
+                            column={column}
+                            label={columnLabel(column)}
+                            sort={sort}
+                            direction={direction}
+                            onOrder={changeOrder}
+                          />
+                        ) : (
+                          columnLabel(column)
+                        )}
                       </TableHead>
                     ))}
                     {entity === "products" && (
@@ -1232,6 +1484,8 @@ export function CatalogManager({
                                     id={String(row.imageAssetId ?? "") || null}
                                     name={row.name}
                                   />
+                                ) : entity === "categories" ? (
+                                  <CategoryThumbnail row={row} />
                                 ) : (
                                   <EntityIcon size={21} aria-hidden="true" />
                                 )}
@@ -1285,7 +1539,11 @@ export function CatalogManager({
                     <div className="flex items-start gap-3">
                       {reorderHandle(row)}
                       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue">
-                        <EntityIcon size={21} aria-hidden="true" />
+                        {entity === "categories" ? (
+                          <CategoryThumbnail row={row} />
+                        ) : (
+                          <EntityIcon size={21} aria-hidden="true" />
+                        )}
                       </span>
                       <div className="min-w-0 flex-1">
                         <h2 className="break-words font-semibold text-brand">
@@ -1328,11 +1586,41 @@ export function CatalogManager({
             </div>
           </>
         )}
-        {!loading && rows.length > 0 && (
-          <div className="border-t border-line px-5 py-4 text-xs leading-relaxed text-muted">
-            {rows.length} de {total} {total === 1 ? "registro" : "registros"}
-            {total > rows.length &&
-              ". Usá la búsqueda para encontrar otros registros."}
+        {!loading && currentPage && (rows.length > 0 || offset > 0) && (
+          <div className="flex items-center gap-3 border-t border-line px-5 py-4 text-xs text-muted">
+            {rows.length
+              ? `${offset + 1}–${offset + rows.length} de ${total}`
+              : `0 de ${total}`}{" "}
+            {total === 1 ? "registro" : "registros"}
+            {offset > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  updateQuery({
+                    offset:
+                      offset > catalogPageSize
+                        ? String(offset - catalogPageSize)
+                        : null,
+                  })
+                }
+              >
+                Anterior
+              </Button>
+            )}
+            {offset + rows.length < total && rows.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  updateQuery({ offset: String(offset + catalogPageSize) })
+                }
+              >
+                Siguiente
+              </Button>
+            )}
           </div>
         )}
       </Card>
@@ -1464,7 +1752,6 @@ export function CatalogManager({
                       }
                       onClick={() => {
                         setItemTab(tab);
-                        if (tab === "suppliers") setSuppliersOpened(true);
                       }}
                     >
                       {label}
@@ -1477,7 +1764,7 @@ export function CatalogManager({
                     proveedores y presentaciones.
                   </p>
                 )}
-                {editing && suppliersOpened && (
+                {editing && visited.has("suppliers") && (
                   <div
                     role="tabpanel"
                     id={`${formId}-panel-suppliers`}
@@ -1498,9 +1785,10 @@ export function CatalogManager({
                     />
                   </div>
                 )}
-                {editing && canManagePurchases && itemTab === "purchases" && (
+                {editing && canManagePurchases && visited.has("purchases") && (
                   <div
                     role="tabpanel"
+                    hidden={itemTab !== "purchases"}
                     id={`${formId}-panel-purchases`}
                     aria-labelledby={`${formId}-tab-purchases`}
                     className="min-h-0 flex-1 overflow-y-auto"
@@ -1586,12 +1874,6 @@ export function CatalogManager({
                         }
                         onClick={() => {
                           setProductTab(tab.id);
-                          if (
-                            tab.id === "recipe" ||
-                            tab.id === "cost" ||
-                            tab.id === "preparation"
-                          )
-                            setRecipeOpened(true);
                         }}
                       >
                         {draft.kind === "combo" && tab.id === "recipe"
@@ -1607,77 +1889,80 @@ export function CatalogManager({
                       : "Guardá los datos del producto para agregar su receta y elegir dónde se prepara."}
                   </p>
                 )}
-                {editing && recipeOpened && (
-                  <div
-                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-                    hidden={productTab === "product"}
-                    role="tabpanel"
-                    id={`${formId}-panel-recipe`}
-                    aria-labelledby={`${formId}-tab-${productTab === "cost" ? "cost" : productTab === "preparation" ? "preparation" : "recipe"}`}
-                  >
-                    <div hidden={productTab !== "cost"}>
-                      <ProductProfitability
-                        canManagePaymentMethods={canManagePaymentMethods}
-                        key={`profitability:${editing.id}`}
-                        result={profitability.result}
-                        error={profitability.error}
-                        onRefresh={profitability.reload}
-                        month={profitability.month}
-                        onMonthChange={profitability.setMonth}
-                      />
-                    </div>
-                    <ProductCostDetails
-                      key={`cost-details:${editing.id}`}
-                      active={productTab === "cost"}
-                      title={
-                        productSetup?.mode === "direct"
-                          ? "Origen del costo del producto"
-                          : draft.kind === "combo"
-                            ? "Costos y disponibilidad de los componentes"
-                            : "Ingredientes y variantes"
-                      }
+                {editing &&
+                  (visited.has("cost") ||
+                    visited.has("recipe") ||
+                    visited.has("preparation")) && (
+                    <div
+                      className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                      hidden={productTab === "product"}
+                      role="tabpanel"
+                      id={`${formId}-panel-recipe`}
+                      aria-labelledby={`${formId}-tab-${productTab === "cost" ? "cost" : productTab === "preparation" ? "preparation" : "recipe"}`}
                     >
-                      {productSetup?.mode === "direct" ? (
-                        <ProductDirectCost
-                          model={profitability.result?.products.find(
-                            (p) => p.productId === editing.id,
-                          )}
+                      <div hidden={productTab !== "cost"}>
+                        <ProductProfitability
+                          canManagePaymentMethods={canManagePaymentMethods}
+                          key={`profitability:${editing.id}`}
+                          result={profitability.result}
                           error={profitability.error}
+                          onRefresh={profitability.reload}
+                          month={profitability.month}
+                          onMonthChange={profitability.setMonth}
                         />
-                      ) : draft.kind === "combo" ? (
-                        <ComboTab
-                          productId={editing.id}
-                          view={productTab === "cost" ? "cost" : "recipe"}
-                          onBusy={setRecipeBusy}
-                          onSaved={() => setCostRevision((n) => n + 1)}
-                          cost={profitability.result?.products.find(
-                            (p) => p.productId === editing.id,
-                          )}
-                        />
-                      ) : (
-                        <ProductRecipeTab
-                          view={
-                            productTab === "cost"
-                              ? "cost"
-                              : productTab === "preparation"
-                                ? "preparation"
-                                : "recipe"
-                          }
-                          key={`recipe:${editing.id}`}
-                          productId={editing.id}
-                          actorId={actorId}
-                          onBusy={setRecipeBusy}
-                          onSaved={() => {
-                            setCostRevision((n) => n + 1);
-                            setProductSetup(null);
-                            setSetupGeneration((n) => n + 1);
-                          }}
-                          onBack={() => setProductTab("product")}
-                        />
-                      )}
-                    </ProductCostDetails>
-                  </div>
-                )}
+                      </div>
+                      <ProductCostDetails
+                        key={`cost-details:${editing.id}`}
+                        active={productTab === "cost"}
+                        title={
+                          productSetup?.mode === "direct"
+                            ? "Origen del costo del producto"
+                            : draft.kind === "combo"
+                              ? "Costos y disponibilidad de los componentes"
+                              : "Ingredientes y variantes"
+                        }
+                      >
+                        {productSetup?.mode === "direct" ? (
+                          <ProductDirectCost
+                            model={profitability.result?.products.find(
+                              (p) => p.productId === editing.id,
+                            )}
+                            error={profitability.error}
+                          />
+                        ) : draft.kind === "combo" ? (
+                          <ComboTab
+                            productId={editing.id}
+                            view={productTab === "cost" ? "cost" : "recipe"}
+                            onBusy={setRecipeBusy}
+                            onSaved={() => setCostRevision((n) => n + 1)}
+                            cost={profitability.result?.products.find(
+                              (p) => p.productId === editing.id,
+                            )}
+                          />
+                        ) : (
+                          <ProductRecipeTab
+                            view={
+                              productTab === "cost"
+                                ? "cost"
+                                : productTab === "preparation"
+                                  ? "preparation"
+                                  : "recipe"
+                            }
+                            key={`recipe:${editing.id}`}
+                            productId={editing.id}
+                            actorId={actorId}
+                            onBusy={setRecipeBusy}
+                            onSaved={() => {
+                              setCostRevision((n) => n + 1);
+                              setProductSetup(null);
+                              setSetupGeneration((n) => n + 1);
+                            }}
+                            onBack={() => setProductTab("product")}
+                          />
+                        )}
+                      </ProductCostDetails>
+                    </div>
+                  )}
               </>
             )}
             <form
@@ -1867,8 +2152,15 @@ export function CatalogManager({
                     disabled={saving || uploading}
                   />
                 )}
-                {entity === "products" && (
+                {(entity === "products" || entity === "categories") && (
                   <PhotoEditor
+                    category={entity === "categories"}
+                    automaticPhotoSrc={
+                      String(editing?.automaticPhotoSrc ?? "") || null
+                    }
+                    automaticImageAssetId={
+                      String(editing?.automaticImageAssetId ?? "") || null
+                    }
                     value={draft.imageAssetId || null}
                     onChange={(id) =>
                       setDraft((d) => ({ ...d, imageAssetId: id ?? "" }))

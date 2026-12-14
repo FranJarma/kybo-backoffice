@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -110,7 +111,8 @@ export function InternalUseManager({ actorId }: { actorId: string }) {
             />
             <label className="block text-sm font-semibold">
               <FieldCaption required>Lote y ubicación</FieldCaption>
-              <select
+              <Select
+                optionOrder="preserve"
                 required
                 value={selected}
                 onChange={(e) => setSelected(e.target.value)}
@@ -128,7 +130,7 @@ export function InternalUseManager({ actorId }: { actorId: string }) {
                       {quantity(l.remainingQuantity, l.baseUnit)}
                     </option>
                   ))}
-              </select>
+              </Select>
               <div className="mt-2 flex gap-2">
                 <Button
                   type="button"

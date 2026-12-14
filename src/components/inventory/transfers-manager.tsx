@@ -1,4 +1,13 @@
 "use client";
+import {
+  DraftFields,
+  DraftMemory,
+  useDraftField,
+} from "@/components/ui/draft-memory";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum, queryInteger } from "@/lib/query-state";
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, ArrowLeft, Truck, RefreshCw } from "lucide-react";
 import { Tabs } from "@/components/ui/tabs";
@@ -33,14 +42,16 @@ const fieldClass =
 const selectClass =
   "min-h-12 w-full rounded-lg border bg-white px-3 text-sm font-normal";
 export function TransfersManager({ actorId }: { actorId: string }) {
-  const [tab, setTab] = useState("new");
+  const [requestedTab, setTab] = useQueryState(
+    "selectedTab",
+    queryEnum<string>(["new", "active", "history"], "new"),
+  );
   const [draftPending, setDraftPending] = useState(false);
-  const [offset, setOffset] = useState(0),
-    [scope, setScope] = useState("active");
   const [data, setData] = useState<Directory>(),
-    [loading, setLoading] = useState(true),
+    [reading, setLoading] = useState(true),
     [version, setVersion] = useState(0);
   const [error, setError, errorAttempt] = useErrorFeedback();
+  const [drafts] = useState(() => new DraftMemory());
   const onSuccess = useCallback(() => {
     setLoading(true);
     setVersion((value) => value + 1);
@@ -51,6 +62,18 @@ export function TransfersManager({ actorId }: { actorId: string }) {
     "transfer",
     onSuccess,
   );
+  const tab = useGuardedSelection(
+    requestedTab,
+    draftPending || operation.locked,
+  );
+  const [offset, setOffset] = useQueryState(
+    tab === "history" ? "historyOffset" : "offset",
+    queryInteger(0, 1000000),
+  );
+  const scope = tab === "history" ? "history" : "active";
+  const [settledQuery, setSettledQuery] = useState("");
+  const queryKey = scope + ":" + offset;
+  const loading = reading || settledQuery !== queryKey;
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
@@ -62,12 +85,14 @@ export function TransfersManager({ actorId }: { actorId: string }) {
       .then((result) => {
         if (live) {
           setData(result);
+          setSettledQuery(queryKey);
           setLoading(false);
           setError("");
         }
       })
       .catch((failure) => {
         if (live) {
+          setSettledQuery(queryKey);
           setLoading(false);
           setError(
             failure.name === "AbortError"
@@ -82,7 +107,7 @@ export function TransfersManager({ actorId }: { actorId: string }) {
       controller.abort();
       clearTimeout(timeout);
     };
-  }, [version, scope, offset, setError]);
+  }, [version, scope, offset, queryKey, setError]);
   return (
     <section data-transfers className="space-y-7 text-brand">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -139,8 +164,6 @@ export function TransfersManager({ actorId }: { actorId: string }) {
         onValueChange={(value) => {
           setTab(value);
           if (value !== "new") {
-            setScope(value);
-            setOffset(0);
             setLoading(true);
             setVersion((version) => version + 1);
           }
@@ -246,21 +269,36 @@ export function TransfersManager({ actorId }: { actorId: string }) {
                           {labels[row.state]}
                         </span>
                       </div>
-                      {row.allocations.map((a) => (
-                        <AllocationForm
-                          key={`${a.id}:${row.revision}`}
-                          allocation={a}
-                          transfer={row}
-                          branchId={data.branchId}
-                          locked={
-                            operation.locked ||
-                            draftPending ||
-                            loading ||
-                            !!error
-                          }
-                          submit={operation.submit}
-                        />
-                      ))}
+                      {row.allocations.map((a) => {
+                        const action =
+                          row.destinationBranchId === data.branchId
+                            ? "receive"
+                            : "resolve";
+                        const identity = `${data.branchId}:${row.id}:${row.revision}:${a.id}:${action}`;
+                        return (
+                          <DraftFields.Provider
+                            key={identity}
+                            value={drafts.fields(identity)}
+                          >
+                            <AllocationForm
+                              allocation={a}
+                              transfer={row}
+                              branchId={data.branchId}
+                              locked={
+                                operation.locked ||
+                                draftPending ||
+                                loading ||
+                                !!error
+                              }
+                              submit={(url, payload) =>
+                                operation.submit(url, payload, () =>
+                                  drafts.forget(identity),
+                                )
+                              }
+                            />
+                          </DraftFields.Provider>
+                        );
+                      })}
                       {row.state === "confirmed" &&
                         row.originBranchId === data.branchId && (
                           <div className="space-y-3 border-t pt-4">
@@ -378,9 +416,9 @@ function AllocationForm({
   const remaining = six(
     integer(a.quantity) - integer(a.received) - integer(a.resolved),
   );
-  const [amount, setAmount] = useState(""),
-    [reason, setReason] = useState(""),
-    [kind, setKind] = useState("loss"),
+  const [amount, setAmount] = useDraftField("amount", ""),
+    [reason, setReason] = useDraftField("reason", ""),
+    [kind, setKind] = useDraftField("kind", "loss"),
     [error, setError, errorAttempt] = useErrorFeedback();
   const receiving = t.destinationBranchId === branchId,
     unit = transferEntryUnit(a.baseUnit);
@@ -464,7 +502,7 @@ function AllocationForm({
                 <>
                   <label className={fieldClass}>
                     <FieldCaption required>Resolución</FieldCaption>
-                    <select
+                    <Select
                       required
                       className={selectClass}
                       value={kind}
@@ -472,7 +510,7 @@ function AllocationForm({
                     >
                       <option value="loss">Pérdida en tránsito</option>
                       <option value="return">Regreso a origen</option>
-                    </select>
+                    </Select>
                   </label>
                   <label className={fieldClass}>
                     <FieldCaption required>Motivo</FieldCaption>

@@ -12,12 +12,14 @@ import styles from "./production.module.css";
 export function PreparationPicker({
   initialRecipe = "",
   onChange,
+  onSelect,
   onReadyChange,
   disabled = false,
   refreshKey = 0,
 }: {
   initialRecipe?: string;
   onChange: (recipe: RecipeDetail | null) => void;
+  onSelect?: (id: string) => void;
   onReadyChange: (ready: boolean) => void;
   disabled?: boolean;
   refreshKey?: number;
@@ -40,7 +42,7 @@ export function PreparationPicker({
       () => {
         setLoading(true);
         getJson<RecipeList>(
-          `/api/recipes?kind=preparation&q=${encodeURIComponent(query)}&offset=0`,
+          `/api/recipes?kind=preparation&q=${encodeURIComponent(query)}&offset=0&sort=name&active=1`,
         )
           .then((result) => {
             if (live) setList(result);
@@ -121,6 +123,7 @@ export function PreparationPicker({
         onChange={(value) => {
           if (value === selectedId) return;
           onReadyChange(false);
+          onSelect?.(value);
           setSelectedId(value);
           setSelectedName(
             list.rows.find((row) => row.id === value)?.name ?? "",

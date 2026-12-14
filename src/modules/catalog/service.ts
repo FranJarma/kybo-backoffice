@@ -1,8 +1,9 @@
-import {
-  productFields,
-  checkProductCategory,
-  bindProductImage,
-} from "./product-fields";
+import { catalogOrderBy } from "./list-order-sql";
+import { catalogPageSize, type CatalogListOptions } from "./list-order";
+import { randomUUID } from "node:crypto";
+import { automaticCategoryAppearance } from "./category-appearance";
+import { bindCatalogImage } from "./image-binding";
+import { productFields, checkProductCategory } from "./product-fields";
 import {
   isOrderedEntity,
   lockCatalogOrder,
@@ -29,7 +30,6 @@ import {
   isNull,
   isNotNull,
   count,
-  asc,
   inArray,
   sql,
 } from "drizzle-orm";
@@ -47,6 +47,7 @@ import {
 import { parseInput, parseUpdate } from "./validation";
 import type { ProductSetup } from "./validation";
 import { applyProductSetup, lockProductSetup } from "../products/onboarding";
+import { itemSuppliers } from "@/db/sourcing-schema";
 import { recipes, recipeOptions, recipeLines } from "@/db/recipe-schema";
 import { productionOrders } from "@/db/production-order-schema";
 import { inventoryMovements } from "@/db/inventory-schema";
@@ -85,6 +86,36 @@ async function enrich(
   const result = rows.map(serialize);
   if (!result.length) return result;
   const ids = result.map((row) => row.id);
+  if (entity === "categories") {
+    const candidates = await db
+      .select({
+        id: products.id,
+        categoryId: products.categoryId,
+        imageAssetId: products.imageAssetId,
+      })
+      .from(products)
+      .where(
+        and(inArray(products.categoryId, ids), isNull(products.archivedAt)),
+      );
+    const groups = new Map<string, typeof candidates>();
+    for (const product of candidates) {
+      if (!product.categoryId) continue;
+      const group = groups.get(product.categoryId) ?? [];
+      group.push(product);
+      groups.set(product.categoryId, group);
+    }
+    return result.map((row) => {
+      const automatic = automaticCategoryAppearance(
+        row.id,
+        groups.get(row.id) ?? [],
+      );
+      return {
+        ...row,
+        automaticPhotoSrc: automatic.photoSrc ?? null,
+        automaticImageAssetId: automatic.imageAssetId,
+      };
+    });
+  }
   if (entity === "products") {
     const prices = await db
       .select()
@@ -178,6 +209,14 @@ async function writePrices(
 
 export function createCatalogService(db: AppDb) {
   return {
+    async getRecord(actor: Actor, entity: Entity, id: string) {
+      await requireCatalogRead(db, actor);
+      const table = tables[entity];
+      const [row] = await db.select().from(table).where(eq(table.id, id));
+      if (!row)
+        throw new AppError("NOT_FOUND", "No se encontró el registro.", 404);
+      return (await enrich(db, entity, [row]))[0];
+    },
     async listRecords(
       actor: Actor,
       entity: Entity,
@@ -186,6 +225,7 @@ export function createCatalogService(db: AppDb) {
       recipeUsableOnly = false,
       itemScope = "",
       itemClass = "",
+      options: CatalogListOptions = {},
     ): Promise<ListResult> {
       await requireCatalogRead(db, actor);
       const table = tables[entity];
@@ -193,7 +233,40 @@ export function createCatalogService(db: AppDb) {
         .trim()
         .slice(0, 160)
         .replace(/[\\%_]/g, "\\$&");
+      const offset = options.offset ?? 0;
       const condition = and(
+        entity === "items" &&
+          (itemScope === "stock" || itemScope === "purchase")
+          ? eq(items.stockTracked, true)
+          : undefined,
+        entity === "items" && itemScope === "purchase"
+          ? eq(items.purchasable, true)
+          : undefined,
+        entity === "payment-methods" && options.cashOnly
+          ? eq(paymentMethods.kind, "cash")
+          : undefined,
+        entity === "presentations" && options.itemId
+          ? eq(purchasePresentations.itemId, options.itemId)
+          : undefined,
+        entity === "presentations" && options.supplierId
+          ? eq(purchasePresentations.supplierId, options.supplierId)
+          : undefined,
+        entity === "suppliers" && options.unlinkedItemId
+          ? and(
+              sql`not exists (select 1 from ${itemSuppliers} where ${itemSuppliers.itemId} = ${options.unlinkedItemId} and ${itemSuppliers.supplierId} = ${suppliers.id})`,
+              sql`not exists (select 1 from ${purchasePresentations} where ${purchasePresentations.itemId} = ${options.unlinkedItemId} and ${purchasePresentations.supplierId} = ${suppliers.id})`,
+            )
+          : undefined,
+        entity === "products" && options.individualOnly
+          ? eq(products.kind, "individual")
+          : undefined,
+        entity === "items" && itemScope === "direct"
+          ? and(
+              eq(items.baseUnit, "unit"),
+              eq(items.stockTracked, true),
+              inArray(items.class, ["food", "beverage", "packaging", "other"]),
+            )
+          : undefined,
         entity === "items" &&
           (recipeUsableOnly ||
             itemScope === "ingredients" ||
@@ -215,16 +288,13 @@ export function createCatalogService(db: AppDb) {
         .select()
         .from(table)
         .where(condition)
-        .orderBy(
-          ...(entity === "products"
-            ? [asc(products.sortOrder)]
-            : entity === "categories"
-              ? [asc(productCategories.sortOrder)]
-              : []),
-          asc(table.name),
-          asc(table.id),
-        )
-        .limit(100);
+        .orderBy(...catalogOrderBy(entity, table, options))
+        .limit(catalogPageSize)
+        .offset(
+          Number.isSafeInteger(offset) && offset >= 0 && offset <= 1000000
+            ? offset
+            : 0,
+        );
       const [total] = await db
         .select({ value: count() })
         .from(table)
@@ -251,6 +321,14 @@ export function createCatalogService(db: AppDb) {
           values.sortOrder = await nextCatalogOrder(tx, entity);
         if (entity === "presentations") await checkReferences(tx, values);
         if (entity === "products") await checkProductCategory(tx, values);
+        if (
+          (entity === "products" || entity === "categories") &&
+          values.imageAssetId
+        ) {
+          const id = randomUUID();
+          await bindCatalogImage(tx, actor.id, entity, id, values);
+          values.id = id;
+        }
         // Validation above whitelists the fields for this table, including required name.
         const inserted =
           entity === "products"
@@ -261,7 +339,6 @@ export function createCatalogService(db: AppDb) {
           .values(inserted)
           .returning();
         if (entity === "products") {
-          await bindProductImage(tx, actor.id, row.id, values);
           await writePrices(
             tx,
             row.id,
@@ -436,8 +513,16 @@ export function createCatalogService(db: AppDb) {
               400,
             );
           await checkProductCategory(tx, values, before);
-          await bindProductImage(tx, actor.id, id, values, before);
         }
+        if ((entity === "products" || entity === "categories") && values)
+          await bindCatalogImage(
+            tx,
+            actor.id,
+            entity,
+            current.id,
+            values,
+            before,
+          );
         const fields = values
           ? entity === "products"
             ? productFields(values)

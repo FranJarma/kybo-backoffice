@@ -1,4 +1,9 @@
 "use client";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum, queryInteger, queryString } from "@/lib/query-state";
+import { queryFlag, queryDate } from "@/lib/workspace-query";
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useState } from "react";
 import {
   ListChecks,
@@ -22,11 +27,7 @@ import {
   OperationNotice,
 } from "@/components/sales/shared";
 import type { Actor } from "@/lib/access";
-import type {
-  PrepTask,
-  PrepDetail,
-  PrepStatus,
-} from "@/modules/preparation/types";
+import type { PrepTask, PrepDetail } from "@/modules/preparation/types";
 import { PrepCard } from "./card";
 import { usePreparationFeed } from "./use-feed";
 import { PreparationSettings } from "./settings";
@@ -60,23 +61,49 @@ const columns = [
 export function PreparationBoard({
   actorId,
   role,
-  initialSale,
 }: {
   actorId: string;
   role: Actor["role"];
-  initialSale?: string;
 }) {
-  const [mode, setMode] = useState<"board" | "settings" | "metrics">("board"),
-    [scope, setScope] = useState("active"),
-    [stationId, setStation] = useState(""),
-    [mine, setMine] = useState(false),
+  const [mode, setMode] = useQueryState(
+      "panel",
+      queryEnum<string>(
+        role === "staff" ? ["board"] : ["board", "settings", "metrics"],
+        "board",
+      ),
+    ),
+    [scope, setScope] = useQueryState(
+      "selectedTab",
+      queryEnum<string>(["active", "history"], "active"),
+      { resetKeys: ["offset"] },
+    ),
+    [stationId, setStation] = useQueryState("stationId", queryString(), {
+      resetKeys: ["offset"],
+    }),
+    [mine, setMine] = useQueryState("mine", queryFlag(), {
+      resetKeys: ["offset"],
+    }),
     [filtersOpen, setFiltersOpen] = useState(false),
-    [origin, setOrigin] = useState(""),
-    [date, setDate] = useState(today),
-    [saleId, setSaleId] = useState(initialSale ?? ""),
-    [offset, setOffset] = useState(0),
+    [origin, setOrigin] = useQueryState(
+      "origin",
+      queryEnum<string>(["", "counter", "table", "delivery"], ""),
+      { resetKeys: ["offset"] },
+    ),
+    [date, setDate] = useQueryState("date", queryDate(today()), {
+      resetKeys: ["offset"],
+    }),
+    [saleId, setSaleId] = useQueryState("sale", queryString(), {
+      resetKeys: ["offset"],
+    }),
+    [offset, setOffset] = useQueryState("offset", queryInteger(0, 1000000)),
     [refresh, setRefresh] = useState(0),
-    [mobile, setMobile] = useState<PrepStatus>("pending"),
+    [mobile, setMobile] = useQueryState(
+      "stage",
+      queryEnum(
+        columns.map((c) => c.status),
+        "pending",
+      ),
+    ),
     [detail, setDetail] = useState<string | null>(null),
     [notice, setNotice] = useState("");
   const params = new URLSearchParams({
@@ -153,10 +180,7 @@ export function PreparationBoard({
     setMode("board");
     setRefresh((v) => v + 1);
   }
-  if (mode === "settings" && manager)
-    return <PreparationSettings actorId={actorId} onClose={closePanel} />;
-  if (mode === "metrics" && manager)
-    return <PrepMetricsPanel onClose={closePanel} />;
+  const visited = useVisitedTabs(mode);
   const data = feed.data;
   const card = (t: PrepTask) => (
     <PrepCard
@@ -170,8 +194,8 @@ export function PreparationBoard({
       onDetail={setDetail}
     />
   );
-  return (
-    <div className="space-y-5">
+  const board = (
+    <div hidden={mode !== "board"} className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#fff0dd] text-accent">
@@ -284,7 +308,7 @@ export function PreparationBoard({
                 )}
                 onClick={() => {
                   setScope(value);
-                  setOffset(0);
+
                   setNotice("");
                 }}
               >
@@ -309,7 +333,6 @@ export function PreparationBoard({
               checked={mine}
               onChange={(e) => {
                 setMine(e.target.checked);
-                setOffset(0);
               }}
             />
             Solo mis tareas
@@ -330,18 +353,16 @@ export function PreparationBoard({
               checked={mine}
               onChange={(e) => {
                 setMine(e.target.checked);
-                setOffset(0);
               }}
             />
             Solo mis tareas
           </label>
           <Control label="Estación">
-            <select
+            <Select
               className={selectClass}
               value={stationId}
               onChange={(e) => {
                 setStation(e.target.value);
-                setOffset(0);
               }}
             >
               <option value="">Todas las estaciones</option>
@@ -354,22 +375,21 @@ export function PreparationBoard({
                     {s.archived ? " · archivada" : ""}
                   </option>
                 ))}
-            </select>
+            </Select>
           </Control>
           <Control label="Origen">
-            <select
+            <Select
               className={selectClass}
               value={origin}
               onChange={(e) => {
                 setOrigin(e.target.value);
-                setOffset(0);
               }}
             >
               <option value="">Todos los pedidos</option>
               <option value="counter">Mostrador</option>
               <option value="table">Mesas</option>
               <option value="delivery">Delivery</option>
-            </select>
+            </Select>
           </Control>
           {scope === "history" && (
             <Control label="Fecha comercial">
@@ -378,7 +398,6 @@ export function PreparationBoard({
                 value={date}
                 onChange={(e) => {
                   setDate(e.target.value);
-                  setOffset(0);
                 }}
               />
             </Control>
@@ -393,8 +412,6 @@ export function PreparationBoard({
               aria-label="Quitar filtro de venta"
               onClick={() => {
                 setSaleId("");
-                setOffset(0);
-                window.history.replaceState(null, "", "/kitchen");
               }}
             >
               <X size={14} />
@@ -536,5 +553,18 @@ export function PreparationBoard({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {manager && visited.has("settings") && (
+        <div hidden={mode !== "settings"}>
+          <PreparationSettings actorId={actorId} onClose={closePanel} />
+        </div>
+      )}
+      {manager && mode === "metrics" && (
+        <PrepMetricsPanel onClose={closePanel} />
+      )}
+      {board}
+    </>
   );
 }

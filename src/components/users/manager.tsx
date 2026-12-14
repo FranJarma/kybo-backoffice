@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Plus,
@@ -251,7 +252,7 @@ export function UsersManager({ initial }: { initial: UsersSnapshot }) {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <select
+          <Select
             aria-label="Estado de los usuarios"
             className="form-control w-auto"
             value={status}
@@ -260,7 +261,7 @@ export function UsersManager({ initial }: { initial: UsersSnapshot }) {
             <option value="all">Todos los usuarios</option>
             <option value="active">Activos</option>
             <option value="inactive">Desactivados</option>
-          </select>
+          </Select>
           <Button variant="outline" disabled={refreshing} onClick={refresh}>
             <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
             Actualizar
@@ -631,7 +632,7 @@ export function UsersManager({ initial }: { initial: UsersSnapshot }) {
                   <Label htmlFor="team-role" required={!ownAccount}>
                     Rol de la cuenta
                   </Label>
-                  <select
+                  <Select
                     id="team-role"
                     required={!ownAccount}
                     className="form-control mt-2"
@@ -653,7 +654,7 @@ export function UsersManager({ initial }: { initial: UsersSnapshot }) {
                         {name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <p className="mt-3 text-sm leading-relaxed text-muted">
                     {draft.role === "admin"
                       ? "Administra todo Kybo, incluido el equipo y todas las sucursales."
@@ -714,7 +715,7 @@ export function UsersManager({ initial }: { initial: UsersSnapshot }) {
                                     <FieldCaption required>
                                       Rol en la sucursal
                                     </FieldCaption>
-                                    <select
+                                    <Select
                                       aria-label={`Rol en ${branch.name}`}
                                       required
                                       className="form-control w-auto"
@@ -736,7 +737,7 @@ export function UsersManager({ initial }: { initial: UsersSnapshot }) {
                                     >
                                       <option value="staff">Personal</option>
                                       <option value="manager">Encargado</option>
-                                    </select>
+                                    </Select>
                                   </label>
                                 )}
                               </div>

@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { recipeSection } from "@/modules/catalog/item-classes";
 import { OptionGroupTabs } from "@/components/products/option-group-tabs";
 
@@ -293,7 +294,7 @@ function GroupEditor({
               </Button>
             </div>
             <Field label={`Tipo de opción ${i + 1}`} required>
-              <select
+              <Select
                 className="form-control"
                 aria-label={`Tipo de opción ${i + 1}`}
                 required
@@ -317,7 +318,7 @@ function GroupEditor({
               >
                 <option value="composition">Ingredientes</option>
                 <option value="instruction">Instrucción de preparación</option>
-              </select>
+              </Select>
             </Field>
             {o.kind === "composition" ? (
               <ComponentFields

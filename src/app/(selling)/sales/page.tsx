@@ -29,25 +29,17 @@ const barlow = localFont({
   variable: "--font-pos",
   display: "swap",
 });
-export default async function SalesPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const actor = await requireActor(),
-    query = await searchParams;
+export default async function SalesPage() {
+  const actor = await requireActor();
   return (
     <SalesManager
-      key={`${actor.branchId}:${query.table ?? ""}`}
+      key={actor.branchId}
       actorId={actor.id}
       branchId={actor.branchId!}
       role={actor.role}
       accountKind={actor.accountKind}
       fontClassName={`${barlow.variable} ${barlow.className}`}
-      initialAccount={
-        typeof query.account === "string" ? query.account : undefined
-      }
-      initialTable={typeof query.table === "string" ? query.table : undefined}
+      timeZone={actor.timeZone}
     />
   );
 }

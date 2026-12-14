@@ -301,6 +301,7 @@ function task(status: PrepTask["status"] = "preparing"): PrepTask {
 }
 function feed(row: PrepTask): PrepList {
   return {
+    capabilities: { deliver: true },
     rows: [row],
     total: 1,
     offset: 0,

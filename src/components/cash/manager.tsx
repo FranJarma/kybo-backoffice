@@ -1,4 +1,9 @@
 "use client";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
+import { queryFlag } from "@/lib/workspace-query";
+import { Select } from "@/components/ui/select";
 import {
   useCallback,
   useEffect,
@@ -98,7 +103,8 @@ export function CashManager({
   openingOnly?: boolean;
   onDismiss?: () => void;
 }) {
-  const [snapshot, setSnapshot] = useState<CashSnapshot>();
+  const [loadedSnapshot, setSnapshot] = useState<CashSnapshot>();
+  const [loadedSession, setLoadedSession] = useState<string | null>(null);
   const snapshotEpoch = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
@@ -107,10 +113,12 @@ export function CashManager({
       mounted.current = false;
     };
   }, []);
-  const [selectedId, setSelectedId] = useState<string | null>(null),
-    [generation, setGeneration] = useState(0);
-  const [view, setView] = useState<"day" | "history">("day"),
-    [onlyPending, setOnlyPending] = useState(false);
+  const { query, updateQuery } = useUrlQuery();
+  const requestedView = openingOnly
+    ? "day"
+    : queryEnum(["day", "history"], "day").parse(query.get("selectedTab"));
+  const onlyPending = queryFlag().parse(query.get("onlyPending"));
+  const [generation, setGeneration] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState({ text: "", key: 0 });
@@ -212,12 +220,12 @@ export function CashManager({
       snapshotEpoch.current++;
       setLoading(false);
       restoreCashDraft(result);
+      setLoadedSession(null);
       setSnapshot(result);
       setAction(null);
       setCloseOpen(false);
       setCloseStep(0);
-      setSelectedId(null);
-      setView("day");
+      if (!openingOnly) updateQuery({ sessionId: null, selectedTab: null });
       setError("");
       setNotice((previous) => ({
         text:
@@ -237,6 +245,13 @@ export function CashManager({
     branchId,
   );
   const busy = operation.busy || reviewUploads > 0;
+  const navigatingLocked = !!action || closeOpen || operation.locked || busy;
+  const view = useGuardedSelection(requestedView, navigatingLocked);
+  const selectedId = useGuardedSelection(
+    view === "history" ? query.get("sessionId") : null,
+    navigatingLocked,
+  );
+  const snapshot = loadedSession === selectedId ? loadedSnapshot : undefined;
   useEffect(() => {
     if (action !== "open") {
       openingFocusPending.current = false;
@@ -255,6 +270,7 @@ export function CashManager({
       .then((data) => {
         if (!controller.signal.aborted && epoch === snapshotEpoch.current) {
           restoreCashDraft(data);
+          setLoadedSession(selectedId);
           setSnapshot(data);
           setError("");
           if (openingOnly) {
@@ -286,7 +302,7 @@ export function CashManager({
     snapshotEpoch.current++;
     setLoading(true);
     setError("");
-    setSelectedId(id);
+    updateQuery({ sessionId: id });
   }
   function run(command: CashCommand) {
     if (operation.locked || reviewUploads > 0) return;
@@ -314,6 +330,7 @@ export function CashManager({
             if (controller.signal.aborted || epoch !== snapshotEpoch.current)
               return;
             restoreCashDraft(refreshed);
+            setLoadedSession(selectedId);
             setSnapshot(refreshed);
             const command = lastCommand.current;
             if (
@@ -559,8 +576,7 @@ export function CashManager({
               value={view}
               onValueChange={(value) => {
                 if (busy || (value !== "day" && value !== "history")) return;
-                setView(value);
-                if (value === "day") selectSession(null);
+                updateQuery({ selectedTab: value === "day" ? null : value });
               }}
             >
               <Tabs.List className="cash-tabs" aria-label="Vistas de caja">
@@ -592,7 +608,11 @@ export function CashManager({
                           type="checkbox"
                           checked={onlyPending}
                           onChange={(event) =>
-                            setOnlyPending(event.target.checked)
+                            updateQuery({
+                              onlyPending: queryFlag().serialize(
+                                event.target.checked,
+                              ),
+                            })
                           }
                         />
                         Solo pendientes de revisión
@@ -1169,7 +1189,7 @@ export function CashManager({
                   </label>
                   <label className="cash-field">
                     <FieldCaption required>Categoría</FieldCaption>
-                    <select
+                    <Select
                       required
                       value={actionDraft.category}
                       disabled={busy}
@@ -1186,7 +1206,7 @@ export function CashManager({
                           {label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                   {capabilities?.externalExpense ? (
                     <fieldset className="cash-source">

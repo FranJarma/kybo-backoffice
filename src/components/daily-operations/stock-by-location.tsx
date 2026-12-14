@@ -1,5 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryInteger } from "@/lib/query-state";
+import { queryFlag } from "@/lib/workspace-query";
+
 import Link from "next/link";
 import { Truck } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -38,9 +42,11 @@ export function StockByLocation({
   locationId: string;
   canManage?: boolean;
 }) {
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(0);
-  const [onlyNeeds, setOnlyNeeds] = useState(false);
+  const [search, setSearch, flushSearch] = useQuerySearch("q", "stockPage");
+  const [page, setPage] = useQueryState("stockPage", queryInteger(0, 1000000));
+  const [onlyNeeds, setOnlyNeeds] = useQueryState("onlyNeeds", queryFlag(), {
+    resetKeys: ["stockPage"],
+  });
   const summaries = summarizeStockByItem(rows, locationId);
   const filtered = summaries.filter(
     (row) =>
@@ -81,9 +87,9 @@ export function StockByLocation({
             aria-label="Buscar insumo"
             placeholder="Nombre del insumo…"
             value={search}
+            onBlur={flushSearch}
             onChange={(event) => {
               setSearch(event.target.value);
-              setPage(0);
             }}
             className="min-h-12 bg-white"
           />
@@ -96,7 +102,6 @@ export function StockByLocation({
               checked={onlyNeeds}
               onChange={(event) => {
                 setOnlyNeeds(event.target.checked);
-                setPage(0);
               }}
               className="size-4 accent-blue"
             />

@@ -1,4 +1,7 @@
 "use client";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryFlag } from "@/lib/workspace-query";
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Plus, Truck } from "lucide-react";
@@ -55,7 +58,10 @@ export function ItemSuppliersTab({
   const [leadTime, setLeadTime] = useState("");
   const [minimum, setMinimum] = useState("1");
   const [notice, setNotice] = useState("");
-  const [showRemoved, setShowRemoved] = useState(false);
+  const [showRemoved, setShowRemoved] = useQueryState(
+    "showRemoved",
+    queryFlag(),
+  );
   const [changingPresentation, setChangingPresentation] = useState(false);
   const formId = useId();
   const url = `/api/items/${itemId}/suppliers`;
@@ -413,6 +419,7 @@ export function ItemSuppliersTab({
                   label="Proveedor"
                   value={supplierId}
                   onChange={setSupplierId}
+                  references={{ unlinkedItemId: itemId }}
                   filter={(r) => !data?.suppliers.some((s) => s.id === r.id)}
                   required
                 />
@@ -466,7 +473,7 @@ export function ItemSuppliersTab({
                 )}
                 <label className="space-y-2 text-sm font-medium text-brand">
                   <FieldCaption required>Unidad del contenido</FieldCaption>
-                  <select
+                  <Select
                     required
                     className="form-control"
                     value={unit}
@@ -479,7 +486,7 @@ export function ItemSuppliersTab({
                           {u.label}
                         </option>
                       ))}
-                  </select>
+                  </Select>
                 </label>
                 <p
                   aria-live="polite"

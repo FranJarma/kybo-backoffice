@@ -1,3 +1,4 @@
+import { loopbackBrowserArgs } from "./helpers/loopback-browser";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "node:http";
@@ -80,9 +81,13 @@ it.skipIf(!process.env.E2E_BROWSER_PATH)(
     try {
       browser = await chromium.launch({
         executablePath: process.env.E2E_BROWSER_PATH,
-        args: ["--no-sandbox", "--disable-dev-shm-usage"],
+        args: [
+          ...loopbackBrowserArgs,
+          "--no-sandbox",
+          "--disable-dev-shm-usage",
+        ],
       });
-      const context = await browser.newContext();
+      const context = await browser.newContext({ serviceWorkers: "block" });
       await context.addCookies([
         { name: "session", value: "owner", url: baseURL },
       ]);
@@ -123,7 +128,7 @@ it.skipIf(!process.env.E2E_BROWSER_PATH)(
         `/api/media/${firstId}?size=thumbnail`,
       );
       expect(status).toBe(401);
-      const anonymous = await browser.newContext();
+      const anonymous = await browser.newContext({ serviceWorkers: "block" });
       const anonymousPage = await anonymous.newPage();
       const denied = anonymousPage.waitForResponse((response) =>
         response.url().includes(`/api/media/${firstId}`),

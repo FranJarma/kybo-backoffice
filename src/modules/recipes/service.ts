@@ -1,3 +1,5 @@
+import { parseListOrder, recipeSortKeys } from "@/lib/list-order";
+import { nameOrderKeySql } from "@/db/name-order";
 import { consumptionQuantity } from "./waste";
 import {
   requireCatalogManagement,
@@ -743,6 +745,9 @@ export function createRecipeService(db: AppDb) {
       kind?: RecipeKind,
       search = "",
       offset = 0,
+      sortKey = "name",
+      sortDirection = "asc",
+      activeOnly = false,
     ): Promise<RecipeList> {
       await requireCatalogRead(db, actor);
       const branchId = await recipeCostBranch(db, actor);
@@ -750,11 +755,29 @@ export function createRecipeService(db: AppDb) {
         invalid("Tipo de receta inválido.");
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000)
         invalid("Página inválida.");
+      const { sort, direction } = parseListOrder(
+        recipeSortKeys(kind),
+        sortKey,
+        sortDirection,
+      );
+      const counterPrice = sql<
+        string | null
+      >`case when ${products.vatRate} is null then null else ${productPrices.amount} end`;
+      const sortColumn =
+        sort === "priceCounter"
+          ? counterPrice
+          : sort === "yieldQuantity"
+            ? recipeVersions.yieldQuantity
+            : nameOrderKeySql(recipeVersions.outputName);
       const term = `%${search
         .trim()
         .slice(0, 160)
         .replace(/[\\%_]/g, "\\$&")}%`;
       const where = and(
+        activeOnly
+          ? sql`(exists (select 1 from ${items} where ${items.id} = ${recipes.outputItemId} and ${items.archivedAt} is null)
+            or exists (select 1 from ${products} where ${products.id} = ${recipes.productId} and ${products.archivedAt} is null))`
+          : undefined,
         kind ? eq(recipes.kind, kind) : undefined,
         sql`${recipeVersions.outputName} ilike ${term}`,
       );
@@ -766,9 +789,7 @@ export function createRecipeService(db: AppDb) {
               version: recipeVersions,
               productArchived: products.archivedAt,
               itemArchived: items.archivedAt,
-              priceCounter: sql<
-                string | null
-              >`case when ${products.vatRate} is null then null else ${productPrices.amount} end`,
+              priceCounter: counterPrice,
             })
             .from(recipes)
             .innerJoin(
@@ -788,7 +809,10 @@ export function createRecipeService(db: AppDb) {
             )
             .leftJoin(items, eq(items.id, recipes.outputItemId))
             .where(where)
-            .orderBy(asc(recipeVersions.outputName), asc(recipes.id))
+            .orderBy(
+              sql`${direction === "desc" ? desc(sortColumn) : asc(sortColumn)} nulls last`,
+              recipes.id,
+            )
             .limit(100)
             .offset(offset);
           const [total] = await tx

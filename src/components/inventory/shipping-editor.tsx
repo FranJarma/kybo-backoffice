@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { allocateShipping } from "@/modules/inventory/shipping";
 import {
   cents,
@@ -122,7 +123,7 @@ export function ShippingEditor({
             <>
               <label className="text-sm font-medium">
                 <FieldCaption required>Quién cobra el envío</FieldCaption>
-                <select
+                <Select
                   required
                   className="form-control mt-2"
                   value={draft.recipient}
@@ -137,7 +138,7 @@ export function ShippingEditor({
                   <option value="carrier">
                     Otro proveedor / transportista
                   </option>
-                </select>
+                </Select>
               </label>
               {draft.recipient === "carrier" && (
                 <SearchSelect
@@ -156,7 +157,7 @@ export function ShippingEditor({
               )}
               <label className="text-sm font-medium">
                 <FieldCaption required>Reparto del envío</FieldCaption>
-                <select
+                <Select
                   required
                   className="form-control mt-2"
                   value={draft.allocation}
@@ -175,7 +176,7 @@ export function ShippingEditor({
                     Automático por valor de mercadería
                   </option>
                   <option value="manual">Asignación manual por artículo</option>
-                </select>
+                </Select>
               </label>
             </>
           )}

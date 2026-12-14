@@ -37,7 +37,7 @@ export async function resolveOperationalContext(
     }
   }
   // Missing or stale browser preferences resolve to a server-authorized default.
-  const assigned = await listAccessibleBranches(db, actor);
+  const assigned = await listAccessibleBranches(db, actor, "default");
   const branch = assigned[0];
   if (!branch) {
     if (actor.role === "admin")

@@ -15,6 +15,12 @@ test.beforeAll(async () => {
     bundle: true,
     platform: "browser",
     jsx: "automatic",
+    alias: {
+      "next/image":
+        require.resolve("next/dist/esm/shared/lib/image-external.js"),
+      "next/dist/shared/lib/image-loader":
+        require.resolve("next/dist/esm/shared/lib/image-loader.js"),
+    },
     define: {
       "process.env.NODE_ENV": '"production"',
       "process.env": '{"NODE_ENV":"production"}',
@@ -39,6 +45,7 @@ async function mount(
     holdWrite?: boolean;
     tiny?: boolean;
     productList?: boolean;
+    sortFixture?: boolean;
   } = {},
 ) {
   const gate = Promise.withResolvers<void>();
@@ -237,26 +244,52 @@ async function mount(
             }
           : {
               json: {
-                rows: items.filter((i) =>
-                  i.name
-                    .toLowerCase()
-                    .includes((url.searchParams.get("q") ?? "").toLowerCase()),
-                ),
+                rows: items
+                  .filter((i) =>
+                    i.name
+                      .toLowerCase()
+                      .includes(
+                        (url.searchParams.get("q") ?? "").toLowerCase(),
+                      ),
+                  )
+                  .sort(
+                    (a, b) =>
+                      a.name.localeCompare(b.name, "es") *
+                      (url.searchParams.get("direction") === "desc" ? -1 : 1),
+                  ),
                 total: items.length,
               },
             },
       );
-    if (path === "/api/catalog/products")
+    if (path === "/api/catalog/products") {
+      const all = options.sortFixture
+        ? [
+            ...products,
+            ...Array.from({ length: 100 }, (_, i) => ({
+              ...products[0],
+              id: `extra-product-${i}`,
+              name: `Alimento ${i}`,
+            })),
+          ]
+        : products;
+      const sorted =
+        options.sortFixture && url.searchParams.get("sort") !== "manual"
+          ? [...all].sort(
+              (a, b) =>
+                a.name.localeCompare(b.name, "es") *
+                (url.searchParams.get("direction") === "desc" ? -1 : 1),
+            )
+          : all;
+      const offset = Number(url.searchParams.get("offset"));
       return r.fulfill({
         json: {
-          rows: products.map((product) => ({
-            ...product,
-            revision: 1,
-            archivedAt: null,
-          })),
-          total: products.length,
+          rows: sorted
+            .slice(offset, offset + 100)
+            .map((product) => ({ ...product, revision: 1, archivedAt: null })),
+          total: all.length,
         },
       });
+    }
     if (path === "/api/products/setup")
       return r.fulfill({
         json: {
@@ -280,7 +313,9 @@ async function mount(
       });
     return r.fulfill({ json: { rows: [], total: 0 } });
   });
-  await page.goto(`/__catalog-inventory?mode=${mode}`);
+  await page.goto(
+    `/__catalog-inventory?mode=${mode}${options.sortFixture ? "&offset=100#lista" : ""}`,
+  );
   await page.addScriptTag({ path: ".next-e2e/catalog-inventory-ui.js" });
   return control;
 }
@@ -601,3 +636,243 @@ for (const width of [390, 768, 1440])
       fullPage: true,
     });
   });
+
+test("category photo uploads stay in the draft until save and reset restores the automatic image", async ({
+  page,
+  baseURL,
+}) => {
+  const category = {
+    id: "a9061904-83c0-40e2-8dbb-ee79e91981bd",
+    name: "Gaseosas",
+    revision: 1,
+    archivedAt: null,
+    imageAssetId: null as string | null,
+    automaticPhotoSrc: "/images/pos-products/mirinda.webp",
+  };
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const writes: unknown[] = [];
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  await page.route("**/*", async (route) => {
+    const request = route.request(),
+      url = new URL(request.url());
+    if (url.origin !== baseURL) return route.abort();
+    if (url.pathname === "/__category-photo")
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<html lang="es"><head><style>${css}</style></head><body></body></html>`,
+      });
+    if (
+      url.pathname === "/api/catalog/categories" &&
+      request.method() === "GET"
+    )
+      return route.fulfill({ json: { rows: [category], total: 1 } });
+    if (
+      url.pathname === `/api/catalog/categories/${category.id}` &&
+      request.method() === "PATCH"
+    ) {
+      const body = request.postDataJSON();
+      writes.push(body);
+      category.imageAssetId = body.imageAssetId || null;
+      category.revision++;
+      return route.fulfill({ json: { row: category } });
+    }
+    if (url.pathname === "/api/media" && request.method() === "POST")
+      return route.fulfill({ json: { id: ham } });
+    if (url.pathname === `/api/media/${ham}`)
+      return route.fulfill({ contentType: "image/png", body: image });
+    if (
+      (url.pathname === "/_next/image" &&
+        url.searchParams.get("url") === category.automaticPhotoSrc) ||
+      url.pathname === category.automaticPhotoSrc
+    )
+      return route.fulfill({
+        contentType: "image/webp",
+        path: "public/images/pos-products/mirinda.webp",
+      });
+    return route.abort();
+  });
+  await page.goto("/__category-photo?mode=categories");
+  await page.addScriptTag({ path: ".next-e2e/catalog-inventory-ui.js" });
+  const edit = page
+    .getByRole("button", { name: "Editar", exact: true })
+    .first();
+  const open = () => edit.click();
+  const dialog = page.getByRole("dialog");
+  const preview = dialog.getByRole("img", {
+    name: "Vista previa de la categoría",
+  });
+  const thumbnail = page
+    .locator(`[data-catalog-row="${category.id}"]:visible img`)
+    .first();
+  const upload = () =>
+    dialog.locator('input[type="file"]').setInputFiles({
+      name: "prueba.png",
+      mimeType: "image/png",
+      buffer: image,
+    });
+  await expect(thumbnail).toHaveAttribute("src", /mirinda/);
+  await open();
+  await expect(preview).toHaveAttribute("src", /mirinda/);
+  await upload();
+  await expect(preview).toHaveAttribute(
+    "src",
+    `/api/media/${ham}?size=preview`,
+  );
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  expect(writes).toEqual([]);
+  await expect(thumbnail).toHaveAttribute("src", /mirinda/);
+  await open();
+  await upload();
+  await expect(preview).toHaveAttribute(
+    "src",
+    `/api/media/${ham}?size=preview`,
+  );
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(thumbnail).toHaveAttribute(
+    "src",
+    `/api/media/${ham}?size=thumbnail`,
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(thumbnail).toHaveAttribute(
+    "src",
+    `/api/media/${ham}?size=thumbnail`,
+  );
+  await open();
+  await dialog.getByRole("button", { name: "Usar foto automática" }).click();
+  await expect(preview).toHaveAttribute("src", /mirinda/);
+  await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(thumbnail).toHaveAttribute("src", /mirinda/);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([
+    { name: category.name, revision: 1, imageAssetId: ham },
+    { name: category.name, revision: 2, imageAssetId: null },
+  ]);
+});
+
+test("native options pin sentinels, order optgroups and keep native selection", async ({
+  page,
+}) => {
+  await mount(page, "select");
+  const select = page.getByRole("combobox", { name: "Directorio" });
+  await expect(select.locator("option")).toHaveText([
+    "Elegí una opción",
+    "Todas",
+    "Ninguna",
+    "Nube",
+    "Ñandú",
+    "Álamo",
+    "Zeta",
+  ]);
+  await expect(select).toHaveValue("nube");
+  await expect(select.locator('option[value="a"]')).toBeDisabled();
+  await select.selectOption("z");
+  expect(
+    await select.evaluate((el) =>
+      new FormData((el as HTMLSelectElement).form!).get("station"),
+    ),
+  ).toBe("z");
+  await expect(page.getByLabel("Cantidad").locator("option")).toHaveText([
+    "2",
+    "10",
+  ]);
+});
+test("local and remote comboboxes use the same labels and preserve the selected ID", async ({
+  page,
+}) => {
+  await mount(page, "select");
+  for (const mode of ["local", "remote"]) {
+    const input = page.getByRole("combobox", { name: mode });
+    await input.click();
+    if (mode === "remote") await input.fill("provider-specific match");
+    const list = page.getByRole("listbox", { name: mode });
+    await expect(list.getByRole("option")).toHaveText([
+      "Nube",
+      "Ñandú",
+      "Óleo",
+    ]);
+    await expect(list.getByRole("option", { selected: true })).toHaveText(
+      "Ñandú",
+    );
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect(input).toHaveValue("Nube");
+  }
+});
+test("catalog sorting restores desktop and mobile order and gates manual handles", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const writes = await mount(page, "products", {
+    productList: true,
+    sortFixture: true,
+  });
+  const header = page.getByRole("columnheader", {
+    name: "Producto",
+    exact: true,
+  });
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(page.locator("tbody tr").first()).toContainText(
+    "Combo Superpancho",
+  );
+  await expect(page.locator("[data-reorder-id]")).toHaveCount(0);
+  await header.getByRole("button").click();
+  await expect(header).toHaveAttribute("aria-sort", "descending");
+  await expect(page.locator("tbody tr").first()).toContainText("Kybo Tea");
+  expect(new URL(page.url()).searchParams.has("offset")).toBe(false);
+  expect(new URL(page.url()).hash).toBe("#lista");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const select = page.getByLabel("Ordenar por");
+  await select.selectOption("manual");
+  await expect(
+    page.getByRole("button", { name: /Reordenar/ }).first(),
+  ).toBeEnabled();
+  await page.reload();
+  await page.addScriptTag({ path: ".next-e2e/catalog-inventory-ui.js" });
+  await expect(select).toHaveValue("manual");
+  await expect(
+    page.getByRole("button", { name: /Reordenar/ }).first(),
+  ).toBeEnabled();
+  await page.goBack();
+  await expect(select).toHaveValue("name");
+  await expect(page.locator("[data-reorder-id]")).toHaveCount(0);
+  await page.goForward();
+  await expect(select).toHaveValue("manual");
+  await expect(
+    page.getByRole("button", { name: /Reordenar/ }).first(),
+  ).toBeEnabled();
+  expect(new URL(page.url()).hash).toBe("#lista");
+  expect(writes.posts).toHaveLength(0);
+});
+
+test("failed sort hides rows from the previous query until retry succeeds", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fixture = await mount(page, "items");
+  const header = page.getByRole("columnheader", {
+    name: "Artículo",
+    exact: true,
+  });
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(page.locator("tbody tr").first()).toContainText("Jamón");
+  fixture.failRead = true;
+  await header.getByRole("button").click();
+  await expect(
+    page.getByText(/Actualizá la lista para volver a consultar/),
+  ).toBeVisible();
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await expect(
+    page.getByText("Reintentá la consulta para ver los registros.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  fixture.failRead = false;
+  await page.getByRole("button", { name: "Actualizar lista" }).click();
+  await expect(header).toHaveAttribute("aria-sort", "descending");
+  await expect(page.locator("tbody tr").first()).toContainText("Leche");
+  expect(fixture.posts).toHaveLength(0);
+});

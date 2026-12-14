@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { PreparationInstructions } from "./instructions";
@@ -217,7 +218,7 @@ export function PrepDetailDialog({
               >
                 <h3 className="text-sm font-bold">Transferir preparación</h3>
                 <Control label="Nuevo responsable" required>
-                  <select
+                  <Select
                     required
                     className={selectClass}
                     value={person}
@@ -232,7 +233,7 @@ export function PrepDetailDialog({
                           {p.name}
                         </option>
                       ))}
-                  </select>
+                  </Select>
                 </Control>
                 <Control label="Motivo de transferencia" required>
                   <Input

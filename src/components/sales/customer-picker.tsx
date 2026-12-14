@@ -44,7 +44,7 @@ export function CustomerPicker({
       () => {
         setLoading(true);
         getJson<SaleLookup>(
-          `/api/sales/lookup?kind=customers&q=${encodeURIComponent(query)}`,
+          `/api/sales/lookup?kind=customers&sort=name&q=${encodeURIComponent(query)}`,
         )
           .then((result) => {
             if (live) {

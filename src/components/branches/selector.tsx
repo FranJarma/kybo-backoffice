@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { useState } from "react";
@@ -70,7 +71,7 @@ export function BranchSelector({
           <label className="sr-only" htmlFor="active-branch">
             Sucursal
           </label>
-          <select
+          <Select
             id="active-branch"
             className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
             value={rows.some((row) => row.id === selected) ? selected : ""}
@@ -87,7 +88,7 @@ export function BranchSelector({
                 {row.name}
               </option>
             ))}
-          </select>
+          </Select>
         </>
       ) : null}
       {error && (

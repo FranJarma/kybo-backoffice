@@ -1,4 +1,5 @@
 "use client";
+import type { ReferenceFilters } from "@/modules/catalog/list-order";
 import {
   canDiscardRejectedOperation,
   discardRejectedOperation,
@@ -181,6 +182,12 @@ export function useOperation<T>(
 ) {
   const branchId = explicitBranchId ?? currentBranchId();
   const activeAttempt = useRef<symbol | null>(null);
+  // A form may attach local cleanup to one accepted command. Uncertain attempts
+  // retain the original payload in memory, including across retries.
+  const completion = useRef<{
+    payload: T;
+    run: (result: unknown) => void;
+  } | null>(null);
   const storageKey = `kybo:pending:${actorId}:${branchId}:${kind}`;
   const [snapshot, setSnapshot] = useState<{
     storageKey: string;
@@ -193,6 +200,8 @@ export function useOperation<T>(
   // Advance both identities together, before a future render can expose its actions.
   const setPending = useCallback(
     (pending: Pending<T> | null) => {
+      if (!pending || completion.current?.payload !== pending.payload)
+        completion.current = null;
       const next = { storageKey, pending };
       currentSnapshot.current = next;
       setSnapshot(next);
@@ -241,6 +250,7 @@ export function useOperation<T>(
       clearTimeout(timer);
       currentSnapshot.current = null;
       activeAttempt.current = null;
+      completion.current = null;
     };
   }, [storageKey, kind, setError, setPending]);
   const send = useCallback(
@@ -389,11 +399,14 @@ export function useOperation<T>(
         );
         return;
       }
+      const committed = completion.current;
       setPending(null);
       setUncertain(false);
       setStatus(null);
       setErrorCode(null);
       onSuccess(result, operation);
+      if (committed && committed.payload === operation.payload)
+        committed.run(result);
     },
     [
       kind,
@@ -413,7 +426,11 @@ export function useOperation<T>(
       setBusy(false);
     });
   };
-  const submit = (url: string, payload: T) => {
+  const submit = (
+    url: string,
+    payload: T,
+    onCommitted?: (result: unknown) => void,
+  ) => {
     if (
       !ready ||
       currentSnapshot.current !== snapshot ||
@@ -435,6 +452,7 @@ export function useOperation<T>(
       activeAttempt.current = null;
       return false;
     }
+    completion.current = onCommitted ? { payload, run: onCommitted } : null;
     setPending(operation);
     dispatch(operation, attempt);
     return true;
@@ -505,6 +523,7 @@ export function useOperation<T>(
 export function SearchSelect({
   entity,
   itemScope = "",
+  references,
   label,
   value,
   onChange,
@@ -516,7 +535,8 @@ export function SearchSelect({
   initial,
 }: {
   entity: Entity;
-  itemScope?: "" | "ingredients" | "recipe";
+  itemScope?: "" | "ingredients" | "recipe" | "stock" | "purchase";
+  references?: ReferenceFilters;
   label: string;
   value: string;
   onChange: (id: string, row?: CatalogRow) => void;
@@ -527,6 +547,14 @@ export function SearchSelect({
   optional?: boolean;
   initial?: CatalogRow;
 }) {
+  const referenceQuery = new URLSearchParams();
+  if (references?.itemId) referenceQuery.set("itemId", references.itemId);
+  if (references?.supplierId)
+    referenceQuery.set("supplierId", references.supplierId);
+  if (references?.unlinkedItemId)
+    referenceQuery.set("unlinkedItemId", references.unlinkedItemId);
+  if (references?.cashOnly) referenceQuery.set("cashOnly", "1");
+  const referenceParams = referenceQuery.toString();
   const selectId = useId();
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<CatalogRow[]>([]);
@@ -541,7 +569,7 @@ export function SearchSelect({
       () => {
         setLoading(true);
         getJson<ListResult>(
-          `/api/catalog/${entity}?archived=0&itemScope=${itemScope}&q=${encodeURIComponent(search)}`,
+          `/api/catalog/${entity}?sort=name&archived=0&itemScope=${itemScope}&q=${encodeURIComponent(search)}${referenceParams ? "&" + referenceParams : ""}`,
         )
           .then((data) => {
             if (live) {
@@ -563,7 +591,7 @@ export function SearchSelect({
       live = false;
       clearTimeout(timer);
     };
-  }, [entity, search, label, itemScope, setError]);
+  }, [entity, search, label, itemScope, referenceParams, setError]);
   const options = [
     ...(initial?.id === value ? [initial] : []),
     ...(cached && cached.id !== initial?.id ? [cached] : []),

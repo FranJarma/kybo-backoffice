@@ -65,3 +65,38 @@ describe("POS category identities", () => {
     expect(renamed.photoSrc).toBeUndefined();
   });
 });
+
+it("a saved category image wins over the representative cutout and reset restores the cutout and color", () => {
+  const category = { id: "tea", name: "Tea" };
+  const rows = [
+    {
+      categoryId: "tea",
+      id: "4690a82f-c39d-4b89-9f0b-b386c727d8f9",
+      name: "Representative",
+    },
+  ];
+  const model = (imageAssetId: string | null) =>
+    categoryCardModels({
+      categories: [{ ...category, imageAssetId }],
+      rows,
+      total: 1,
+    })[0];
+  expect(model("custom")).toMatchObject({
+    color: "#BC7D3F",
+    imageAssetId: "custom",
+  });
+  expect(model("custom").photoSrc).toBeUndefined();
+  expect(model(null).photoSrc).toBe("/images/pos-products/kybo-tea.webp");
+});
+it("keeps the Mirinda fallback with the Gaseosas identity after rename, even without loaded products", () => {
+  const [soda, other] = categoryCardModels({
+    categories: [
+      { id: "a9061904-83c0-40e2-8dbb-ee79e91981bd", name: "Renamed" },
+      { id: "other", name: "Gaseosas" },
+    ],
+    rows: [],
+    total: 0,
+  });
+  expect(soda.photoSrc).toBe("/images/pos-products/mirinda.webp");
+  expect(other.photoSrc).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { loopbackBrowserArgs } from "./helpers/loopback-browser";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -106,9 +107,10 @@ async function harness(
   const sessionBrowser = await chromium.launch({
     executablePath: chrome,
     headless: true,
+    args: loopbackBrowserArgs,
   });
   browser = sessionBrowser;
-  const context = await sessionBrowser.newContext();
+  const context = await sessionBrowser.newContext({ serviceWorkers: "block" });
   // Every browser request stays on this disposable local HTTP server.
   await context.route("**/*", (route) => {
     if (new URL(route.request().url()).hostname === "127.0.0.1")

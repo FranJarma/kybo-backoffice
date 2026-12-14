@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { ShieldCheck, KeyRound, Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -237,7 +238,7 @@ function RequestManual({
           disabled={busy}
         />
         <Field required label="Marca a registrar">
-          <select
+          <Select
             value={kind}
             onChange={(e) => setKind(e.target.value as typeof kind)}
           >
@@ -246,7 +247,7 @@ function RequestManual({
                 {name}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field
           required

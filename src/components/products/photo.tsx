@@ -45,11 +45,17 @@ export function PhotoEditor({
   onChange,
   onBusy,
   disabled,
+  category,
+  automaticPhotoSrc,
+  automaticImageAssetId,
 }: {
   value: string | null;
   onChange: (id: string | null) => void;
   onBusy: (busy: boolean) => void;
   disabled: boolean;
+  category?: boolean;
+  automaticPhotoSrc?: string | null;
+  automaticImageAssetId?: string | null;
 }) {
   const [error, setError, errorAttempt] = useErrorFeedback();
   return (
@@ -57,12 +63,19 @@ export function PhotoEditor({
       className="space-y-5 rounded-xl border border-line p-5 sm:p-6"
       disabled={disabled}
     >
-      <legend className="px-2 font-semibold text-brand">Foto principal</legend>
+      <legend className="px-2 font-semibold text-brand">
+        {category ? "Foto de la categoría" : "Foto principal"}
+      </legend>
       <div className="flex flex-col items-start gap-6 sm:flex-row sm:items-center">
         <div className="w-28 shrink-0 sm:w-32">
           <ProductPhoto
-            id={value}
-            name="Vista previa del producto"
+            id={value ?? automaticImageAssetId}
+            src={value ? undefined : automaticPhotoSrc}
+            name={
+              category
+                ? "Vista previa de la categoría"
+                : "Vista previa del producto"
+            }
             variant="preview"
           />
         </div>
@@ -123,7 +136,7 @@ export function PhotoEditor({
               size="sm"
               onClick={() => onChange(null)}
             >
-              Quitar foto
+              {category ? "Usar foto automática" : "Quitar foto"}
             </Button>
           )}
         </div>

@@ -288,7 +288,9 @@ test("automatic locators follow availability during payment and manual choices r
 test("changing a locator refreshes the order heading after confirmation", async ({
   page,
 }) => {
-  await page.goto("/__pickup-fixture#detail");
+  await page.goto(
+    "/__pickup-fixture?account=22222222-2222-4222-8222-222222222222#detail",
+  );
   await page.addScriptTag({ path: ".next/pickup-ui.js" });
   await expect(
     page.getByRole("heading", {

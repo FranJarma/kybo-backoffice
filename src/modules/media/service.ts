@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull, isNotNull, lt, or } from "drizzle-orm";
 import { mediaAssets } from "@/db/media-schema";
-import { products } from "@/db/business-schema";
+import { hasPhotoReference } from "./photo-reference";
+import { productCategories, products } from "@/db/business-schema";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
 import { requireCatalogManagement } from "@/modules/branches/context";
@@ -55,11 +56,19 @@ export async function readPhoto(
     .select({ storageKey: mediaAssets.storageKey })
     .from(mediaAssets)
     .leftJoin(products, eq(products.imageAssetId, mediaAssets.id))
+    .leftJoin(
+      productCategories,
+      eq(productCategories.imageAssetId, mediaAssets.id),
+    )
     .where(
       and(
         eq(mediaAssets.id, id),
         isNull(mediaAssets.deletingAt),
-        or(eq(mediaAssets.creatorId, actor.id), isNotNull(products.id)),
+        or(
+          eq(mediaAssets.creatorId, actor.id),
+          isNotNull(products.id),
+          isNotNull(productCategories.id),
+        ),
       ),
     )
     .limit(1);
@@ -89,6 +98,7 @@ export async function cleanPhotos(
       or(
         and(
           isNull(mediaAssets.claimedProductId),
+          isNull(mediaAssets.claimedCategoryId),
           lt(mediaAssets.createdAt, cutoff),
         ),
         lt(mediaAssets.detachedAt, cutoff),
@@ -104,16 +114,11 @@ export async function cleanPhotos(
         .for("update");
       if (
         !asset ||
-        (asset.claimedProductId &&
+        ((asset.claimedProductId || asset.claimedCategoryId) &&
           (!asset.detachedAt || asset.detachedAt >= cutoff))
       )
         return false;
-      const [used] = await tx
-        .select({ id: products.id })
-        .from(products)
-        .where(eq(products.imageAssetId, asset.id))
-        .limit(1);
-      if (used) return false;
+      if (await hasPhotoReference(tx, asset.id)) return false;
       if (apply)
         await tx
           .update(mediaAssets)

@@ -1,4 +1,9 @@
 "use client";
+import { RetainedPanel } from "@/components/ui/retained-panel";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -39,6 +44,10 @@ import { AttendanceAttempts } from "./attempts";
 import { useAttendanceQrAttempt } from "./use-qr-attempt";
 import { attendanceQrPath } from "@/modules/attendance/qr-link";
 import "./attendance.css";
+const isDate = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  !Number.isNaN(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
 type Mode = "attendance" | "planning" | "settings";
 type Response =
   ({ ready: true } & Snapshot) | { ready: false; message: string };
@@ -76,8 +85,30 @@ export function AttendanceManager({
     [busy, setBusy] = useState(false),
     [devices, setDevices] = useState(false),
     [correction, setCorrection] = useState(false),
-    [tab, setTab] = useState("personal"),
-    [filters, setFilters] = useState<{ from: string; to: string } | null>(null);
+    [requestedTab, setTab] = useQueryState(
+      "selectedTab",
+      queryEnum<string>(
+        response?.ready && response.actor.role !== "staff" && !personalView
+          ? ["personal", "register", "manual"]
+          : ["personal"],
+        "personal",
+      ),
+    );
+  const tab = useGuardedSelection(requestedTab, busy);
+  const visited = useVisitedTabs(tab);
+  const { query: urlQuery, updateQuery } = useUrlQuery();
+  const from = urlQuery.get("dateFrom"),
+    to = urlQuery.get("dateTo");
+  const [planningRange, setPlanningRange] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
+  const filters =
+    from !== null || to !== null
+      ? { from: from ?? "", to: to ?? "" }
+      : mode === "planning"
+        ? planningRange
+        : null;
   const active = useRef(false),
     pending = useRef(new AttendanceAttempts()),
     revision = useRef(0);
@@ -108,6 +139,12 @@ export function AttendanceManager({
     return () => abort.abort();
   }, [branchId, mode, qrCode, router]);
   const query = filters ? `?${new URLSearchParams(filters)}` : "";
+  const invalidRange =
+    !!filters &&
+    (!isDate(filters.from) ||
+      !isDate(filters.to) ||
+      filters.from > filters.to ||
+      Date.parse(filters.to) - Date.parse(filters.from) > 93 * 86400000);
   const load = useCallback(
     async (signal?: AbortSignal, background = false) => {
       const current = ++revision.current;
@@ -116,6 +153,8 @@ export function AttendanceManager({
         setReadError("");
       }
       try {
+        if (invalidRange)
+          throw new Error("Revisá el rango de fechas de asistencia.");
         const result = await privateRequest<Response>(
           `/api/attendance${query}`,
           branchId,
@@ -123,9 +162,9 @@ export function AttendanceManager({
           signal,
         );
         if (current !== revision.current || signal?.aborted) return;
-        if (mode === "planning" && result.ready && !filters) {
+        if (mode === "planning" && result.ready && !query) {
           const from = monday(result.today);
-          setFilters({ from, to: addDays(from, 6) });
+          setPlanningRange({ from, to: addDays(from, 6) });
         }
         setResponse(result);
         setReadError("");
@@ -141,7 +180,7 @@ export function AttendanceManager({
         if (current === revision.current && !signal?.aborted) setLoading(false);
       }
     },
-    [branchId, query, mode, filters],
+    [branchId, query, mode, invalidRange],
   );
   useEffect(() => {
     const abort = new AbortController();
@@ -176,11 +215,11 @@ export function AttendanceManager({
   const reading = loading || rangeMismatch;
   const readLocked = reading || !!readError;
   function changeFilters(value: { from: string; to: string }) {
-    if (active.current) return;
+    if (active.current || (from === value.from && to === value.to)) return;
     ++revision.current;
     setLoading(true);
     setReadError("");
-    setFilters(value);
+    updateQuery({ dateFrom: value.from, dateTo: value.to });
   }
   async function execute(
     command: AttendanceCommand,
@@ -539,19 +578,23 @@ export function AttendanceManager({
                         </section>
                       </>
                     )}
-                    {tab === "register" && manager && (
-                      <AttendanceRegister
-                        data={data}
-                        busy={busy}
-                        command={execute}
-                      />
+                    {visited.has("register") && manager && (
+                      <RetainedPanel visible={tab === "register"}>
+                        <AttendanceRegister
+                          data={data}
+                          busy={busy}
+                          command={execute}
+                        />
+                      </RetainedPanel>
                     )}
-                    {tab === "manual" && manager && (
-                      <ManualRequests
-                        data={data}
-                        busy={busy}
-                        command={execute}
-                      />
+                    {visited.has("manual") && manager && (
+                      <RetainedPanel visible={tab === "manual"}>
+                        <ManualRequests
+                          data={data}
+                          busy={busy}
+                          command={execute}
+                        />
+                      </RetainedPanel>
                     )}
                   </Tabs.Content>
                 </Tabs.Root>

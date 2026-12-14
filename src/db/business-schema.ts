@@ -70,9 +70,13 @@ export const productCategories = pgTable(
   "product_categories",
   {
     ...common(),
+    imageAssetId: uuid("image_asset_id").references(() => mediaAssets.id, {
+      onDelete: "restrict",
+    }),
     sortOrder: integer("sort_order").notNull().default(0),
   },
   (t) => [
+    uniqueIndex("category_image_unique").on(t.imageAssetId),
     check("category_order", sql`${t.sortOrder} >= 0`),
     uniqueIndex("category_active_name")
       .on(sql`lower(trim(${t.name}))`)

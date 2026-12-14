@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
@@ -33,7 +34,7 @@ export async function productionAssignees(db: AppDb, actor: Actor) {
   await personalAccount(db, actor);
   requireCatalogAccess(actor);
   return db
-    .selectDistinct({ id: user.id, name: user.name })
+    .select({ id: user.id, name: user.name })
     .from(user)
     .innerJoin(operationalUsers, eq(operationalUsers.userId, user.id))
     .leftJoin(
@@ -53,7 +54,8 @@ export async function productionAssignees(db: AppDb, actor: Actor) {
         ),
       ),
     )
-    .orderBy(user.name, user.id);
+    .groupBy(user.id, user.name)
+    .orderBy(nameOrderKeySql(user.name), user.id);
 }
 
 export async function listProductionOrders(
@@ -116,7 +118,7 @@ export async function listProductionOrders(
     )
     .orderBy(
       scope === "history"
-        ? desc(productionOrders.completedAt)
+        ? desc(productionOrders.createdAt)
         : asc(productionOrders.scheduledFor),
       productionOrders.id,
     )

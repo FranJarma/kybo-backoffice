@@ -1,4 +1,9 @@
 "use client";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryInteger } from "@/lib/query-state";
+import { queryFlag } from "@/lib/workspace-query";
+import { Select } from "@/components/ui/select";
 import { useErrorFeedback } from "@/components/ui/use-error-feedback";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,9 +25,16 @@ export function PreparationSettings({
   onClose: () => void;
 }) {
   const [data, setData] = useState<PrepSettings | null>(null),
-    [q, setQ] = useState(""),
-    [includeArchived, setIncludeArchived] = useState(false),
-    [offset, setOffset] = useState(0),
+    [q, setQ, flushSearch] = useQuerySearch("q", "stationsOffset"),
+    [includeArchived, setIncludeArchived] = useQueryState(
+      "archived",
+      queryFlag(),
+      { resetKeys: ["stationsOffset"] },
+    ),
+    [offset, setOffset] = useQueryState(
+      "stationsOffset",
+      queryInteger(0, 1000000),
+    ),
     [version, setVersion] = useState(0),
     [loading, setLoading] = useState(true),
     [error, setError, errorAttempt] = useErrorFeedback(),
@@ -155,7 +167,7 @@ export function PreparationSettings({
               />
             </Control>
             <Control label="Ubicación de consumo" required>
-              <select
+              <Select
                 className={selectClass}
                 value={draft ? (draft.consumptionLocationId ?? "") : locationId}
                 onChange={(e) =>
@@ -175,7 +187,7 @@ export function PreparationSettings({
                     {location.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Control>
             <Button
               className="w-full"
@@ -248,10 +260,11 @@ export function PreparationSettings({
               aria-label="Buscar producto para asignar"
               placeholder="Buscar producto…"
               value={q}
+              onBlur={flushSearch}
               disabled={operation.locked}
               onChange={(e) => {
                 setQ(e.target.value);
-                setOffset(0);
+
                 setNotice("");
               }}
             />
@@ -262,7 +275,6 @@ export function PreparationSettings({
                 disabled={operation.locked}
                 onChange={(e) => {
                   setIncludeArchived(e.target.checked);
-                  setOffset(0);
                 }}
               />
               Mostrar productos archivados
@@ -289,7 +301,7 @@ export function PreparationSettings({
                   )}
                 </span>
                 <Control label="Estación de preparación" optional>
-                  <select
+                  <Select
                     aria-label={`Estación para ${p.name}`}
                     className={selectClass}
                     value={routes[p.id] ?? p.stationId ?? ""}
@@ -310,7 +322,7 @@ export function PreparationSettings({
                           {s.name}
                         </option>
                       ))}
-                  </select>
+                  </Select>
                 </Control>
                 <Button
                   variant="outline"

@@ -1,4 +1,5 @@
 "use client";
+import { useDraftField } from "@/components/ui/draft-memory";
 import { useState, type FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,9 +46,10 @@ export function PurchaseOrderEditor({
   initialLines?: PurchaseSeed[];
   formId?: string;
 }) {
-  const [supplierId, setSupplierId] = useState(""),
-    [orderedOn, setOrderedOn] = useState(today(timeZone)),
-    [expectedOn, setExpectedOn] = useState(
+  const [supplierId, setSupplierId] = useDraftField("supplierId", ""),
+    [orderedOn, setOrderedOn] = useDraftField("orderedOn", today(timeZone)),
+    [expectedOn, setExpectedOn] = useDraftField(
+      "expectedOn",
       initialLines.length
         ? addDays(
             today(timeZone),
@@ -55,8 +57,8 @@ export function PurchaseOrderEditor({
           )
         : "",
     ),
-    [notes, setNotes] = useState(""),
-    [lines, setLines] = useState<Line[]>(() =>
+    [notes, setNotes] = useDraftField("notes", ""),
+    [lines, setLines] = useDraftField<Line[]>("lines", () =>
       initialLines.length
         ? initialLines.map((l) => ({
             key: crypto.randomUUID(),
@@ -226,6 +228,7 @@ export function PurchaseOrderEditor({
                       quantity: id === l.itemId ? l.quantity : "",
                     })
                   }
+                  itemScope="purchase"
                   filter={(i) =>
                     i.purchasable === true && i.stockTracked !== false
                   }
@@ -235,6 +238,7 @@ export function PurchaseOrderEditor({
                   label="Presentación"
                   value={l.presentationId}
                   disabled={!supplierId || !l.itemId}
+                  references={{ itemId: l.itemId, supplierId }}
                   filter={(p) =>
                     p.itemId === l.itemId && p.supplierId === supplierId
                   }

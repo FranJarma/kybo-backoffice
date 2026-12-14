@@ -1,4 +1,8 @@
 "use client";
+import { RetainedPanel } from "@/components/ui/retained-panel";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryString } from "@/lib/query-state";
 
 import { useEffect, useState } from "react";
 import { Plus, Store, Clock3, Building2, RefreshCw } from "lucide-react";
@@ -23,7 +27,7 @@ export function BranchManager({
   initialBranchId?: string;
 }) {
   const [branches, setBranches] = useState<BranchSummary[]>([]);
-  const [selected, setSelected] = useState(initialBranchId);
+  const [selected, setSelected] = useQueryState("branch", queryString());
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -36,9 +40,6 @@ export function BranchManager({
       .then(({ rows }) => {
         if (!live) return;
         setBranches(rows);
-        setSelected((current) =>
-          resolveBranchSelection(rows, current, initialBranchId),
-        );
         setError("");
       })
       .catch(() => {
@@ -53,9 +54,16 @@ export function BranchManager({
     return () => {
       live = false;
     };
-  }, [version, initialBranchId, setError]);
+  }, [version, setError]);
 
-  const branch = branches.find((row) => row.id === selected);
+  const selectedId = resolveBranchSelection(
+    branches,
+    selected,
+    initialBranchId,
+  );
+  const branch = branches.find((row) => row.id === selectedId);
+  const visited = useVisitedTabs(selectedId ?? "");
+  const visitedBranches = branches.filter((row) => visited.has(row.id));
   function refresh() {
     setLoading(true);
     setVersion((value) => value + 1);
@@ -118,13 +126,12 @@ export function BranchManager({
                 loading ? "Cargando sucursales…" : "Sin sucursales disponibles"
               }
             />
-            {admin && branch && (
-              <BranchAddress
-                key={branch.id}
-                branchId={branch.id}
-                branchName={branch.name}
-              />
-            )}
+            {admin &&
+              visitedBranches.map((row) => (
+                <RetainedPanel key={row.id} visible={row.id === selectedId}>
+                  <BranchAddress branchId={row.id} branchName={row.name} />
+                </RetainedPanel>
+              ))}
           </div>
         </div>
         <div className="branches-context-meta">
@@ -160,20 +167,32 @@ export function BranchManager({
           </Button>
         </div>
       </section>
-      {branch ? (
-        <BranchWorkspace
-          key={branch.id}
-          branch={branch}
-          admin={admin}
-          canEditCatalog={canEditCatalog}
-          onArchived={() => {
-            setBranches((rows) => rows.filter((row) => row.id !== branch.id));
-            setSelected("");
-            setNotice("Sucursal archivada. Se conserva su historial.");
-            refresh();
-          }}
-        />
-      ) : !loading && !error ? (
+      {visitedBranches.map((row) => (
+        <RetainedPanel key={row.id} visible={row.id === selectedId}>
+          <BranchWorkspace
+            branch={row}
+            admin={admin}
+            canEditCatalog={canEditCatalog}
+            onArchived={() => {
+              setBranches((rows) =>
+                rows.filter((entry) => entry.id !== row.id),
+              );
+              if (
+                resolveBranchSelection(
+                  branches,
+                  new URLSearchParams(window.location.search).get("branch") ??
+                    "",
+                  initialBranchId,
+                ) === row.id
+              )
+                setSelected("");
+              setNotice("Sucursal archivada. Se conserva su historial.");
+              refresh();
+            }}
+          />
+        </RetainedPanel>
+      ))}
+      {branch ? null : !loading && !error ? (
         <div className="branches-empty">
           <Store />
           <h2>Creá tu primera sucursal</h2>

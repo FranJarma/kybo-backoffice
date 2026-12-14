@@ -1,3 +1,4 @@
+import { QueryStateProvider } from "./query-state-provider";
 import { createRoot } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
@@ -36,14 +37,9 @@ createRoot(document.getElementById("fixture")!).render(
         branches={[{ id: branchId, name: "Sucursal" }]}
         selectedBranchId={branchId}
       >
-        <SalesManager
-          actorId={actorId}
-          branchId={branchId}
-          role="admin"
-          initialAccount={
-            new URLSearchParams(location.search).get("account") ?? undefined
-          }
-        />
+        <QueryStateProvider>
+          <SalesManager actorId={actorId} branchId={branchId} role="admin" />
+        </QueryStateProvider>
       </AppShell>
     </PathnameContext.Provider>
   </AppRouterContext.Provider>,

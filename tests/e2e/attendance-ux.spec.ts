@@ -136,6 +136,8 @@ async function mount(
       const assignments = [
         {
           id: "assigned",
+          updatedAt: `${assignmentDate}T12:00:00Z`,
+          updatedBy: "manager",
           userId: "staff",
           businessDate: assignmentDate,
           kind: "work",
@@ -157,8 +159,12 @@ async function mount(
             timeZone: "America/Argentina/Buenos_Aires",
           },
           actor: {
-            id: options.mode === "planning" ? "manager" : "staff",
-            role: options.mode === "planning" ? "manager" : "staff",
+            id: ["planning", "register"].includes(options.mode ?? "")
+              ? "manager"
+              : "staff",
+            role: ["planning", "register"].includes(options.mode ?? "")
+              ? "manager"
+              : "staff",
             name:
               options.mode === "planning"
                 ? "Verónica Ramos"
@@ -599,3 +605,25 @@ for (const width of [390, 768, 1440])
       fullPage: true,
     });
   });
+
+test("register correction draft follows native history", async ({ page }) => {
+  const control = await mount(page, { mode: "register", qr: false });
+  await page.getByRole("tab", { name: "Registro del equipo" }).click();
+  await page.getByRole("button", { name: "Ver detalle" }).first().click();
+  await page
+    .getByRole("button", { name: "Solicitar corrección", exact: true })
+    .click();
+  const note = page
+    .getByRole("dialog")
+    .getByRole("textbox", { name: /Motivo/ });
+  await note.fill("Corregir fichaje original");
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "Mi jornada" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goForward();
+  await expect(note).toHaveValue("Corregir fichaje original");
+  expect(control.commands).toEqual([]);
+});

@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
@@ -239,7 +240,7 @@ function MemberForm({
           </label>
           <label className="branches-role">
             <FieldCaption required={enabled}>Rol en el local</FieldCaption>
-            <select
+            <Select
               required
               disabled={!enabled}
               value={role}
@@ -250,7 +251,7 @@ function MemberForm({
             >
               <option value="staff">Personal</option>
               <option value="manager">Encargado</option>
-            </select>
+            </Select>
           </label>
         </div>
         <div className="branches-global-access">

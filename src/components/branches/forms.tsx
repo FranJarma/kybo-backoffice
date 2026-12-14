@@ -1,4 +1,5 @@
 "use client";
+import { usePanelVisible } from "@/components/ui/retained-panel";
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, MapPin, Store, Archive } from "lucide-react";
@@ -40,6 +41,7 @@ export function FormDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const visible = usePanelVisible();
   const [opener] = useState<HTMLElement | null>(() =>
     typeof document === "undefined"
       ? null
@@ -47,7 +49,7 @@ export function FormDialog({
   );
   return (
     <Dialog
-      open
+      open={visible}
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}

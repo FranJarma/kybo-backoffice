@@ -96,6 +96,7 @@ function AddressForm({
     initialAddressDraft,
   );
   const [query, setQuery] = useState("");
+  const [coordinatesOpen, setCoordinatesOpen] = useState(false);
   const [rows, setRows] = useState<GeocodedAddress[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
@@ -342,7 +343,11 @@ function AddressForm({
             <p>La búsqueda no guarda cambios hasta que confirmes el punto.</p>
           </div>
         )}
-        <details className="branches-address-advanced">
+        <details
+          className="branches-address-advanced"
+          open={coordinatesOpen}
+          onToggle={(event) => setCoordinatesOpen(event.currentTarget.open)}
+        >
           <summary>Ajuste avanzado del punto</summary>
           <p>
             Si ya conocés las coordenadas exactas, podés corregirlas. Después

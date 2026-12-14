@@ -1,7 +1,11 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { z } from "zod";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { sql, and, eq, inArray, isNull, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { branches, locations } from "@/db/branch-schema";
+import { stockDocuments } from "@/db/inventory-document-schema";
+import { stockOperations } from "@/db/stock-schema";
+import { stockReservations } from "@/db/reservation-schema";
 import { stockTransfers, transferAllocations } from "@/db/transfer-schema";
 import { items } from "@/db/item-schema";
 import { replenishmentPolicies } from "@/db/replenishment-schema";
@@ -25,7 +29,11 @@ export async function GET(request: Request) {
       .from(locations)
       .innerJoin(branches, eq(branches.id, locations.branchId))
       .where(and(isNull(branches.archivedAt), isNull(locations.archivedAt)))
-      .orderBy(branches.name, locations.name);
+      .orderBy(
+        nameOrderKeySql(branches.name),
+        nameOrderKeySql(locations.name),
+        locations.id,
+      );
     const query = new URL(request.url).searchParams,
       history = query.get("scope") === "history",
       offset = z.coerce
@@ -51,7 +59,14 @@ export async function GET(request: Request) {
           ),
         ),
       )
-      .orderBy(stockTransfers.id)
+      .orderBy(
+        ...(history
+          ? [
+              sql`(select min(${stockOperations.createdAt}) from ${stockDocuments} join ${stockReservations} on ${stockReservations.documentId} = ${stockDocuments.id} join ${stockOperations} on ${stockOperations.id} = ${stockReservations.operationId} where ${stockDocuments.transferId} = ${stockTransfers.id}) desc nulls last`,
+            ]
+          : []),
+        stockTransfers.id,
+      )
       .limit(101)
       .offset(offset);
     const rows = page.slice(0, 100);

@@ -1,3 +1,4 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { z } from "zod";
 import { archiveLocation } from "@/modules/branches/archive-location";
 import { and, eq, isNull } from "drizzle-orm";
@@ -23,7 +24,7 @@ export async function GET(_request: Request, { params }: Params) {
         .select()
         .from(locations)
         .where(and(eq(locations.branchId, id), isNull(locations.archivedAt)))
-        .orderBy(locations.name),
+        .orderBy(nameOrderKeySql(locations.name), locations.id),
     });
   } catch (error) {
     return errorResponse(error);

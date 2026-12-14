@@ -1,4 +1,5 @@
 "use client";
+import { Select } from "@/components/ui/select";
 import { useId, useState } from "react";
 import { FieldCaption } from "@/components/ui/field-caption";
 import { OperationAlert } from "@/components/ui/operation-alert";
@@ -131,7 +132,7 @@ export function ReplenishmentPolicyEditor({
         </div>
         <label className={labelClass}>
           <FieldCaption required={!policy}>Ubicación</FieldCaption>
-          <select
+          <Select
             required
             disabled={!!policy}
             className="min-h-12 rounded-lg border border-line bg-white px-3 text-sm"
@@ -149,7 +150,7 @@ export function ReplenishmentPolicyEditor({
                 {location.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className={labelClass}>
           <FieldCaption required>

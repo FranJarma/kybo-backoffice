@@ -1,5 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useDraftField } from "@/components/ui/draft-memory";
+import { Select } from "@/components/ui/select";
+import { useCallback, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FieldCaption } from "@/components/ui/field-caption";
@@ -25,18 +27,35 @@ export function PurchaseAdvanceForm({
   onSaved: () => void;
   onBusy?: (busy: boolean) => void;
 }) {
-  const [visible, setVisible] = useState(false),
-    [source, setSource] = useState<"cash" | "external">("external"),
-    [paymentMethodId, setMethod] = useState(""),
-    [paidOn, setDate] = useState(today(timeZone)),
-    [amount, setAmount] = useState(""),
-    [reference, setReference] = useState("");
-  const saved = useCallback(() => {
+  const [visible, setVisible] = useDraftField("advance.visible", false),
+    [source, setSource] = useDraftField<"cash" | "external">(
+      "advance.source",
+      "external",
+    ),
+    [paymentMethodId, setMethod] = useDraftField("advance.paymentMethodId", ""),
+    [paidOn, setDate] = useDraftField("advance.paidOn", today(timeZone)),
+    [amount, setAmount] = useDraftField("advance.amount", ""),
+    [reference, setReference] = useDraftField("advance.reference", "");
+  const reset = useCallback(() => {
     setVisible(false);
     setAmount("");
     setReference("");
+    setSource("external");
+    setMethod("");
+    setDate(today(timeZone));
+  }, [
+    setVisible,
+    setAmount,
+    setReference,
+    setSource,
+    setMethod,
+    setDate,
+    timeZone,
+  ]);
+  const saved = useCallback(() => {
+    reset();
     onSaved();
-  }, [onSaved]);
+  }, [reset, onSaved]);
   const operation = useOperation<PurchaseAdvanceInput>(
     actorId,
     "purchase-advance",
@@ -97,7 +116,7 @@ export function PurchaseAdvanceForm({
           >
             <label className="space-y-2 text-sm font-semibold">
               <FieldCaption required>Origen del dinero</FieldCaption>
-              <select
+              <Select
                 required
                 className="form-control"
                 value={source}
@@ -108,13 +127,14 @@ export function PurchaseAdvanceForm({
               >
                 <option value="external">Fuera de caja</option>
                 <option value="cash">Efectivo del cajón</option>
-              </select>
+              </Select>
             </label>
             <SearchSelect
               entity="payment-methods"
               label="Medio del anticipo"
               value={paymentMethodId}
               onChange={setMethod}
+              references={{ cashOnly: source === "cash" }}
               filter={source === "cash" ? (r) => r.kind === "cash" : undefined}
               required
             />
@@ -158,7 +178,7 @@ export function PurchaseAdvanceForm({
               type="button"
               variant="outline"
               disabled={operation.locked}
-              onClick={() => setVisible(false)}
+              onClick={reset}
             >
               Cancelar
             </Button>

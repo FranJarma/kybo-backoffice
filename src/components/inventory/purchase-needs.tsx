@@ -1,4 +1,9 @@
 "use client";
+import { DraftFields, DraftMemory } from "@/components/ui/draft-memory";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -42,18 +47,33 @@ export function PurchaseNeeds({
   onBusy?: (busy: boolean) => void;
   active?: boolean;
 }) {
+  const { query, updateQuery } = useUrlQuery();
   const [data, setData] = useState<SupplySnapshot | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
-    [filter, setFilter] = useState("all"),
-    [search, setSearch] = useState(""),
+    [filter, setFilter] = useQueryState(
+      "needsStatus",
+      queryEnum<string>(["all", "today", "later"], "all"),
+    ),
+    [search, setSearch, flushSearch] = useQuerySearch("needsQ"),
     [selected, setSelected] = useState<string[]>([]),
     [detail, setDetail] = useState<SupplyAlert | null>(null),
-    [editing, setEditing] = useState<string | null>(
-      initialConfigurationId ?? null,
-    ),
+    [manualEditing, setEditing] = useState<string | null>(null),
     [saving, setSaving] = useState(false),
     [preparing, setPreparing] = useState(false);
+  const editing = useGuardedSelection(
+    manualEditing ??
+      (initialConfigurationId === query.get("item") && !query.has("order")
+        ? (initialConfigurationId ?? null)
+        : null),
+    saving,
+  );
+  const [drafts] = useState(() => new DraftMemory());
+  function closeConfiguration() {
+    if (editing) drafts.forget(editing);
+    setEditing(null);
+    if (editing && editing === query.get("item")) updateQuery({ item: null });
+  }
   const generation = useRef(0);
   const load = useCallback(async () => {
     const ticket = ++generation.current;
@@ -218,6 +238,7 @@ export function PurchaseNeeds({
           <Input
             aria-label="Buscar un insumo"
             value={search}
+            onBlur={flushSearch}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar un insumo…"
             className="border-0 px-0 shadow-none"
@@ -468,24 +489,29 @@ export function PurchaseNeeds({
           </Button>
         </OperationPanel>
       )}
-      {editing && (
+      {editing && active && (
         <OperationPanel
           title={
             data?.items.find((i) => i.id === editing)?.name ??
             "Configurar insumo"
           }
           description="Reposición y compras · sucursal seleccionada"
-          onClose={() => setEditing(null)}
+          onClose={closeConfiguration}
           locked={saving}
         >
-          <ItemPurchaseSettings
-            key={editing}
-            itemId={editing}
-            actorId={actorId}
-            onBusy={setSaving}
-            onSaved={() => void load()}
-            onCancel={() => setEditing(null)}
-          />
+          <DraftFields.Provider value={drafts.fields(editing)}>
+            <ItemPurchaseSettings
+              key={editing}
+              itemId={editing}
+              actorId={actorId}
+              onBusy={setSaving}
+              onSaved={() => {
+                drafts.forget(editing);
+                void load();
+              }}
+              onCancel={closeConfiguration}
+            />
+          </DraftFields.Provider>
         </OperationPanel>
       )}
     </div>

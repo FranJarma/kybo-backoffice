@@ -1,4 +1,11 @@
 "use client";
+import { DraftMemory, DraftFields } from "@/components/ui/draft-memory";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { workspaceRecord } from "@/lib/workspace-query";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Plus, RefreshCw, Truck, ArrowUpRight, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,33 +25,105 @@ import { PurchasesManager } from "./purchases-manager";
 import { OperationPanel } from "@/components/ui/operation-panel";
 import type { PurchaseSeed } from "@/modules/supply-alerts/presentation";
 const endpoint = "/api/procurement/orders";
+function purchaseContext(query: Pick<URLSearchParams, "get">) {
+  return JSON.stringify(
+    ["selectedTab", "item", "order"].map((key) => query.get(key)),
+  );
+}
 export function PurchaseOrdersManager({
   actorId,
   timeZone,
-  initialOrderId = "",
   initialDraft,
+  seedLines,
   embedded = false,
   onBusy,
   active = true,
 }: {
   actorId: string;
   timeZone: string;
-  initialOrderId?: string;
   initialDraft?: PurchaseSeed[];
+  seedLines?: PurchaseSeed[];
   embedded?: boolean;
   onBusy?: (busy: boolean) => void;
   active?: boolean;
 }) {
+  const { query, updateQuery } = useUrlQuery();
+  const seededItem = seedLines?.[0]?.itemId;
+  const requestedOrder = workspaceRecord(query.get("order"));
+  const [drafts] = useState(() => new DraftMemory());
+  const [version, setVersion] = useState(0);
+  const setSelected = useCallback(
+    (id: string) =>
+      updateQuery({ order: id || null, selectedTab: "orders", item: null }),
+    [updateQuery],
+  );
   const [data, setData] = useState<OrderSnapshot | null>(null),
-    [selected, setSelected] = useState(initialDraft ? "" : initialOrderId),
-    [editing, setEditing] = useState(!!initialDraft),
+    [manualDraft, setEditing] = useState(!!initialDraft),
     [receiving, setReceiving] = useState<PurchaseOrder | null>(null),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [loading, setLoading] = useState(true),
-    [filter, setFilter] = useState("open"),
-    [search, setSearch] = useState(""),
+    [filter, setFilter] = useQueryState(
+      "orderStatus",
+      queryEnum<string>(["open", "all"], "open"),
+    ),
+    [search, setSearch, flushSearch] = useQuerySearch("orderQ"),
     [advanceBusy, setAdvanceBusy] = useState(false);
+  function closeDraft() {
+    drafts.forget(createScope);
+    if (!seedActive) setEditing(false);
+    if (query.has("item")) updateQuery({ item: null, selectedTab: "orders" });
+  }
+  const saved = useCallback(
+    (
+      result: unknown,
+      submitted: { url: string; payload: CreateOrderInput | OrderCommand },
+    ) => {
+      const o = (result as { result: PurchaseOrder }).result;
+      if (
+        submitted.url !== endpoint &&
+        "expectedRevision" in submitted.payload
+      ) {
+        drafts.forget(o.id + ":" + submitted.payload.expectedRevision);
+      }
+      setData((previous) =>
+        previous
+          ? {
+              ...previous,
+              orders: [o, ...previous.orders.filter((r) => r.id !== o.id)],
+            }
+          : previous,
+      );
+      setNotice(
+        o.state === "draft"
+          ? "Borrador guardado. Confirmalo cuando el proveedor tenga el pedido."
+          : "Pedido actualizado. Operación del día lo toma al actualizar.",
+      );
+      setVersion((v) => v + 1);
+    },
+    [drafts],
+  );
+  const operation = useOperation<CreateOrderInput | OrderCommand>(
+    actorId,
+    "purchase-orders",
+    saved,
+  );
+  const commandLocked = operation.locked || advanceBusy;
+  const selected = useGuardedSelection(requestedOrder, commandLocked);
+  const item = useGuardedSelection(query.get("item"), commandLocked);
+  const seedActive = active && !!seededItem && item === seededItem && !selected;
+  const selectedTab = useGuardedSelection(
+    query.get("selectedTab"),
+    commandLocked,
+  );
+  const manualActive =
+    manualDraft &&
+    active &&
+    !selected &&
+    !item &&
+    (!embedded || selectedTab === "orders");
+  const editing = manualActive || seedActive;
+  const createScope = "create:" + (seedActive ? seededItem : "manual");
   const generation = useRef(0);
   const formId = useId();
   const load = useCallback(async () => {
@@ -54,12 +133,13 @@ export function PurchaseOrdersManager({
       const snapshot = await getJson<OrderSnapshot>(endpoint);
       // A deep link remains usable even when an old order is outside the recent list.
       if (
-        initialOrderId &&
+        selected &&
+        selected !== "new" &&
         snapshot.available &&
-        !snapshot.orders.some((o) => o.id === initialOrderId)
+        !snapshot.orders.some((o) => o.id === selected)
       ) {
         const detail = await getJson<{ order: PurchaseOrder }>(
-          `${endpoint}/${initialOrderId}`,
+          `${endpoint}/${selected}`,
         );
         snapshot.orders.push(detail.order);
       }
@@ -75,7 +155,7 @@ export function PurchaseOrdersManager({
     } finally {
       if (ticket === generation.current) setLoading(false);
     }
-  }, [initialOrderId]);
+  }, [selected]);
   useEffect(() => {
     if (!active) return;
     const timer = setTimeout(() => void load(), 0);
@@ -85,41 +165,18 @@ export function PurchaseOrdersManager({
       // eslint-disable-next-line react-hooks/exhaustive-deps
       generation.current++;
     };
-  }, [load, active]);
-  const saved = useCallback(
-    (result: unknown) => {
-      const o = (result as { result: PurchaseOrder }).result;
-      setEditing(false);
-      setSelected(o.id);
-      setData((previous) =>
-        previous
-          ? {
-              ...previous,
-              orders: [o, ...previous.orders.filter((r) => r.id !== o.id)],
-            }
-          : previous,
-      );
-      setNotice(
-        o.state === "draft"
-          ? "Borrador guardado. Confirmalo cuando el proveedor tenga el pedido."
-          : "Pedido actualizado. Operación del día lo toma al actualizar.",
-      );
-      void load();
-    },
-    [load],
-  );
-  const operation = useOperation<CreateOrderInput | OrderCommand>(
-    actorId,
-    "purchase-orders",
-    saved,
-  );
-  const commandLocked = operation.locked || advanceBusy;
+  }, [load, active, version]);
   const locked = loading || !!error || commandLocked || !data?.available;
   useEffect(() => {
     onBusy?.(commandLocked || editing || !!receiving);
     return () => onBusy?.(false);
   }, [commandLocked, editing, receiving, onBusy]);
   const order = data?.orders.find((o) => o.id === selected);
+  const orderScope = order ? order.id + ":" + order.revision : "";
+  function closeDetail() {
+    drafts.forget(orderScope);
+    setSelected("");
+  }
   if (receiving)
     return (
       <PurchasesManager
@@ -263,7 +320,7 @@ export function PurchaseOrdersManager({
           size="wide"
           description="Elegí el proveedor, revisá las cantidades y confirmá la llegada estimada."
           locked={operation.locked}
-          onClose={() => setEditing(false)}
+          onClose={closeDraft}
           footer={
             <>
               <Button
@@ -271,7 +328,7 @@ export function PurchaseOrdersManager({
                 variant="outline"
                 className="min-h-12"
                 disabled={operation.locked}
-                onClick={() => setEditing(false)}
+                onClick={closeDraft}
               >
                 Cancelar
               </Button>
@@ -298,22 +355,41 @@ export function PurchaseOrdersManager({
             busy={operation.busy}
             retry={operation.retry}
           />
-          <PurchaseOrderEditor
-            formId={formId}
-            initialLines={initialDraft}
-            timeZone={timeZone}
-            locked={locked}
-            onCancel={() => setEditing(false)}
-            onSave={(input) => operation.submit(endpoint, input)}
-          />
+          <DraftFields.Provider
+            key={createScope}
+            value={drafts.fields(createScope)}
+          >
+            <PurchaseOrderEditor
+              formId={formId}
+              initialLines={seedActive ? seedLines : initialDraft}
+              timeZone={timeZone}
+              locked={locked}
+              onCancel={closeDraft}
+              onSave={(input) => {
+                const origin = purchaseContext(query);
+                operation.submit(endpoint, input, (result) => {
+                  drafts.forget(createScope);
+                  if (!seedActive) setEditing(false);
+                  if (
+                    purchaseContext(
+                      new URLSearchParams(window.location.search),
+                    ) === origin
+                  )
+                    setSelected(
+                      (result as { result: PurchaseOrder }).result.id,
+                    );
+                });
+              }}
+            />
+          </DraftFields.Provider>
         </OperationPanel>
-      ) : order ? (
+      ) : order && active ? (
         <OperationPanel
           title="Detalle del pedido"
           size="wide"
           description="Seguí lo pedido y registrá cada entrega."
           locked={commandLocked}
-          onClose={() => setSelected("")}
+          onClose={closeDetail}
         >
           {error && (
             <p role="alert" className="text-sm text-red-700">
@@ -332,20 +408,22 @@ export function PurchaseOrdersManager({
               {notice}
             </p>
           )}
-          <PurchaseOrderDetail
-            key={`${order.id}:${order.revision}`}
-            order={order}
-            timeZone={timeZone}
-            locked={locked}
-            actorId={actorId}
-            onUpdated={() => void load()}
-            onAdvanceBusy={setAdvanceBusy}
-            onBack={() => setSelected("")}
-            onReceive={() => setReceiving(order)}
-            onCommand={(command) =>
-              operation.submit(`${endpoint}/${order.id}`, command)
-            }
-          />
+          <DraftFields.Provider value={drafts.fields(orderScope)}>
+            <PurchaseOrderDetail
+              key={`${order.id}:${order.revision}`}
+              order={order}
+              timeZone={timeZone}
+              locked={locked}
+              actorId={actorId}
+              onUpdated={() => void load()}
+              onAdvanceBusy={setAdvanceBusy}
+              onBack={closeDetail}
+              onReceive={() => setReceiving(order)}
+              onCommand={(command) =>
+                operation.submit(`${endpoint}/${order.id}`, command)
+              }
+            />
+          </DraftFields.Provider>
         </OperationPanel>
       ) : (
         data?.available && (
@@ -357,14 +435,14 @@ export function PurchaseOrdersManager({
               </p>
               <label className="flex items-center gap-3 text-sm">
                 Mostrar
-                <select
+                <Select
                   className="min-h-12 rounded-lg border border-line bg-white px-3"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 >
                   <option value="open">Pendientes y borradores</option>
                   <option value="all">Todos los estados</option>
-                </select>
+                </Select>
               </label>
             </div>
             <label className="grid w-full max-w-md gap-2 text-sm font-semibold">
@@ -378,6 +456,7 @@ export function PurchaseOrdersManager({
                   type="search"
                   className="min-h-12 bg-white pl-10"
                   value={search}
+                  onBlur={flushSearch}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Proveedor o insumo…"
                 />

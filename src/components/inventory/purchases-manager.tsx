@@ -1,4 +1,6 @@
 "use client";
+import { useQuerySearch } from "@/components/ui/use-query-search";
+import { Select } from "@/components/ui/select";
 import { ReceiptCostSummary } from "./receipt-cost-summary";
 import { LocationSelect } from "@/components/branches/location-select";
 import {
@@ -231,7 +233,7 @@ export function PurchasesManager({
 }) {
   const [rows, setRows] = useState<ReceiptSummary[]>([]),
     [total, setTotal] = useState(0),
-    [search, setSearch] = useState("");
+    [search, setSearch, flushSearch] = useQuerySearch("receiptQ");
   const listGeneration = useRef(0);
   const reviewRegion = useRef<HTMLDivElement>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -659,6 +661,7 @@ export function PurchasesManager({
                 type="search"
                 className="bg-white pl-11"
                 value={search}
+                onBlur={flushSearch}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Buscar por proveedor o comprobante…"
               />
@@ -972,6 +975,7 @@ export function PurchasesManager({
                               presentation: row,
                             })
                           }
+                          references={{ itemId: line.itemId, supplierId }}
                           filter={(row) =>
                             row.itemId === line.itemId &&
                             row.supplierId === supplierId
@@ -1635,7 +1639,7 @@ export function PurchasesManager({
                     >
                       <label className="text-sm font-medium">
                         <FieldCaption required>Pago a</FieldCaption>
-                        <select
+                        <Select
                           required
                           className="form-control mt-2"
                           value={paymentTarget}
@@ -1657,13 +1661,14 @@ export function PurchasesManager({
                                 {money(detail.shippingBalanceDue)}
                               </option>
                             )}
-                        </select>
+                        </Select>
                       </label>
                       <SearchSelect
                         entity="payment-methods"
                         label="Medio de pago"
                         value={paymentMethodId}
                         onChange={setPaymentMethodId}
+                        references={{ cashOnly: paymentSource === "cash" }}
                         filter={
                           paymentSource === "cash"
                             ? (r) => r.kind === "cash"
@@ -1673,7 +1678,7 @@ export function PurchasesManager({
                       />
                       <label className="space-y-2 text-sm font-medium">
                         <FieldCaption required>Origen del dinero</FieldCaption>
-                        <select
+                        <Select
                           required
                           className="form-control"
                           value={paymentSource}
@@ -1686,7 +1691,7 @@ export function PurchasesManager({
                         >
                           <option value="external">Fuera de caja</option>
                           <option value="cash">Efectivo del cajón</option>
-                        </select>
+                        </Select>
                       </label>
                       <Field
                         label="Fecha de pago"

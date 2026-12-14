@@ -1,4 +1,9 @@
 "use client";
+import { useGuardedSelection } from "@/components/ui/use-guarded-selection";
+import { workspaceRecord } from "@/lib/workspace-query";
+import { useQueryState, useUrlQuery } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
+import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { Plus, Settings2 } from "lucide-react";
@@ -11,32 +16,39 @@ import type { PurchaseSeed } from "@/modules/supply-alerts/presentation";
 export function PurchasesWorkspace({
   actorId,
   timeZone,
-  initialOrderId,
   initialLines,
   initialConfigurationId,
   initialNotice,
 }: {
   actorId: string;
   timeZone: string;
-  initialOrderId?: string;
   initialLines?: PurchaseSeed[];
   initialConfigurationId?: string;
   initialNotice?: string;
 }) {
-  const [tab, setTab] = useState(
-      initialOrderId || initialLines ? "orders" : "needs",
+  const { query, updateQuery } = useUrlQuery();
+  const order = workspaceRecord(query.get("order"));
+  const requestedOrder = order === "new" ? null : order;
+  const [requestedTab, setTab] = useQueryState(
+      "selectedTab",
+      queryEnum<string>(
+        ["needs", "orders", "receipts"],
+        requestedOrder ||
+          initialLines?.some((line) => line.itemId === query.get("item"))
+          ? "orders"
+          : "needs",
+      ),
     ),
-    [draft, setDraft] = useState<PurchaseSeed[] | undefined>(initialLines),
+    [draft, setDraft] = useState<PurchaseSeed[] | undefined>(undefined),
     [sequence, setSequence] = useState(0),
-    [visited, setVisited] = useState(
-      () => new Set([initialOrderId || initialLines ? "orders" : "needs"]),
-    ),
     [busy, setBusy] = useState({
       needs: false,
       orders: false,
       receipts: false,
     });
   const locked = Object.values(busy).some(Boolean);
+  const tab = useGuardedSelection(requestedTab, locked);
+  const visited = useVisitedTabs(tab);
   const needsBusy = useCallback(
     (value: boolean) =>
       setBusy((old) => (old.needs === value ? old : { ...old, needs: value })),
@@ -56,12 +68,14 @@ export function PurchasesWorkspace({
       ),
     [],
   );
-  const prepare = useCallback((lines: PurchaseSeed[]) => {
-    setDraft(lines);
-    setSequence((n) => n + 1);
-    setVisited((old) => new Set([...old, "orders"]));
-    setTab("orders");
-  }, []);
+  const prepare = useCallback(
+    (lines: PurchaseSeed[]) => {
+      setDraft(lines);
+      setSequence((n) => n + 1);
+      updateQuery({ selectedTab: "orders", order: null, item: null });
+    },
+    [updateQuery],
+  );
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-8 text-brand">
       <header className="flex flex-wrap items-start justify-between gap-5">
@@ -101,7 +115,6 @@ export function PurchasesWorkspace({
         onValueChange={(id) => {
           if (locked) return;
           setTab(id);
-          setVisited((old) => new Set([...old, id]));
         }}
       >
         <Tabs.List aria-label="Compras">
@@ -149,8 +162,8 @@ export function PurchasesWorkspace({
               key={`orders:${sequence}`}
               actorId={actorId}
               timeZone={timeZone}
-              initialOrderId={initialOrderId}
               initialDraft={draft}
+              seedLines={initialLines}
               embedded
               onBusy={ordersBusy}
             />

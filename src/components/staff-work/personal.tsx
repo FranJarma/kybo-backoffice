@@ -1,4 +1,6 @@
 "use client";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -19,9 +21,12 @@ export function PersonalWork({
   initialTab?: "tasks" | "production";
   showTabControls?: boolean;
 }) {
-  const [tab, setTab] = useState<"preparation" | "production">(
-    initialTab === "production" ? "production" : "preparation",
+  const fixedTab = initialTab === "production" ? "production" : "preparation";
+  const [queryTab, setTab] = useQueryState(
+    "workTab",
+    queryEnum(["preparation", "production"], fixedTab),
   );
+  const tab = showTabControls ? queryTab : fixedTab;
   const [snapshot, setSnapshot] = useState<{
     key: string;
     data: StaffWorkSnapshot;

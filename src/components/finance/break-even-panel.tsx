@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -333,7 +334,7 @@ export function BreakEvenPanel({
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <label className="grid content-start gap-2 text-xs font-medium">
                 <FieldCaption required>Canal de venta</FieldCaption>
-                <select
+                <Select
                   required
                   className="form-control"
                   value={currentInputs.channel}
@@ -346,11 +347,11 @@ export function BreakEvenPanel({
                       {channel.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label className="grid content-start gap-2 text-xs font-medium">
                 <FieldCaption required>Medio de pago</FieldCaption>
-                <select
+                <Select
                   required
                   className="form-control"
                   value={currentInputs.methodId}
@@ -367,7 +368,7 @@ export function BreakEvenPanel({
                       {item.name}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <span className="font-normal text-muted">
                   {method?.percent == null
                     ? "Comisión pendiente de configuración"
@@ -468,7 +469,7 @@ export function BreakEvenPanel({
                 <FieldCaption optional>
                   Agregar producto a la mezcla
                 </FieldCaption>
-                <select
+                <Select
                   className="form-control"
                   value=""
                   disabled={selectedProducts.size >= snapshot.products.length}
@@ -492,7 +493,7 @@ export function BreakEvenPanel({
                         {product.kind === "combo" ? " · combo" : ""}
                       </option>
                     ))}
-                </select>
+                </Select>
               </label>
               {currentInputs.entries.length ? (
                 <div className="divide-y divide-line">

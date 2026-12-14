@@ -1,4 +1,8 @@
 "use client";
+import { useDraftField } from "@/components/ui/draft-memory";
+import { useQueryState } from "@/components/ui/use-query-state";
+import { queryEnum } from "@/lib/query-state";
+import { Select } from "@/components/ui/select";
 import { PreparationFields, emptyPreparation } from "./preparation-fields";
 import { CostPreview } from "./cost-preview";
 import { VariantCostPreview } from "./variant-cost-preview";
@@ -73,16 +77,22 @@ export function ModifierRecipeEditor({
   productId?: string;
   view?: RecipeEditorView;
 }) {
-  const [preparation, setPreparation] = useState(
+  const [preparation, setPreparation] = useDraftField(
+    "preparation",
     initial?.preparation ?? emptyPreparation,
   );
   const tabsId = useId();
-  const [localView, setLocalView] = useState<RecipeEditorView>("recipe");
+  const [localView, setLocalView] = useQueryState(
+    "editorTab",
+    queryEnum(["recipe", "cost", "preparation"], "recipe"),
+  );
   const activeView = view ?? localView;
-  const [targetId, setTargetId] = useState(
+  const [targetId, setTargetId] = useDraftField(
+    "targetId",
     initial?.targetId ?? productId ?? "",
   );
-  const [fixed, setFixed] = useState<ComponentDraft[]>(
+  const [fixed, setFixed] = useDraftField<ComponentDraft[]>(
+    "fixed",
     () =>
       initial?.lines
         .filter((l) => !l.optional && l.options.length === 1)
@@ -92,7 +102,8 @@ export function ModifierRecipeEditor({
           wastePercent: inputDecimal(l.options[0].wastePercent ?? "0.00"),
         })) ?? [],
   );
-  const [groups, setGroups] = useState<GroupDraft[]>(
+  const [groups, setGroups] = useDraftField<GroupDraft[]>(
+    "groups",
     () =>
       initial?.configuration?.groups.map((g) => ({
         groupId: g.groupId ?? "",
@@ -142,10 +153,11 @@ export function ModifierRecipeEditor({
   const [available, setAvailable] = useState<
       { id: string; name: string; archivedAt: string | null }[]
     >([]),
-    [chosen, setChosen] = useState(""),
+    [chosen, setChosen] = useDraftField("chosen", ""),
     [localError, setLocalError, localErrorAttempt] = useErrorFeedback(),
     [busy, setBusy] = useState(false);
-  const [legacyReviewed, setLegacyReviewed] = useState(
+  const [legacyReviewed, setLegacyReviewed] = useDraftField(
+    "legacyReviewed",
     initial?.compositionModel !== "legacy",
   );
   useEffect(() => {
@@ -691,7 +703,7 @@ export function ModifierRecipeEditor({
                   {o.kind === "composition" && (
                     <>
                       <Field label={`Composición ${o.name}`} required>
-                        <select
+                        <Select
                           className="form-control"
                           aria-label={`Composición ${o.name}`}
                           required
@@ -707,7 +719,7 @@ export function ModifierRecipeEditor({
                           <option value="override">
                             Composición propia para este producto
                           </option>
-                        </select>
+                        </Select>
                       </Field>
                       {o.mode === "override" && (
                         <ComponentFields
@@ -726,7 +738,7 @@ export function ModifierRecipeEditor({
           <div className="flex items-end gap-2">
             <div className="min-w-0 flex-1">
               <Field label="Grupo reutilizable" optional>
-                <select
+                <Select
                   className="form-control"
                   value={chosen}
                   onChange={(e) => setChosen(e.target.value)}
@@ -739,7 +751,7 @@ export function ModifierRecipeEditor({
                         {g.name}
                       </option>
                     ))}
-                </select>
+                </Select>
               </Field>
             </div>
             <Button

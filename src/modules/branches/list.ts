@@ -1,9 +1,14 @@
+import { nameOrderKeySql } from "@/db/name-order";
 import { and, eq, isNull, or } from "drizzle-orm";
 import { branches, branchMemberships } from "@/db/branch-schema";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
 
-export async function listAccessibleBranches(db: AppDb, actor: Actor) {
+export async function listAccessibleBranches(
+  db: AppDb,
+  actor: Actor,
+  purpose: "directory" | "default" = "directory",
+) {
   return db
     .select({
       id: branches.id,
@@ -33,8 +38,11 @@ export async function listAccessibleBranches(db: AppDb, actor: Actor) {
       ),
     )
     .orderBy(
-      ...(actor.role === "staff"
-        ? [branches.createdAt, branches.id]
-        : [branches.name, branches.id]),
+      purpose === "directory"
+        ? nameOrderKeySql(branches.name)
+        : actor.role === "staff"
+          ? branches.createdAt
+          : branches.name,
+      branches.id,
     );
 }

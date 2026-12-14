@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Check, Plus, X } from "lucide-react";
 import { Input } from "./input";
 import { cn } from "@/lib/utils";
@@ -58,7 +58,10 @@ export function SearchCombobox({
       required && !value ? "Seleccioná una opción de la lista." : "",
     );
   }, [required, value]);
-  const rows = filterComboboxOptions(options, query, filterMode);
+  const rows = useMemo(
+    () => filterComboboxOptions(options, query, filterMode),
+    [options, query, filterMode],
+  );
   const normalized = query.trim().replace(/\s+/g, " ");
   const exact = rows.filter(
     (option) =>
