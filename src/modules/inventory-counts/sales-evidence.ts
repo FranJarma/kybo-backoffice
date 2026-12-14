@@ -2,6 +2,23 @@ import { completionPortion } from "@/modules/fulfillment/quantities";
 import { integer, safeScaled, six } from "@/modules/inventory/decimal";
 import type { CountLedgerMovement } from "./movement-classification";
 
+export type CountSaleReservationEvidence = {
+  allocationId: string;
+  itemId: string;
+  allocated: string;
+  consumed: string;
+  released: string;
+};
+export type CountSaleIntervalEvidence = {
+  /** Null means that this is the first physical observation. */
+  reservationsAtBaseline: CountSaleReservationEvidence[] | null;
+  /** Subject-scope ledger members, never companion component rows. */
+  movementIds: string[];
+  /** A discovery hint, not proof of physical interval membership. */
+  legacyContext: boolean;
+  ambiguousExecutionIds: string[];
+};
+
 /** Stored sale components already include modifiers and combo choices. No
  * recipe service or current catalog composition is an input to this verifier. */
 export type CountSaleEvidence = {
@@ -40,13 +57,9 @@ export type CountSaleEvidence = {
     revision: number;
   }[];
   /** These counters come from the count snapshot, not today's reservation. */
-  reservationsAtCutoff: {
-    allocationId: string;
-    itemId: string;
-    allocated: string;
-    consumed: string;
-    released: string;
-  }[];
+  reservationsAtCutoff: CountSaleReservationEvidence[];
+  /** Added evidence is optional so published version-1 history remains readable. */
+  interval?: CountSaleIntervalEvidence;
   returnDocumentIds: string[];
   unresolvedCancellation: boolean;
 };
@@ -71,13 +84,72 @@ export type CountSalesInspection = {
   limitations: string[];
 };
 
+function pendingQuantity(rows: readonly CountSaleReservationEvidence[]) {
+  return rows.reduce(
+    (sum, row) =>
+      sum +
+      integer(row.allocated) -
+      integer(row.consumed) -
+      integer(row.released),
+    0n,
+  );
+}
+function reservationsChanged(
+  baseline: readonly CountSaleReservationEvidence[] | null,
+  current: readonly CountSaleReservationEvidence[],
+) {
+  if (baseline === null) return current.length > 0;
+  const previous = new Map(baseline.map((row) => [row.allocationId, row]));
+  return (
+    baseline.length !== current.length ||
+    current.some((row) => {
+      const before = previous.get(row.allocationId);
+      return (
+        !before ||
+        before.itemId !== row.itemId ||
+        before.allocated !== row.allocated ||
+        before.consumed !== row.consumed ||
+        before.released !== row.released
+      );
+    })
+  );
+}
+function relevantToInterval(line: CountSaleEvidence) {
+  if (!line.interval) return true;
+  const changed = reservationsChanged(
+    line.interval.reservationsAtBaseline,
+    line.reservationsAtCutoff,
+  );
+  const pending = pendingQuantity(line.reservationsAtCutoff);
+  const settledBefore =
+    Boolean(line.interval.reservationsAtBaseline?.length) &&
+    !changed &&
+    pending === 0n;
+  return (
+    line.interval.movementIds.length > 0 ||
+    changed ||
+    pending > 0n ||
+    line.unresolvedCancellation ||
+    (line.interval.legacyContext && !settledBefore)
+  );
+}
+
 /** Coherence checks explain real ledger rows; their expected component amounts
  * are diagnostics and are never added to a count's physical balance. */
 export function inspectCountSaleEvidence(
   lines: readonly CountSaleEvidence[],
   movements: readonly CountLedgerMovement[],
 ): CountSalesInspection {
-  const inspected = lines.map((line): CountInspectedSale => {
+  const relevant = lines.filter(
+    (line) => line.lineKind !== "combo" && relevantToInterval(line),
+  );
+  const relevantIds = new Set(relevant.map((line) => line.saleLineId));
+  const parentIds = new Set(relevant.map((line) => line.parentLineId));
+  const selected = lines.filter(
+    (line) =>
+      relevantIds.has(line.saleLineId) || parentIds.has(line.saleLineId),
+  );
+  const inspected = selected.map((line): CountInspectedSale => {
     const limitations = new Set<string>();
     const isComboParent = line.lineKind === "combo";
     const lineMovements = movements.filter(
@@ -94,17 +166,59 @@ export function inspectCountSaleEvidence(
       if (line.components.some((component) => !component.stockTracked))
         limitations.add("untracked_sale_component");
     }
-    const pending = line.reservationsAtCutoff.reduce(
-      (sum, row) =>
-        sum +
-        integer(row.allocated) -
-        integer(row.consumed) -
-        integer(row.released),
-      0n,
-    );
+    const pending = pendingQuantity(line.reservationsAtCutoff);
     if (pending > 0n) limitations.add("sale_fulfillment_pending");
     if (line.unresolvedCancellation)
       limitations.add("sale_cancellation_unresolved");
+    if (!isComboParent && line.interval) {
+      const before = line.interval.reservationsAtBaseline;
+      if (
+        line.interval.ambiguousExecutionIds.length ||
+        (line.interval.legacyContext &&
+          !line.interval.movementIds.length &&
+          !before?.length &&
+          !line.reservationsAtCutoff.length)
+      )
+        limitations.add("sale_execution_timing_uncertain");
+      if (
+        before !== null &&
+        (before.length || line.reservationsAtCutoff.length)
+      ) {
+        const consumedChange =
+          line.reservationsAtCutoff.reduce(
+            (sum, row) => sum + integer(row.consumed),
+            0n,
+          ) - before.reduce((sum, row) => sum + integer(row.consumed), 0n);
+        const memberIds = new Set(line.interval.movementIds);
+        const recorded = -lineMovements
+          .filter(
+            (row) =>
+              memberIds.has(row.movementId) &&
+              ["sale_consume", "direct_dispatch"].includes(row.action),
+          )
+          .reduce((sum, row) => sum + integer(row.quantity), 0n);
+        if (consumedChange !== recorded)
+          limitations.add("sale_reservation_consumption_mismatch");
+        if (
+          consumedChange > 0n &&
+          !line.events.some(
+            (event) =>
+              (line.mode === "recipe" && event.action === "complete") ||
+              (line.mode === "direct" && event.action === "deliver"),
+          )
+        )
+          limitations.add("fulfillment_event_missing");
+        if (
+          before.some(
+            (row) =>
+              !line.reservationsAtCutoff.some(
+                (current) => current.allocationId === row.allocationId,
+              ),
+          )
+        )
+          limitations.add("sale_reservation_history_incomplete");
+      }
+    }
     const executions = isComboParent
       ? []
       : [...line.events]
@@ -203,6 +317,19 @@ export function inspectCountSaleEvidence(
       reservationsAtCutoff: line.reservationsAtCutoff.map((row) => ({
         ...row,
       })),
+      ...(line.interval
+        ? {
+            interval: {
+              ...line.interval,
+              reservationsAtBaseline:
+                line.interval.reservationsAtBaseline?.map((row) => ({
+                  ...row,
+                })) ?? null,
+              movementIds: [...line.interval.movementIds],
+              ambiguousExecutionIds: [...line.interval.ambiguousExecutionIds],
+            },
+          }
+        : {}),
       returnDocumentIds: [...line.returnDocumentIds],
       executions,
       pendingQuantity: six(safeScaled(pending, 18)),

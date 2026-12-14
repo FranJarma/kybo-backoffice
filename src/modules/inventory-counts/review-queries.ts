@@ -99,6 +99,13 @@ const saleEvent = z.object({
   quantity: z.number().int(),
   revision: z.number().int(),
 });
+const saleReservation = z.object({
+  allocationId: z.string(),
+  itemId: z.string(),
+  allocated: decimal,
+  consumed: decimal,
+  released: decimal,
+});
 const saleEvidence = z.object({
   saleId: z.string(),
   saleNumber: z.number().int(),
@@ -131,15 +138,15 @@ const saleEvidence = z.object({
     }),
   ),
   events: z.array(saleEvent),
-  reservationsAtCutoff: z.array(
-    z.object({
-      allocationId: z.string(),
-      itemId: z.string(),
-      allocated: decimal,
-      consumed: decimal,
-      released: decimal,
-    }),
-  ),
+  reservationsAtCutoff: z.array(saleReservation),
+  interval: z
+    .object({
+      reservationsAtBaseline: z.array(saleReservation).nullable(),
+      movementIds: z.array(z.string()),
+      legacyContext: z.boolean(),
+      ambiguousExecutionIds: z.array(z.string()),
+    })
+    .optional(),
   returnDocumentIds: z.array(z.string()),
   unresolvedCancellation: z.boolean(),
   executions: z.array(

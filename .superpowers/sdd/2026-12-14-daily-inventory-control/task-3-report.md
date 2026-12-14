@@ -2,7 +2,7 @@
 
 ## Scope and status
 
-Implemented and ready for independent scoped review: pure calculations, immutable comparison publication, private administrator queries, and historical sales/production evidence. Final focused verification: **50 tests passed**, scoped ESLint **exit 0**, isolated Task 3 TypeScript check **exit 0**.
+Initial implementation: pure calculations, immutable comparison publication, private administrator queries, and historical sales/production evidence. Its initial focused verification was **50 tests passed**, scoped ESLint **exit 0**, isolated Task 3 TypeScript check **exit 0**. **Fix round 1** below resolves the two Important review findings and supersedes that checkpoint with **54 passing tests**, clean scoped lint, and clean isolated Task 3 typecheck; independent rereview is pending.
 
 Task diff base: `e6a43313833d3b8a019e730fe4e67c0142c33c15`. Database integration began only after the parent authorized the concrete foundation at `f01b81b`; final acceptance remains subject to the parent's independent review. The scoped commit includes this report; its hash is supplied in the handoff.
 
@@ -152,3 +152,113 @@ The global TypeScript command passed earlier in the work. Its last run returned 
 - The DB fixture proves deterministic calculations, persistence, guards, and privacy at the module boundary. Real PostgreSQL concurrency, capture protocols, route/RSC transport leakage, and operational UI activation belong to their dedicated tasks and are not claimed by this PGlite suite.
 
 No unresolved Task 3 implementation defect is known. Independent scoped review remains the final acceptance gate.
+
+## Fix round 1 of 5 — interval sales coverage
+
+Reviewed head: `31c254f066d5802c3a4b05de44b02334f1fe8581`. Read the complete `task-3-review.md` and this report. The parent agreed with both Important findings, with no plan conflict. The receiving-code-review skill was applied, and the existing focused TDD workflow continued. The following replaces the initial implementation's sales-discovery/relevance behavior; the physical calculation, authorization guards, and publication order remain intact.
+
+### I1 — missing movement must not hide documented execution
+
+**Confirmed RED:** a direct sale was created before A and recovered through frozen reservation membership. A declared 10 with consumed counter zero. A deliberately incomplete historical dispatch retained a delivery event for 2 and settled counters consumed 2, without a stock movement. B declared 8. The original reader exposed zero events because it queried execution operations exclusively from subject movements.
+
+**Fix:** the builder reads the immutable snapshot for the linked physical baseline as well as the current snapshot. Candidate reservation membership is the union of those snapshots. Execution events are discovered by the candidate sale lines independently of subject-movement existence. Both snapshots' allocated/consumed/released counters are retained in evidence; they qualify coverage and never supply physical quantity.
+
+The reader distinguishes operations supported by this comparison's subject movements from known subject consumption in other intervals. When frozen consumption increases beyond recorded subject consumption, otherwise unanchored consuming events are retained as ambiguous context. Their IDs are explicit in `interval.ambiguousExecutionIds`; the result includes `sale_execution_timing_uncertain`. The coherence verifier detects `sale_consumption_mismatch`, and the independent frozen-counter check detects `sale_reservation_consumption_mismatch`. If the counters changed but no consuming event exists, `fulfillment_event_missing` still makes the comparison provisional. Known missing baseline allocation history yields `sale_reservation_history_incomplete` rather than being silently treated as complete.
+
+**Verified result:** the real DB event is exposed; baseline consumed 0 and current consumed 2 are preserved; no movement is manufactured; physical net remains `0.000000`, expected physical remains `10.000000`, observed remains `8.000000`, and period difference remains `-2.000000`. Status is provisional and coverage incomplete. Reading the published comparison returns exactly the persisted evidence, including the new interval metadata.
+
+### I2 — settled history must not contaminate a new physical interval
+
+**Confirmed RED using real services:** a configurable recipe with a tracked input and untracked water was sold, prepared, delivered, and fully settled before reviewed A. A and B both declared 9, and both froze identical settled allocation counters. The original implementation returned provisional coverage solely because the old water companion was untracked.
+
+**Fix:** immutable snapshot membership and current-period relevance are separate. The pure verifier applies current limitations only to lines with subject interval movements, changed frozen counters, pending execution, unresolved cancellation, or conservatively discovered ambiguous legacy context. An unchanged fully settled baseline/current allocation is excluded, even when sale creation time also happens to match the contextual discovery window. Combo parents remain only when a relevant child needs that explanation. Sale creation time never selects or adds physical movement membership.
+
+**Verified result:** the new interval has no sales lines or movements, physical net `0.000000`, difference `0.000000`, conclusive status, complete coverage, and no limitations. The prior comparison's ID, complete stored coverage, original untracked-component limitation, and review event history remain unchanged. A pure regression separately proves that a known unresolved cancellation still qualifies even when the physical allocation is already settled.
+
+### Contract and implementation boundaries
+
+Only three owned modules, the two owned test files, and this report changed. No schema, capture snapshot producer, shared type/access code, command runner, UI, migration, dependency, or shared test helper was changed. Both new DB scenarios use the existing in-memory disposable fixture. The incomplete historical dispatch is seeded through valid rows and constraints; no trigger, guard, migration, or fixture was weakened.
+
+New exported types in `sales-evidence.ts` are `CountSaleReservationEvidence` and `CountSaleIntervalEvidence`. `CountSaleEvidence.interval` is optional for compatibility with already published classification-policy version 1 evidence. New comparisons include:
+
+```ts
+interval: {
+  reservationsAtBaseline: CountSaleReservationEvidence[] | null;
+  movementIds: string[];       // this item's/location's exact comparison members
+  legacyContext: boolean;     // discovery hint, never physical membership
+  ambiguousExecutionIds: string[];
+}
+```
+
+The typed Zod adapter explicitly validates this optional object and retains it in administrator DTOs. Existing builder/query function signatures are unchanged. New warning keys are `sale_execution_timing_uncertain`, `sale_reservation_consumption_mismatch`, and `sale_reservation_history_incomplete`; the existing `fulfillment_event_missing` and `sale_consumption_mismatch` are reused.
+
+The database has no frozen fulfillment-event frontier in the count snapshot. Consequently an unanchored event is not asserted to have physically occurred between A and B; it is retained as uncertain evidence when frozen counter changes or legacy context justify investigation. Physical movement totals remain sequence/attribution-based. No architectural or permission decision remains outstanding for these two findings.
+
+### Round 1 commands and observed outputs
+
+1. **DB RED**, before production edits:
+
+   ```sh
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-sales.integration.test.ts -t 'recovers pre-baseline execution|keeps unchanged settled sales'
+   ```
+
+   Output: **1 file failed; 2 failed, 13 skipped; 6.56s; exit 1**. I1 failed because `events: []` did not include the inserted delivery event. I2 failed because `status: provisional`, `complete: false`, and `untracked_sale_component` replaced expected conclusive/complete/empty limitations. Both fixtures initialized and reached their intended behavioral assertions.
+
+2. **Pure RED**, before changing the verifier:
+
+   ```sh
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= node node_modules/vitest/vitest.mjs run tests/inventory-count-comparison.test.ts -t 'qualifies changed frozen consumption|excludes unchanged settled history'
+   ```
+
+   Output: **1 file failed; 2 failed, 32 skipped; 355ms; exit 1**. The counter-only case had no warnings; unchanged settled history still emitted the untracked-component warning.
+
+3. **Pure GREEN**, after adding interval relevance and counter qualification:
+
+   ```sh
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= node node_modules/vitest/vitest.mjs run tests/inventory-count-comparison.test.ts
+   ```
+
+   Output: **1 file passed; 34 passed; 282ms; exit 0**.
+
+4. **DB GREEN**, after the reader and adapter fixes: repeated the exact command in step 1.
+
+   Output: **1 file passed; 2 passed, 13 skipped; 6.67s; exit 0**.
+
+5. **Whole focused Task 3 regression**:
+
+   ```sh
+   DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-sales.integration.test.ts tests/inventory-count-comparison.test.ts tests/fulfillment-quantities.unit.test.ts
+   ```
+
+   First output: **3 files passed; 54 passed; 9.81s; exit 0**. After strengthening I1 assertions for timing metadata, counter warnings, and persisted-query round-trip, the same command again returned **3 files passed; 54 passed; 9.73s; exit 0**. This is the final test run: **34 pure Task 3 + 15 disposable DB Task 3 + 5 existing fulfillment tests**.
+
+6. **Scoped lint**:
+
+   ```sh
+   node node_modules/eslint/bin/eslint.js src/modules/inventory-counts/movement-classification.ts src/modules/inventory-counts/comparison-calculation.ts src/modules/inventory-counts/sales-evidence.ts src/modules/inventory-counts/comparison.ts src/modules/inventory-counts/review-queries.ts tests/inventory-count-comparison.test.ts tests/inventory-count-sales.integration.test.ts
+   ```
+
+   Output: **no diagnostics; exit 0**.
+
+7. **Isolated Task 3 typecheck**:
+
+   ```sh
+   node node_modules/typescript/bin/tsc --noEmit --pretty false --incremental false --project /tmp/kybo-count-task3-tsconfig.json
+   ```
+
+   Output: **no diagnostics; exit 0**. The config and scope are the same as the initial report. No global or package-wide suite/typecheck was run in this fix round.
+
+8. **Formatting and whitespace**:
+
+   ```sh
+   node node_modules/prettier/bin/prettier.cjs --write src/modules/inventory-counts/comparison.ts src/modules/inventory-counts/sales-evidence.ts src/modules/inventory-counts/review-queries.ts tests/inventory-count-comparison.test.ts tests/inventory-count-sales.integration.test.ts
+   git diff --check
+   ```
+
+   Prettier reported the five requested owned files and **exit 0**. After the final test-assertion addition, formatting that test alone reported **unchanged; exit 0**. The whitespace check returned **no output; exit 0**.
+
+### Self-review and handoff
+
+Read the complete owned code/test diff after formatting. Confirmed that physical calculation inputs are unchanged; companion rows are explanation-only; baseline counters come from the exact linked immutable snapshot; settled-history filtering does not erase published comparisons; and the optional typed interval extension preserves the historical read contract. Existing partial preparation, direct dispatch, combo/modifier, cancellation/return, private access, amendment, attribution, and publication tests all remain green.
+
+I1 and I2 are addressed and ready for the parent's scoped rereview. Existing Task 4 authorization/replay and explicit-version-rebuild obligations remain as documented above. The fix commit SHA is supplied in the handoff; only the six paths listed in this round are committed.

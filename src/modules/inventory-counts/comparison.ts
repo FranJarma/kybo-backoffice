@@ -560,6 +560,7 @@ async function readSalesEvidence(
   observation: ObservationRow,
   baseline: ObservationRow | null,
   snapshot: CountStockSnapshot,
+  baselineSnapshot: CountStockSnapshot | null,
   movementRows: CountLedgerMovement[],
   documents: CountDocumentEvidence[],
 ) {
@@ -569,7 +570,11 @@ async function readSalesEvidence(
     ),
   );
   const reservationIds = [
-    ...new Set(snapshot.reservations.map((row) => row.reservationId)),
+    ...new Set(
+      [...snapshot.reservations, ...(baselineSnapshot?.reservations ?? [])].map(
+        (row) => row.reservationId,
+      ),
+    ),
   ];
   if (reservationIds.length) {
     const reservedLines = await tx
@@ -593,6 +598,7 @@ async function readSalesEvidence(
   }
   // This timestamp window only discovers legacy/missing document context. It
   // never selects a movement or changes the physical sequence interval.
+  const contextualLineIds = new Set<string>();
   if (baseline) {
     const contextual = await tx
       .select({ id: saleLines.id })
@@ -619,7 +625,10 @@ async function readSalesEvidence(
           ),
         ),
       );
-    for (const row of contextual) lineIds.add(row.id);
+    for (const row of contextual) {
+      lineIds.add(row.id);
+      contextualLineIds.add(row.id);
+    }
   }
   if (!lineIds.size) return inspectCountSaleEvidence([], []);
   const children = await tx
@@ -678,27 +687,29 @@ async function readSalesEvidence(
     .select()
     .from(saleLineModifiers)
     .where(inArray(saleLineModifiers.saleLineId, [...lineIds]));
+  // Discover execution provenance from candidate lines, independently of stock
+  // movements. An incomplete historical dispatch may have only frozen counter
+  // changes and a fulfillment event. Its physical quantity still comes only
+  // from the ledger, and an unanchored event remains explicitly uncertain.
+  const executions = await tx
+    .select()
+    .from(fulfillmentEvents)
+    .where(
+      and(
+        eq(fulfillmentEvents.branchId, observation.branchId),
+        inArray(fulfillmentEvents.saleLineId, [...lineIds]),
+      ),
+    );
   const operationIds = [
     ...new Set(
-      movementRows
-        .filter((row) =>
+      [
+        ...movementRows.filter((row) =>
           ["sale_consume", "direct_dispatch"].includes(row.action),
-        )
-        .map((row) => row.operationId),
+        ),
+        ...executions,
+      ].map((row) => row.operationId),
     ),
   ];
-  const executions = operationIds.length
-    ? await tx
-        .select()
-        .from(fulfillmentEvents)
-        .where(
-          and(
-            eq(fulfillmentEvents.branchId, observation.branchId),
-            inArray(fulfillmentEvents.saleLineId, [...lineIds]),
-            inArray(fulfillmentEvents.operationId, operationIds),
-          ),
-        )
-    : [];
   const saleDocumentIds = rows.flatMap((row) =>
     row.fulfillment ? [row.fulfillment.documentId] : [],
   );
@@ -742,81 +753,153 @@ async function readSalesEvidence(
         )
     : [];
   const evidence = rows.map(
-    ({ line, order, sale, fulfillment }): CountSaleEvidence => ({
-      saleId: sale.id,
-      saleNumber: sale.number,
-      orderId: order.id,
-      saleLineId: line.id,
-      name: line.name,
-      lineKind: line.lineKind,
-      parentLineId: line.parentLineId,
-      recipeVersionId: line.recipeVersionId,
-      compositionStatus: line.compositionStatus,
-      quantity: line.quantity,
-      documentId: fulfillment?.documentId ?? null,
-      mode:
-        fulfillment?.mode === "recipe" || fulfillment?.mode === "direct"
-          ? fulfillment.mode
-          : null,
-      financialStatus: sale.status,
-      components: components
-        .filter((row) => row.component.saleLineId === line.id)
-        .map(({ component, stockTracked }) => ({
-          itemId: component.itemId,
-          name: component.name,
-          baseUnit: component.baseUnit,
-          quantity: component.quantity,
-          stockTracked,
-        })),
-      modifiers: modifiers
-        .filter((modifier) => modifier.saleLineId === line.id)
-        .map((modifier) => ({
-          groupName: modifier.groupName,
-          optionName: modifier.optionName,
-          count: modifier.count,
-          instruction: modifier.instruction,
-        })),
-      events: executions
-        .filter((event) => event.saleLineId === line.id)
-        .map((event) => ({
-          eventId: event.id,
-          operationId: event.operationId,
-          action: event.action,
-          quantity: event.quantity,
-          revision: event.revision,
-        })),
-      reservationsAtCutoff: snapshot.reservations
-        .filter(
-          (reservation) =>
-            reservation.reservationId === fulfillment?.reservationId,
-        )
-        .map((row) => ({
-          allocationId: row.allocationId,
-          itemId: observation.itemId,
-          allocated: row.allocated,
-          consumed: row.consumed,
-          released: row.released,
-        })),
-      returnDocumentIds: documents
+    ({ line, order, sale, fulfillment }): CountSaleEvidence => {
+      const frozenReservations = (stock: CountStockSnapshot) =>
+        stock.reservations
+          .filter((row) => row.reservationId === fulfillment?.reservationId)
+          .map((row) => ({
+            allocationId: row.allocationId,
+            itemId: observation.itemId,
+            allocated: row.allocated,
+            consumed: row.consumed,
+            released: row.released,
+          }));
+      const current = frozenReservations(snapshot);
+      const previous = baselineSnapshot
+        ? frozenReservations(baselineSnapshot)
+        : null;
+      const subjectRows = movementRows.filter(
+        (row) => row.documentId === fulfillment?.documentId,
+      );
+      const consumptionRows = subjectRows.filter((row) =>
+        ["sale_consume", "direct_dispatch"].includes(row.action),
+      );
+      const recordedConsumption = -consumptionRows.reduce(
+        (sum, row) => sum + integer(row.quantity),
+        0n,
+      );
+      const consumptionChange =
+        previous === null
+          ? null
+          : current.reduce((sum, row) => sum + integer(row.consumed), 0n) -
+            previous.reduce((sum, row) => sum + integer(row.consumed), 0n);
+      const intervalOperations = new Set(
+        consumptionRows.map((row) => row.operationId),
+      );
+      // Known subject-scope consumption outside the member set belongs to some
+      // other interval. It must not be reverified as this interval's execution.
+      const anchoredOperations = new Set(
+        companions
+          .filter(
+            (row) =>
+              row.documentId === fulfillment?.documentId &&
+              row.itemId === observation.itemId &&
+              row.locationId === observation.locationId &&
+              ["sale_consume", "direct_dispatch"].includes(row.action),
+          )
+          .map((row) => row.operationId),
+      );
+      const missingConsumption =
+        consumptionChange !== null && consumptionChange > recordedConsumption;
+      const uncertainLegacy =
+        contextualLineIds.has(line.id) && !current.length && !previous?.length;
+      const ambiguous = executions.filter(
+        (event) =>
+          event.saleLineId === line.id &&
+          ((fulfillment?.mode === "recipe" && event.action === "complete") ||
+            (fulfillment?.mode === "direct" && event.action === "deliver")) &&
+          !anchoredOperations.has(event.operationId) &&
+          (missingConsumption || uncertainLegacy),
+      );
+      const ambiguousIds = new Set(ambiguous.map((event) => event.id));
+      const returnDocumentIds = documents
         .filter(
           (document) =>
             document.kind === "return" && document.saleLineId === line.id,
         )
-        .map((document) => document.documentId),
-      unresolvedCancellation: resolutions.some(
-        (resolution) =>
-          resolution.saleId === sale.id && resolution.state === "pending",
-      ),
-    }),
+        .map((document) => document.documentId);
+      return {
+        saleId: sale.id,
+        saleNumber: sale.number,
+        orderId: order.id,
+        saleLineId: line.id,
+        name: line.name,
+        lineKind: line.lineKind,
+        parentLineId: line.parentLineId,
+        recipeVersionId: line.recipeVersionId,
+        compositionStatus: line.compositionStatus,
+        quantity: line.quantity,
+        documentId: fulfillment?.documentId ?? null,
+        mode:
+          fulfillment?.mode === "recipe" || fulfillment?.mode === "direct"
+            ? fulfillment.mode
+            : null,
+        financialStatus: sale.status,
+        components: components
+          .filter((row) => row.component.saleLineId === line.id)
+          .map(({ component, stockTracked }) => ({
+            itemId: component.itemId,
+            name: component.name,
+            baseUnit: component.baseUnit,
+            quantity: component.quantity,
+            stockTracked,
+          })),
+        modifiers: modifiers
+          .filter((modifier) => modifier.saleLineId === line.id)
+          .map((modifier) => ({
+            groupName: modifier.groupName,
+            optionName: modifier.optionName,
+            count: modifier.count,
+            instruction: modifier.instruction,
+          })),
+        events: executions
+          .filter(
+            (event) =>
+              event.saleLineId === line.id &&
+              (intervalOperations.has(event.operationId) ||
+                ambiguousIds.has(event.id)),
+          )
+          .map((event) => ({
+            eventId: event.id,
+            operationId: event.operationId,
+            action: event.action,
+            quantity: event.quantity,
+            revision: event.revision,
+          })),
+        reservationsAtCutoff: current,
+        interval: {
+          reservationsAtBaseline: previous,
+          movementIds: [
+            ...subjectRows,
+            ...movementRows.filter((row) =>
+              returnDocumentIds.includes(row.documentId),
+            ),
+          ].map((row) => row.movementId),
+          legacyContext: contextualLineIds.has(line.id),
+          ambiguousExecutionIds: [...ambiguousIds],
+        },
+        returnDocumentIds,
+        unresolvedCancellation: resolutions.some(
+          (resolution) =>
+            resolution.saleId === sale.id && resolution.state === "pending",
+        ),
+      };
+    },
   );
   for (const document of documents)
     document.saleId =
       evidence.find((line) => line.saleLineId === document.saleLineId)
         ?.saleId ?? null;
-  return inspectCountSaleEvidence(evidence, [
-    ...companions,
-    ...movementRows.filter((row) => row.action === "return"),
-  ]);
+  const inspectedOperations = new Set(
+    evidence.flatMap((line) => line.events.map((event) => event.operationId)),
+  );
+  const inspectionRows = new Map(
+    [
+      ...companions.filter((row) => inspectedOperations.has(row.operationId)),
+      ...movementRows,
+    ].map((row) => [row.movementId, row]),
+  );
+  return inspectCountSaleEvidence(evidence, [...inspectionRows.values()]);
 }
 
 export function projectCountComparison(
@@ -950,21 +1033,38 @@ export async function buildCountComparison(
       baselineSession.status !== "submitted")
   )
     invalidEvidence();
-  const [snapshot] = await tx
+  const storedSnapshots = await tx
     .select()
     .from(snapshots)
     .where(
       and(
-        eq(snapshots.id, observation.snapshotId),
         eq(snapshots.branchId, ctx.branchId),
-        eq(snapshots.entryId, observation.entryId),
+        inArray(snapshots.id, [
+          observation.snapshotId,
+          ...(baseline ? [baseline.snapshotId] : []),
+        ]),
       ),
     );
+  const snapshot = storedSnapshots.find(
+    (row) =>
+      row.id === observation.snapshotId && row.entryId === observation.entryId,
+  );
+  const baselineSnapshot = baseline
+    ? storedSnapshots.find(
+        (row) =>
+          row.id === baseline.snapshotId && row.entryId === baseline.entryId,
+      )
+    : null;
   if (
     !snapshot ||
     snapshot.stockSnapshot.version !== 1 ||
     !Array.isArray(snapshot.stockSnapshot.lots) ||
-    !Array.isArray(snapshot.stockSnapshot.reservations)
+    !Array.isArray(snapshot.stockSnapshot.reservations) ||
+    (baseline &&
+      (!baselineSnapshot ||
+        baselineSnapshot.stockSnapshot.version !== 1 ||
+        !Array.isArray(baselineSnapshot.stockSnapshot.lots) ||
+        !Array.isArray(baselineSnapshot.stockSnapshot.reservations)))
   )
     invalidEvidence();
   const relatedSessions = [
@@ -1023,6 +1123,7 @@ export async function buildCountComparison(
     observation,
     baseline,
     snapshot.stockSnapshot,
+    baselineSnapshot?.stockSnapshot ?? null,
     relevantRows,
     documents,
   );

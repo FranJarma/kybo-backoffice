@@ -19,11 +19,15 @@ import {
   inventoryCountSnapshots as snapshots,
   inventoryCountObservations as observations,
 } from "@/db/inventory-count-schema";
-import { saveCountSettings } from "@/modules/inventory-counts/settings";
+import {
+  getCountSettings,
+  saveCountSettings,
+} from "@/modules/inventory-counts/settings";
 import {
   ensureOpeningSession,
   assignCountSession,
   refreshCountScope,
+  readCountScope,
 } from "@/modules/inventory-counts/scope";
 import {
   getCountCapture,
@@ -65,7 +69,7 @@ afterAll(async () => {
   await ctx?.close();
 });
 
-async function setup() {
+async function setup(options: { stock?: boolean } = {}) {
   const branchId = uid(),
     locationId = uid(),
     itemId = uid(),
@@ -94,22 +98,24 @@ async function setup() {
     purchasable: true,
     recipeUsable: true,
   });
-  await ctx.db.insert(inventoryLots).values({
-    id: lotId,
-    itemId,
-    receivedOn: "2026-12-01",
-    initialQuantity: "8.000000",
-    remainingQuantity: "8.000000",
-  });
-  await ctx.db
-    .insert(lotLocationBalances)
-    .values({ branchId, locationId, lotId, quantity: "8.000000" });
-  await ctx.db
-    .insert(locationStockBalances)
-    .values({ branchId, locationId, itemId, quantity: "8.000000" });
-  await ctx.db
-    .insert(inventoryValuations)
-    .values({ branchId, itemId, quantity: "8.000000", value: null });
+  if (options.stock !== false) {
+    await ctx.db.insert(inventoryLots).values({
+      id: lotId,
+      itemId,
+      receivedOn: "2026-12-01",
+      initialQuantity: "8.000000",
+      remainingQuantity: "8.000000",
+    });
+    await ctx.db
+      .insert(lotLocationBalances)
+      .values({ branchId, locationId, lotId, quantity: "8.000000" });
+    await ctx.db
+      .insert(locationStockBalances)
+      .values({ branchId, locationId, itemId, quantity: "8.000000" });
+    await ctx.db
+      .insert(inventoryValuations)
+      .values({ branchId, itemId, quantity: "8.000000", value: null });
+  }
   const settings = {
     requestId: uid(),
     expectedSettingsRevision: 0,
@@ -679,6 +685,180 @@ it("closes only explicitly admin-excluded rows as partial coverage without advan
       .where(eq(observations.entryId, excluded.entryId)),
   ).toHaveLength(0);
 });
+
+it.each([
+  { name: "unobserved", measured: false, complete: false },
+  { name: "voluntarily measured", measured: true, complete: true },
+])(
+  "submits a nonempty all-excluded manifest when its rows are $name",
+  async ({ measured, complete }) => {
+    const f = await setup({ stock: false });
+    expect(f.capture.entries.length).toBeGreaterThan(0);
+    await saveCountSettings(ctx.db, f.actor, {
+      ...f.settings,
+      requestId: uid(),
+      expectedSettingsRevision: 1,
+      exclusions: f.capture.entries.map((row) => ({
+        itemId: row.itemId,
+        locationId: row.locationId,
+        reason: "Exclusión administrativa de este insumo sin existencias",
+      })),
+    });
+    await refreshCountScope(ctx.db, f.responsible, action(f.capture));
+    let capture = await getCountCapture(
+      ctx.db,
+      f.responsible,
+      f.capture.sessionId,
+    );
+    const entryIds = capture.entries.map((row) => row.entryId).sort();
+    expect(
+      capture.entries.every((row) => !row.required && row.input === null),
+    ).toBe(true);
+    const before = await stockState();
+    if (measured)
+      for (const entryId of entryIds)
+        capture = (await measure(f, capture, entryId, "0")).capture;
+    capture = await finish(f, capture);
+    const submitted = await submitCountSession(
+      ctx.db,
+      f.responsible,
+      action(capture),
+    );
+    expect(submitted.result).toMatchObject({
+      status: "submitted",
+      coverage: {
+        required: 0,
+        observed: measured ? entryIds.length : 0,
+        excluded: measured ? 0 : entryIds.length,
+        complete,
+      },
+    });
+    const recorded = await ctx.db
+      .select()
+      .from(observations)
+      .where(eq(observations.sessionId, capture.sessionId));
+    expect(recorded.map((row) => row.entryId).sort()).toEqual(
+      measured ? entryIds : [],
+    );
+    for (const row of recorded)
+      expect(row).toMatchObject({
+        quantity: "0.000000",
+        inputText: "0",
+        measuredBy: f.responsible.id,
+        cutoffSequence: 0n,
+        previousObservationId: null,
+      });
+    expect(await stockState()).toEqual(before);
+  },
+);
+
+it("rejects a truly empty manifest instead of submitting vacuous complete coverage", async () => {
+  const isolated = await createDataModelTestContext();
+  try {
+    const branchId = uid(),
+      locationId = uid(),
+      sessionId = uid();
+    await isolated.db.insert(user).values({
+      id: admin.id,
+      name: admin.id,
+      email: `${admin.id}@test.invalid`,
+    });
+    await isolated.db
+      .insert(operationalUsers)
+      .values({ userId: admin.id, role: "admin" });
+    await isolated.db.insert(branches).values({
+      id: branchId,
+      code: `E-${branchId.toUpperCase()}`,
+      name: "Sin insumos activos",
+      timeZone: "UTC",
+    });
+    await isolated.db
+      .insert(locations)
+      .values({ id: locationId, branchId, code: "MAIN", name: "Depósito" });
+    await isolated.db
+      .update(items)
+      .set({ archivedAt: new Date() })
+      .where(eq(items.id, isolated.itemId));
+    const actor = { ...admin, branchId };
+    await saveCountSettings(isolated.db, actor, {
+      requestId: uid(),
+      expectedSettingsRevision: 0,
+      mode: "monitor",
+      timeZone: "UTC",
+      effectiveFrom: "2026-12-01",
+      openingWeekdays: [1, 2, 3, 4, 5, 6, 7],
+      openingTime: "08:00",
+      deadlineTime: "10:00",
+      dayBoundary: "04:00",
+      locationIds: [locationId],
+      reason: "Ensayo del alcance vacío",
+    });
+    await expect(
+      ensureOpeningSession(isolated.db, actor, {
+        requestId: uid(),
+        expectedSettingsRevision: 1,
+      }),
+    ).rejects.toMatchObject({ code: "COUNT_SCOPE_EMPTY" });
+    const settings = await getCountSettings(isolated.db, actor);
+    const scope = await readCountScope(isolated.db, settings);
+    expect(scope.rows).toEqual([]);
+    // A valid legacy/externally inserted empty manifest must also fail at submit.
+    // Keep all database guards enabled and use the real current scope fingerprint.
+    await isolated.db.insert(sessions).values({
+      id: sessionId,
+      branchId,
+      openingDate: "2026-12-14",
+      kind: "opening",
+      settingsRevision: 1,
+      policySnapshot: settings,
+      assignedTo: actor.id,
+      createdBy: actor.id,
+      pendingMovements: false,
+    });
+    await isolated.db.insert(manifests).values({
+      sessionId,
+      branchId,
+      revision: 1,
+      settingsRevision: 1,
+      fingerprint: scope.fingerprint,
+      rows: [],
+      createdBy: actor.id,
+    });
+    const capture = await getCountCapture(isolated.db, actor, sessionId);
+    const input = action(capture);
+    await expect(
+      isolated.client.query(
+        "update inventory_count_sessions set status='submitted',submitted_by=$2,submitted_at=now(),revision=revision+1 where id=$1",
+        [sessionId, actor.id],
+      ),
+    ).rejects.toThrow(
+      "Every required inventory count row needs an observation",
+    );
+    await expect(
+      submitCountSession(isolated.db, actor, input),
+    ).rejects.toMatchObject({
+      code: "COUNT_INCOMPLETE",
+      status: 409,
+    });
+    expect((await getCountCapture(isolated.db, actor, sessionId)).status).toBe(
+      "draft",
+    );
+    expect(
+      await isolated.db
+        .select()
+        .from(observations)
+        .where(eq(observations.sessionId, sessionId)),
+    ).toHaveLength(0);
+    expect(
+      await isolated.db
+        .select()
+        .from(stockOperations)
+        .where(eq(stockOperations.requestId, input.requestId)),
+    ).toHaveLength(0);
+  } finally {
+    await isolated.close();
+  }
+}, 60000);
 
 /** Full-scope recount fixtures only. Task4 owns selected-row recount manifests. */
 async function recount(f: Fixture) {

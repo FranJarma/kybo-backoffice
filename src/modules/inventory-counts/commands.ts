@@ -441,7 +441,7 @@ export async function submitCountSession(
         };
       const required = locked.entries.filter((row) => row.required);
       if (
-        !required.length ||
+        !locked.entries.length ||
         required.some(
           (row) =>
             row.draftQuantity === null ||

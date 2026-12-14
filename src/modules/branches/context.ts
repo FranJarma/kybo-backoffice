@@ -51,10 +51,11 @@ export async function requireOperationalContext(
   db: AppDb | Tx,
   actor: Actor,
   branchId: string,
+  options: { lockBranch?: boolean } = {},
 ): Promise<OperationalContext> {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(branchId))
     throw new AppError("BRANCH_REQUIRED", "Seleccioná una sucursal.", 400);
-  const [branch] = await db
+  const branchQuery = db
     .select({
       id: branches.id,
       timeZone: branches.timeZone,
@@ -63,8 +64,12 @@ export async function requireOperationalContext(
       passwordPolicyAvailable: sql<boolean>`to_regclass('public.user_password_policies') is not null`,
     })
     .from(branches)
-    .where(and(eq(branches.id, branchId), isNull(branches.archivedAt)))
-    .for("share");
+    .where(and(eq(branches.id, branchId), isNull(branches.archivedAt)));
+  // Read-only reports use one consistent snapshot and cannot take row locks.
+  // Commands retain the existing lock-and-refresh authorization by default.
+  const [branch] = await (options.lockBranch === false
+    ? branchQuery
+    : branchQuery.for("share"));
   // Resolve permissions after any wait on the branch lock, with a fresh snapshot.
   const accessQuery = db
     .select({

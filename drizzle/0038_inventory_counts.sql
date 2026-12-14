@@ -806,7 +806,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM inventory_count_manifests m WHERE m.session_id=NEW.id AND m.branch_id=NEW.branch_id AND m.revision=NEW.manifest_revision) THEN
    RAISE EXCEPTION 'The submitted manifest is missing';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM inventory_count_entries e WHERE e.session_id=NEW.id AND e.required) OR EXISTS (
+  IF NOT EXISTS (SELECT 1 FROM inventory_count_entries e WHERE e.session_id=NEW.id AND e.branch_id=NEW.branch_id AND e.manifest_revision=NEW.manifest_revision) OR EXISTS (
    SELECT 1 FROM inventory_count_entries e WHERE e.session_id=NEW.id AND e.required AND NOT EXISTS (
     SELECT 1 FROM inventory_count_observations o WHERE o.entry_id=e.id AND o.kind='measurement' AND o.manifest_revision=NEW.manifest_revision
    )

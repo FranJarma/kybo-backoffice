@@ -15,6 +15,7 @@ import { AppError } from "@/lib/errors";
 import type { OperationalContext } from "@/modules/operations/types";
 import { executeCommand } from "@/modules/operations/command";
 import { requireCountAdministrator } from "./access";
+import { readCountCutoffProtocol } from "./cutoff-protocol";
 import { countSettingsSchema } from "./validation";
 import type { CountSettings } from "./types";
 
@@ -130,6 +131,18 @@ export async function saveCountSettings(db: AppDb, actor: Actor, raw: unknown) {
           "La configuración cambió. Actualizá antes de guardar.",
           409,
         );
+      // An enabled branch must be physically countable. Catalogue gaps remain
+      // private readiness warnings; an unsafe ledger frontier is structural.
+      // Disabling is always available, including when the protocol is unsafe.
+      if (
+        input.mode !== "disabled" &&
+        !(await readCountCutoffProtocol(tx)).safe
+      )
+        throw new AppError(
+          "COUNT_CUTOFF_UNSAFE",
+          "Administración debe verificar el protocolo de inventario antes de habilitar el control.",
+          409,
+        );
       const locationIds = [
         ...new Set([
           ...input.locationIds,
@@ -223,14 +236,12 @@ export async function saveCountSettings(db: AppDb, actor: Actor, raw: unknown) {
           a.itemId.localeCompare(b.itemId),
         ),
       };
-      await tx
-        .insert(versions)
-        .values({
-          branchId: ctx.branchId,
-          revision,
-          policy,
-          createdBy: ctx.actorId,
-        });
+      await tx.insert(versions).values({
+        branchId: ctx.branchId,
+        revision,
+        policy,
+        createdBy: ctx.actorId,
+      });
       const scopeRows: (typeof scope.$inferInsert)[] = [
         ...policy.locationIds.map((locationId) => ({
           branchId: ctx.branchId,
@@ -261,17 +272,15 @@ export async function saveCountSettings(db: AppDb, actor: Actor, raw: unknown) {
           target: settings.branchId,
           set: { ...stored, updatedBy: ctx.actorId, updatedAt: new Date() },
         });
-      await tx
-        .insert(events)
-        .values({
-          branchId: ctx.branchId,
-          settingsRevision: revision,
-          operationId,
-          kind: "settings_saved",
-          actorId: ctx.actorId,
-          reason: input.reason,
-          data: { previousRevision: previous.revision, revision },
-        });
+      await tx.insert(events).values({
+        branchId: ctx.branchId,
+        settingsRevision: revision,
+        operationId,
+        kind: "settings_saved",
+        actorId: ctx.actorId,
+        reason: input.reason,
+        data: { previousRevision: previous.revision, revision },
+      });
       return { branchId: ctx.branchId, revision, mode: policy.mode };
     },
     { isolationLevel: "read committed" },

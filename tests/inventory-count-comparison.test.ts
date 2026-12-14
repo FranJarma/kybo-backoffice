@@ -919,4 +919,77 @@ describe("historical physical sales evidence", () => {
     );
     expect(result.lines[0].pendingQuantity).toBe("0.666666");
   });
+
+  it("qualifies changed frozen consumption without requiring an event or movement", () => {
+    const allocation = {
+      allocationId: "allocation",
+      itemId: scope.itemId,
+      allocated: "0.999999",
+      consumed: "0.999999",
+      released: "0.000000",
+    };
+    const result = inspectCountSaleEvidence(
+      [
+        sale({
+          events: [],
+          reservationsAtCutoff: [allocation],
+          interval: {
+            reservationsAtBaseline: [{ ...allocation, consumed: "0.000000" }],
+            movementIds: [],
+            legacyContext: false,
+            ambiguousExecutionIds: [],
+          },
+        }),
+      ],
+      [],
+    );
+    expect(result.lines).toHaveLength(1);
+    expect(result.lines[0].pendingQuantity).toBe("0.000000");
+    expect(result.lines[0].executions).toEqual([]);
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        "sale_reservation_consumption_mismatch",
+        "fulfillment_event_missing",
+      ]),
+    );
+  });
+
+  it("excludes unchanged settled history but still qualifies a known pending cancellation", () => {
+    const allocation = {
+      allocationId: "allocation",
+      itemId: scope.itemId,
+      allocated: "0.999999",
+      consumed: "0.999999",
+      released: "0.000000",
+    };
+    const historical = sale({
+      events: [],
+      components: [
+        {
+          itemId: "water",
+          name: "Agua histórica",
+          baseUnit: "ml",
+          quantity: "10.000000",
+          stockTracked: false,
+        },
+      ],
+      reservationsAtCutoff: [allocation],
+      interval: {
+        reservationsAtBaseline: [allocation],
+        movementIds: [],
+        legacyContext: true,
+        ambiguousExecutionIds: [],
+      },
+    });
+    expect(inspectCountSaleEvidence([historical], [])).toEqual({
+      lines: [],
+      limitations: [],
+    });
+    const pending = inspectCountSaleEvidence(
+      [{ ...historical, unresolvedCancellation: true }],
+      [],
+    );
+    expect(pending.lines).toHaveLength(1);
+    expect(pending.limitations).toContain("sale_cancellation_unresolved");
+  });
 });
