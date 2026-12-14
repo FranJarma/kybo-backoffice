@@ -752,15 +752,14 @@ it("builds the older-endpoint timing frontier from public details and rejects ch
   const publicFrontier = async () => {
     const subject = await getCountReview(c.db, f.admin, b.sessionId);
     const endpoint = await getCountReview(c.db, f.admin, x.sessionId);
-    const values = [
-      subject.comparisons[0].reviewSequence,
-      endpoint.reviewSequence,
-    ].map(BigInt);
     return {
       subject,
-      sequence: values
-        .reduce((max, value) => (value > max ? value : max))
-        .toString(),
+      endpointReviewSequences: [
+        {
+          sessionId: x.sessionId,
+          expectedReviewSequence: endpoint.reviewSequence,
+        },
+      ],
     };
   };
   const initial = await publicFrontier();
@@ -773,14 +772,57 @@ it("builds the older-endpoint timing frontier from public details and rejects ch
     evidence:
       "Remito y planilla de la referencia antigua documentan esta cobertura",
   };
-  expect(BigInt(initial.sequence)).toBeGreaterThan(
-    BigInt(initial.subject.comparisons[0].reviewSequence),
+  expect(
+    BigInt(initial.endpointReviewSequences[0].expectedReviewSequence),
+  ).toBeGreaterThan(BigInt(initial.subject.comparisons[0].reviewSequence));
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: initial.subject.comparisons[0].reviewSequence,
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: initial.subject.comparisons[0].reviewSequence,
+      endpointReviewSequences: [
+        ...initial.endpointReviewSequences,
+        ...initial.endpointReviewSequences,
+      ],
+    }),
+  ).rejects.toMatchObject({ name: "ZodError" });
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: initial.subject.comparisons[0].reviewSequence,
+      endpointReviewSequences: [
+        ...initial.endpointReviewSequences,
+        {
+          sessionId: b.sessionId,
+          expectedReviewSequence: initial.subject.reviewSequence,
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  const foreign = await captureReviewCount(
+    await prepareReviewFixture(c),
+    "100",
   );
   await expect(
     classifyMovementTiming(c.db, f.admin, {
       ...input,
       requestId: uid(),
       expectedReviewSequence: initial.subject.comparisons[0].reviewSequence,
+      endpointReviewSequences: [
+        {
+          sessionId: foreign.sessionId,
+          expectedReviewSequence:
+            initial.endpointReviewSequences[0].expectedReviewSequence,
+        },
+      ],
     }),
   ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
   await requestCountCorrection(c.db, f.manager, {
@@ -794,7 +836,8 @@ it("builds the older-endpoint timing frontier from public details and rejects ch
     classifyMovementTiming(c.db, f.admin, {
       ...input,
       requestId: uid(),
-      expectedReviewSequence: initial.sequence,
+      expectedReviewSequence: initial.subject.comparisons[0].reviewSequence,
+      endpointReviewSequences: initial.endpointReviewSequences,
     }),
   ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
   const endpointUpdated = await publicFrontier();
@@ -812,7 +855,9 @@ it("builds the older-endpoint timing frontier from public details and rejects ch
     classifyMovementTiming(c.db, f.admin, {
       ...input,
       requestId: uid(),
-      expectedReviewSequence: endpointUpdated.sequence,
+      expectedReviewSequence:
+        endpointUpdated.subject.comparisons[0].reviewSequence,
+      endpointReviewSequences: endpointUpdated.endpointReviewSequences,
     }),
   ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
   const fresh = await publicFrontier();
@@ -821,7 +866,8 @@ it("builds the older-endpoint timing frontier from public details and rejects ch
       await classifyMovementTiming(c.db, f.admin, {
         ...input,
         requestId: uid(),
-        expectedReviewSequence: fresh.sequence,
+        expectedReviewSequence: fresh.subject.comparisons[0].reviewSequence,
+        endpointReviewSequences: fresh.endpointReviewSequences,
       })
     ).result.status,
   ).toBe("classified");
@@ -838,4 +884,94 @@ it("builds the older-endpoint timing frontier from public details and rejects ch
       .where(eq(stockMovements.branchId, f.branchId))
       .orderBy(stockMovements.sequence),
   ).toEqual(movements);
+});
+
+it("rejects an unseen subject correction masked by a later endpoint token from a separate public read", async () => {
+  const { f, x, b, receipt } = await threePhysicalMeasurements();
+  const subjectRead = await getCountReview(c.db, f.admin, b.sessionId);
+  await reviewPublicDeclaration(
+    f,
+    x,
+    "Primera revisión posterior de la referencia antigua",
+  );
+  const correction = await requestCountCorrection(c.db, f.manager, {
+    requestId: uid(),
+    sessionId: b.sessionId,
+    expectedRevision: b.revision,
+    entryIds: [b.observation.entryId],
+    reason:
+      "La declaración actual necesita una corrección no vista por administración",
+  });
+  await reviewPublicDeclaration(
+    f,
+    x,
+    "Revisión de la referencia antigua posterior a la corrección actual",
+  );
+  const endpointRead = await getCountReview(c.db, f.admin, x.sessionId);
+  const subjectSequence = subjectRead.comparisons[0].reviewSequence;
+  const endpointSequence = endpointRead.reviewSequence;
+  const combined = [subjectSequence, endpointSequence]
+    .map(BigInt)
+    .reduce((max, value) => (value > max ? value : max))
+    .toString();
+  // Inspect the real event only to document the interleaving. Both the legacy
+  // maximum and the independent tokens below come from the public DTOs.
+  const [correctionEvent] = await c.db
+    .select({ sequence: events.sequence })
+    .from(events)
+    .where(eq(events.operationId, correction.operationId));
+  expect(correctionEvent.sequence).toBeGreaterThan(BigInt(subjectSequence));
+  expect(BigInt(endpointSequence)).toBeGreaterThan(correctionEvent.sequence);
+  const input = {
+    sessionId: b.sessionId,
+    assignment: "covered_by_observation",
+    coveredObservationId: x.observation.id,
+    movements: [{ movementId: receipt.id, expectedVersion: 0 }],
+    reason:
+      "Decisión basada en la declaración actual leída antes de su corrección",
+    evidence:
+      "Remito y referencia antigua leídos después de la corrección de la declaración actual",
+  };
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: combined,
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  const endpoints = [
+    { sessionId: x.sessionId, expectedReviewSequence: endpointSequence },
+  ];
+  await expect(
+    classifyMovementTiming(c.db, f.admin, {
+      ...input,
+      requestId: uid(),
+      expectedReviewSequence: subjectSequence,
+      endpointReviewSequences: endpoints,
+    }),
+  ).rejects.toMatchObject({ code: "COUNT_REVIEW_CHANGED" });
+  expect(
+    await c.db
+      .select()
+      .from(attributions)
+      .where(eq(attributions.branchId, f.branchId)),
+  ).toHaveLength(0);
+  const freshSubject = await getCountReview(c.db, f.admin, b.sessionId);
+  expect(freshSubject.comparisons[0].investigationState).toBe("disputed");
+  expect(
+    (
+      await classifyMovementTiming(c.db, f.admin, {
+        ...input,
+        requestId: uid(),
+        expectedReviewSequence: freshSubject.comparisons[0].reviewSequence,
+        endpointReviewSequences: endpoints,
+      })
+    ).result.status,
+  ).toBe("classified");
+  expect(
+    await c.db
+      .select()
+      .from(attributions)
+      .where(eq(attributions.branchId, f.branchId)),
+  ).toHaveLength(1);
 });

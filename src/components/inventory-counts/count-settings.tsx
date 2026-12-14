@@ -13,6 +13,7 @@ import {
   countErrorMessage,
   formatCountQuantity,
 } from "./capture-state";
+import { privateCountError } from "./review-client";
 
 type Option = { id: string; name: string };
 export type CountSettingsInput = Omit<
@@ -103,11 +104,7 @@ function SettingsForm({
         setAccessLost(true);
       if (failure instanceof CountClientError && failure.kind === "conflict")
         setConflict(true);
-      setError(
-        failure instanceof CountClientError
-          ? failure.message
-          : "No pudimos confirmar el guardado de la configuración. Los cambios siguen en este formulario.",
-      );
+      setError(privateCountError(failure));
     } finally {
       setBusy(false);
     }
@@ -150,16 +147,16 @@ function SettingsForm({
           className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
         >
           <p>{error}</p>
-          {conflict && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void perform(true)}
-            >
-              Reemplazar el formulario por la configuración vigente
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void perform(true)}
+          >
+            {conflict
+              ? "Reemplazar el formulario por la configuración vigente"
+              : "Recuperar guardado y cargar configuración vigente"}
+          </Button>
         </div>
       )}
       <fieldset
@@ -372,7 +369,8 @@ function SettingsForm({
         <legend className="px-2 font-bold">Tolerancias por insumo</legend>
         <p className="text-sm leading-6 text-muted">
           Los insumos sin una tolerancia configurada usan cero. Toda diferencia
-          queda registrada, incluso dentro de la tolerancia.
+          queda registrada, incluso dentro de la tolerancia. Usá coma decimal,
+          por ejemplo 1,25.
         </p>
         {draft.itemTolerances.map((tolerance, index) => (
           <div
@@ -599,7 +597,7 @@ function SettingsForm({
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted">
-            Configuración vigente: versión {draft.expectedSettingsRevision}.
+            El cambio se registra con tu cuenta personal y su motivo.
           </p>
           <Button
             type="submit"

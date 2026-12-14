@@ -5,6 +5,8 @@ import { useState } from "react";
 import { ClipboardList, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
+import { Label } from "@/components/ui/label";
+import { SearchCombobox } from "@/components/ui/search-combobox";
 import type {
   CountCaptureDTO,
   CountSchedule,
@@ -15,6 +17,7 @@ import {
   captureIdentity,
   countDateLabel,
   type CountCaptureActions,
+  type CountDraft,
 } from "./capture-state";
 
 export type CountPageProps = {
@@ -25,6 +28,8 @@ export type CountPageProps = {
   canReview: boolean;
   capture: CountCaptureDTO | null;
   history: CountCaptureDTO[];
+  availableCaptures?: CountCaptureDTO[];
+  onSelectCapture?: (sessionId: string) => void;
   schedule: CountSchedule;
   actions: CountCaptureActions;
   loading?: boolean;
@@ -46,6 +51,7 @@ export function CountPage(props: CountPageProps) {
 
 function CountPageContent(props: CountPageProps) {
   const [tab, setTab] = useState("capture");
+  const [drafts, setDrafts] = useState<Record<string, CountDraft>>({});
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-6 text-brand">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -109,7 +115,34 @@ function CountPageContent(props: CountPageProps) {
             Mis declaraciones
           </Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content value="capture">
+        <Tabs.Content value="capture" forceMount hidden={tab !== "capture"}>
+          {!!props.availableCaptures?.length && props.onSelectCapture && (
+            <div className="mb-5 max-w-xl space-y-2 [&_button]:min-h-11 [&_button]:min-w-11 [&_input]:pr-20">
+              <Label htmlFor="count-session">
+                Planilla de apertura o recuento pendiente
+              </Label>
+              <SearchCombobox
+                id="count-session"
+                label="Elegir planilla"
+                value={props.capture?.sessionId ?? ""}
+                selectedLabel={
+                  props.capture
+                    ? `${props.capture.kind === "recount" ? "Recuento" : "Apertura"} · ${countDateLabel(props.capture.openingDate)} · ${props.capture.status === "submitted" ? "Enviado" : "Pendiente"}`
+                    : ""
+                }
+                options={props.availableCaptures.map((capture) => ({
+                  id: capture.sessionId,
+                  name: `${capture.kind === "recount" ? "Recuento" : "Apertura"} · ${countDateLabel(capture.openingDate)} · ${capture.status === "submitted" ? "Enviado" : "Pendiente"}`,
+                  description: `${capture.entries.length} filas`,
+                }))}
+                onSearch={() => {}}
+                onChange={(id) => {
+                  if (id) props.onSelectCapture?.(id);
+                }}
+                inputClassName="h-12 bg-white"
+              />
+            </div>
+          )}
           {props.loading ? (
             <p
               role="status"
@@ -123,6 +156,13 @@ function CountPageContent(props: CountPageProps) {
               capture={props.capture}
               actions={props.actions}
               onCaptureChange={props.onCaptureChange}
+              initialDraft={drafts[props.capture.sessionId]}
+              onDraftChange={(draft) =>
+                setDrafts((previous) => ({
+                  ...previous,
+                  [draft.sessionId]: draft,
+                }))
+              }
             />
           ) : (
             <section className="rounded-xl border border-line bg-white p-6">
@@ -159,7 +199,7 @@ function CountPageContent(props: CountPageProps) {
             </section>
           )}
         </Tabs.Content>
-        <Tabs.Content value="history">
+        <Tabs.Content value="history" forceMount hidden={tab !== "history"}>
           <CountHistory
             captures={props.history}
             timeZone={props.timeZone}

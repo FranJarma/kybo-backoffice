@@ -1,6 +1,6 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "../src/lib/errors";
 import {
   countEntryFixture,
@@ -20,6 +20,14 @@ import { CountForm } from "../src/components/inventory-counts/count-form";
 import { CountHistory } from "../src/components/inventory-counts/count-history";
 import { ReviewDetail } from "../src/components/inventory-counts/review-detail";
 import { reviewViewFromDTO } from "../src/components/inventory-counts/review-model";
+import {
+  actorLabel,
+  selectedReviewSequence,
+} from "../src/components/inventory-counts/review-model";
+import { createCountClient } from "../src/components/inventory-counts/count-client";
+import { createCaptureClient } from "../src/components/inventory-counts/capture-client";
+import { createReviewClient } from "../src/components/inventory-counts/review-client";
+import type { CountReviewDetailsDTO } from "../src/modules/inventory-counts/review-queries";
 
 const pageMocks = vi.hoisted(() => ({
   actor: {
@@ -51,6 +59,7 @@ vi.mock("@/db/client", () => ({
 import { requireCountPageContext } from "../src/components/inventory-counts/page-context";
 
 vi.stubGlobal("React", React);
+afterEach(() => vi.restoreAllMocks());
 
 const actions = {
   startEntry: vi.fn(),
@@ -206,6 +215,34 @@ describe("planilla de Control de Inventario Diario", () => {
     );
   });
 
+  it("permite una declaración parcial con manifiesto no vacío y todas las filas excluidas", () => {
+    const capture = countCaptureFixture(1);
+    capture.entries[0].required = false;
+    capture.entries[0].exclusionReason =
+      "Exclusión explícita de administración";
+    capture.pendingMovements = false;
+    const html = renderToStaticMarkup(
+      React.createElement(CountForm, {
+        identityKey: "manager:branch",
+        capture,
+        actions,
+      }),
+    );
+    const submit = html.match(/<button[^>]*>Enviar control<\/button>/)?.[0];
+    expect(submit).toBeTruthy();
+    expect(submit).not.toMatch(/\sdisabled=/);
+    const empty = renderToStaticMarkup(
+      React.createElement(CountForm, {
+        identityKey: "manager:branch",
+        capture: { ...capture, entries: [] },
+        actions,
+      }),
+    );
+    expect(empty.match(/<button[^>]*>Enviar control<\/button>/)?.[0]).toMatch(
+      /\sdisabled=/,
+    );
+  });
+
   it("el historial propio muestra sólo declaraciones y no el estado privado", () => {
     const capture = countCaptureFixture(1);
     capture.status = "submitted";
@@ -222,6 +259,286 @@ describe("planilla de Control de Inventario Diario", () => {
     expect(html).not.toMatch(
       /expectedQuantity|periodVariance|bookVariance|unitCost|hasAlert|Faltante|Sobrante/,
     );
+  });
+
+  it("un control cancelado no ofrece acciones para modificar su planilla", () => {
+    const capture = { ...countCaptureFixture(1), status: "cancelled" as const };
+    const html = renderToStaticMarkup(
+      React.createElement(CountForm, {
+        identityKey: "manager:branch",
+        capture,
+        actions,
+      }),
+    );
+    expect(html).toContain("Control cancelado");
+    expect(html).not.toContain("Guardar borrador");
+    expect(html).not.toContain("Enviar control");
+  });
+});
+
+describe("adaptadores reales del control diario", () => {
+  const response = (result: unknown, status = 200) =>
+    new Response(
+      JSON.stringify({ result, operationId: "operation", replayed: false }),
+      { status, headers: { "Content-Type": "application/json" } },
+    );
+  it("reintenta bytes y requestId sólo ante resultado incierto; un nuevo intento confirmado recibe otra clave", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new TypeError("network interrupted"))
+      .mockResolvedValueOnce(response({ status: "saved" }))
+      .mockResolvedValueOnce(response({ status: "saved" }));
+    const client = createCountClient();
+    const body = {
+      action: "declaration",
+      expectedRevision: 1,
+      pendingMovements: false,
+      pendingMovementsNote: "",
+    };
+    await expect(
+      client.command("/session", "PATCH", body),
+    ).rejects.toMatchObject({ kind: "offline" });
+    await client.command("/session", "PATCH", body);
+    await client.command("/session", "PATCH", body);
+    const requestBodies = fetch.mock.calls.map(([, init]) =>
+      String(init?.body),
+    );
+    expect(requestBodies[0]).toBe(requestBodies[1]);
+    expect(JSON.parse(requestBodies[2]).requestId).not.toBe(
+      JSON.parse(requestBodies[0]).requestId,
+    );
+    expect(
+      fetch.mock.calls.every(([, init]) => init?.cache === "no-store"),
+    ).toBe(true);
+  });
+
+  it("conserva el DTO de una invalidación confirmada con HTTP409 y no reusa su clave", async () => {
+    const capture = countCaptureFixture(1);
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      response(
+        {
+          status: "recount_required",
+          affectedEntryIds: [capture.entries[0].entryId],
+          capture,
+        },
+        409,
+      ),
+    );
+    const client = createCaptureClient(capture.branchId);
+    const input = {
+      sessionId: capture.sessionId,
+      entryId: capture.entries[0].entryId,
+      revision: 1,
+      sessionRevision: 1,
+      token: "opaque",
+      input: "0",
+      inputUnit: "g",
+      remainderInput: "",
+      note: "Conservar",
+      conversionRevision: 1,
+    };
+    await expect(client.actions.saveEntry(input)).rejects.toMatchObject({
+      kind: "conflict",
+      invalidEntryIds: [input.entryId],
+      capture,
+    });
+    await expect(client.actions.saveEntry(input)).rejects.toMatchObject({
+      kind: "conflict",
+    });
+    const sent = fetch.mock.calls.map(([, init]) =>
+      JSON.parse(String(init?.body)),
+    );
+    expect(sent[0]).toMatchObject({
+      action: "save",
+      expectedRevision: 1,
+      expectedSessionRevision: 1,
+      stockToken: "opaque",
+      input: "0",
+    });
+    expect(sent[0]).not.toHaveProperty("sessionId");
+    expect(sent[0]).not.toHaveProperty("entryId");
+    expect(sent[0].requestId).not.toBe(sent[1].requestId);
+  });
+
+  it("recupera una respuesta perdida antes de revalidar con revisiones actuales y nunca mide implícitamente", async () => {
+    const capture = countCaptureFixture(1);
+    capture.revision = 4;
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new TypeError("lost save response"))
+      .mockResolvedValueOnce(response(capture))
+      .mockResolvedValueOnce(new Response(JSON.stringify(capture)))
+      .mockResolvedValueOnce(response({ ...capture, revision: 5 }))
+      .mockResolvedValueOnce(
+        response({
+          status: "valid",
+          capture: { ...capture, revision: 5 },
+          affectedEntryIds: [],
+        }),
+      );
+    const client = createCaptureClient(capture.branchId);
+    await expect(
+      client.actions.saveDeclaration({
+        sessionId: capture.sessionId,
+        revision: 3,
+        pendingMovements: false,
+        pendingMovementsNote: "",
+      }),
+    ).rejects.toMatchObject({ kind: "offline" });
+    const result = await client.actions.revalidate({
+      sessionId: capture.sessionId,
+      revision: 3,
+      manifestRevision: capture.manifestRevision,
+    });
+    expect(result.capture.revision).toBe(5);
+    const commands = fetch.mock.calls
+      .filter(([, init]) => init?.method)
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(commands.map((body) => body.action)).toEqual([
+      "declaration",
+      "declaration",
+      "refresh_scope",
+      "revalidate",
+    ]);
+    expect(commands[0].requestId).toBe(commands[1].requestId);
+    expect(commands[2].expectedRevision).toBe(4);
+    expect(commands[3].expectedRevision).toBe(5);
+  });
+
+  it("carga la política completa después del resultado resumido de guardar configuración", async () => {
+    const settings = {
+      branchId: "branch",
+      revision: 2,
+      mode: "monitor",
+      timeZone: "UTC",
+      effectiveFrom: "2026-01-01",
+      effectiveThrough: null,
+      openingWeekdays: [1],
+      openingTime: "08:00",
+      deadlineTime: "09:00",
+      dayBoundary: "04:00",
+      policyVersion: 1,
+      locationIds: ["location"],
+      exclusions: [],
+      itemTolerances: [],
+    } as const;
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ user: { id: "admin" } })),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ branch: { id: "branch" }, role: "admin" }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        response({ branchId: "branch", revision: 2, mode: "monitor" }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(settings)));
+    const client = createReviewClient("branch", "admin");
+    const saved = await client.saveSettings({
+      ...settings,
+      openingWeekdays: [1],
+      locationIds: ["location"],
+      exclusions: [],
+      itemTolerances: [],
+      expectedSettingsRevision: 1,
+      reason: "Piloto verificado",
+    });
+    expect(saved).toEqual(settings);
+    expect(
+      fetch.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"]),
+    ).toEqual([
+      ["/api/auth/get-session", "GET"],
+      ["/api/branches/current", "GET"],
+      ["/api/inventory/daily-controls/settings", "PATCH"],
+      ["/api/inventory/daily-controls/settings", "GET"],
+    ]);
+  });
+
+  it("recupera una acción privada incierta antes de continuar con una intención nueva", async () => {
+    let commandCount = 0;
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url) => {
+        if (url === "/api/auth/get-session")
+          return new Response(JSON.stringify({ user: { id: "admin" } }));
+        if (url === "/api/branches/current")
+          return new Response(
+            JSON.stringify({ branch: { id: "branch" }, role: "admin" }),
+          );
+        if (++commandCount === 1)
+          throw new TypeError("response lost after commit");
+        return response({ status: "reviewed" });
+      });
+    const client = createReviewClient("branch", "admin");
+    const input = {
+      action: "review",
+      expectedReviewSequence: "2",
+      reason: "Evidencia revisada",
+    };
+    await expect(client.review("session", input)).rejects.toMatchObject({
+      kind: "offline",
+    });
+    await client.recover();
+    await client.review("session", { ...input, expectedReviewSequence: "3" });
+    const bodies = fetch.mock.calls
+      .filter(([, init]) => init?.method === "POST")
+      .map(([, init]) => String(init?.body));
+    expect(bodies).toHaveLength(3);
+    expect(bodies[0]).toBe(bodies[1]);
+    expect(JSON.parse(bodies[2]).requestId).not.toBe(
+      JSON.parse(bodies[0]).requestId,
+    );
+  });
+
+  it.each(["actor", "branch"])(
+    "no reproduce una acción privada incierta después de cambiar %s",
+    async (changed) => {
+      let activeActor = "admin",
+        activeBranch = "branch";
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url) => {
+          if (url === "/api/auth/get-session")
+            return new Response(JSON.stringify({ user: { id: activeActor } }));
+          if (url === "/api/branches/current")
+            return new Response(
+              JSON.stringify({ branch: { id: activeBranch }, role: "admin" }),
+            );
+          throw new TypeError("lost command response");
+        });
+      const client = createReviewClient("branch", "admin");
+      await expect(
+        client.review("session", { action: "review" }),
+      ).rejects.toMatchObject({ kind: "offline" });
+      if (changed === "actor") activeActor = "other-admin";
+      else activeBranch = "other-branch";
+      await expect(client.recover()).rejects.toMatchObject({
+        kind: "forbidden",
+      });
+      expect(
+        fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("usa nombres humanos y conserva frontiers mayores que la precisión de Number", () => {
+    const id = "11223344-0000-4000-8000-000000000001";
+    expect(actorLabel(id, [{ id, name: "María" }])).toBe("María");
+    expect(actorLabel(id, [])).not.toContain(id);
+    const detail = {
+      reviewSequence: "9007199254740992",
+      comparisons: [
+        { entryId: "selected", reviewSequence: "9007199254740993" },
+        { entryId: "other", reviewSequence: "9007199254740999" },
+      ],
+    } as CountReviewDetailsDTO;
+    expect(selectedReviewSequence(detail, ["selected"])).toBe(
+      "9007199254740993",
+    );
+    expect(selectedReviewSequence(detail, [])).toBe("9007199254740992");
   });
 });
 

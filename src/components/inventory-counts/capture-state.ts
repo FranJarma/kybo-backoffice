@@ -199,6 +199,20 @@ export function mergeRevalidatedCapture(
       invalid.has(entry.entryId) ||
       (!!local?.dirty && local.revision !== entry.revision);
     if (!local) return latest;
+    // A lost save response can be confirmed by the fresh saved declaration.
+    // Equal text alone is insufficient: a measurement must still be valid.
+    if (
+      local.dirty &&
+      latest.measuredAt &&
+      !invalid.has(entry.entryId) &&
+      !local.needsMeasurement &&
+      local.revision !== entry.revision &&
+      local.input === latest.input &&
+      local.inputUnit === latest.inputUnit &&
+      local.remainderInput === latest.remainderInput &&
+      local.note === latest.note
+    )
+      return latest;
     if (!local.dirty && !stale) return latest;
     return {
       ...latest,
@@ -228,6 +242,10 @@ export function mergeRevalidatedCapture(
     pendingMovementsNote: draft.declarationDirty
       ? draft.pendingMovementsNote
       : capture.pendingMovementsNote,
+    declarationDirty:
+      draft.declarationDirty &&
+      (draft.pendingMovements !== capture.pendingMovements ||
+        draft.pendingMovementsNote !== capture.pendingMovementsNote),
     needsRevalidation: false,
   };
 }
@@ -238,6 +256,15 @@ export function formatCountQuantity(value: string | null, unit = "") {
   const decimals = fraction.replace(/0+$/, "");
   const amount = `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}${decimals ? `,${decimals}` : ""}`;
   return `${amount}${unit ? ` ${unit === "unit" ? "un." : unit}` : ""}`;
+}
+
+export function countConversionLabel(
+  conversion?: CountCaptureEntryDTO["conversions"][number],
+) {
+  if (!conversion) return "";
+  return conversion.kind !== "presentation" && conversion.unit === "unit"
+    ? "Unidades"
+    : conversion.label;
 }
 
 export function countDateLabel(date: string) {
@@ -256,6 +283,8 @@ export class CountClientError extends Error {
   constructor(
     public readonly kind: CountClientErrorKind,
     public readonly invalidEntryIds: string[] = [],
+    public readonly capture?: CountCaptureDTO,
+    public readonly code?: string,
   ) {
     super(countErrorMessage(kind));
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, RefreshCw, Save, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,8 @@ type Props = {
   capture: CountCaptureDTO;
   actions: CountCaptureActions;
   onCaptureChange?: (capture: CountCaptureDTO) => void;
+  initialDraft?: CountDraft;
+  onDraftChange?: (draft: CountDraft) => void;
 };
 
 /** Remount before rendering a different user, branch or control. */
@@ -38,8 +40,18 @@ export function CountForm(props: Props) {
   );
 }
 
-function CountFormSession({ capture, actions, onCaptureChange }: Props) {
-  const [draft, setDraft] = useState(() => createCountDraft(capture));
+function CountFormSession({
+  capture,
+  actions,
+  onCaptureChange,
+  initialDraft,
+  onDraftChange,
+}: Props) {
+  const [draft, setDraft] = useState(() =>
+    initialDraft?.sessionId === capture.sessionId && capture.status === "draft"
+      ? { ...initialDraft, needsRevalidation: true }
+      : createCountDraft(capture),
+  );
   const current = useRef(draft);
   const [filters, setFilters] = useState({
     search: "",
@@ -51,19 +63,29 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
   );
   const [starting, setStarting] = useState<string[]>([]);
   const starts = useRef(new Set<string>());
+  const startQueue = useRef<Promise<void>>(Promise.resolve());
+  const busyRef = useRef(false);
   const alive = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState("");
   const [offline, setOffline] = useState(false);
   const [accessLost, setAccessLost] = useState(false);
   const [submitted, setSubmitted] = useState(capture.status === "submitted");
+  const draftChanged = useRef(onDraftChange);
+  useEffect(() => {
+    draftChanged.current = onDraftChange;
+  }, [onDraftChange]);
 
-  function updateDraft(update: (previous: CountDraft) => CountDraft) {
-    const next = update(current.current);
-    current.current = next;
-    setDraft(next);
-    return next;
-  }
+  const updateDraft = useCallback(
+    (update: (previous: CountDraft) => CountDraft) => {
+      const next = update(current.current);
+      current.current = next;
+      setDraft(next);
+      draftChanged.current?.(next);
+      return next;
+    },
+    [],
+  );
   useEffect(() => {
     alive.current = true;
     const disconnected = () => {
@@ -81,7 +103,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("online", connected);
     };
-  }, []);
+  }, [updateDraft]);
 
   function fail(reason: unknown, entryId?: string) {
     if (!alive.current) return;
@@ -100,25 +122,32 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
         ...failure.invalidEntryIds,
         ...(entryId ? [entryId] : []),
       ]);
-      updateDraft((previous) => ({
-        ...previous,
-        needsRevalidation: true,
-        entries: previous.entries.map((entry) =>
-          invalid.has(entry.entryId)
-            ? { ...entry, needsMeasurement: true, measurement: null }
-            : entry,
-        ),
-      }));
+      updateDraft((previous) => {
+        const merged = failure.capture
+          ? mergeRevalidatedCapture(previous, failure.capture, [...invalid])
+          : previous;
+        return {
+          ...merged,
+          needsRevalidation: true,
+          entries: merged.entries.map((entry) =>
+            invalid.has(entry.entryId)
+              ? { ...entry, needsMeasurement: true, measurement: null }
+              : entry,
+          ),
+        };
+      });
+      if (failure.capture) onCaptureChange?.(failure.capture);
     }
   }
 
-  async function startEntry(entryId: string) {
+  function startEntry(entryId: string) {
     if (
-      busy ||
+      busyRef.current ||
       offline ||
       starts.current.has(entryId) ||
       accessLost ||
-      submitted
+      submitted ||
+      current.current.needsRevalidation
     )
       return;
     const entry = current.current.entries.find(
@@ -128,35 +157,48 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
     starts.current.add(entryId);
     setStarting([...starts.current]);
     setSavedMessage("");
-    try {
-      const result = await actions.startEntry({
-        sessionId: capture.sessionId,
-        entryId,
-        revision: entry.revision,
-        sessionRevision: current.current.revision,
-      });
-      if (!alive.current) return;
-      updateDraft((previous) => ({
-        ...previous,
-        revision: result.sessionRevision,
-        entries: previous.entries.map((row) =>
-          row.entryId === entryId
-            ? {
-                ...row,
-                revision: result.revision,
-                measurement: { token: result.token, revision: result.revision },
-                dirty: true,
-                needsMeasurement: false,
-              }
-            : row,
-        ),
-      }));
-    } catch (reason) {
-      fail(reason, entryId);
-    } finally {
-      starts.current.delete(entryId);
-      if (alive.current) setStarting([...starts.current]);
-    }
+    const work = async () => {
+      try {
+        if (!alive.current) return;
+        // Use the latest returned session state when a different row is focused
+        // while a prior request is in flight. Never batch captured revisions.
+        const latest = current.current.entries.find(
+          (row) => row.entryId === entryId,
+        );
+        if (!latest || current.current.needsRevalidation) return;
+        const result = await actions.startEntry({
+          sessionId: capture.sessionId,
+          entryId,
+          revision: latest.revision,
+          sessionRevision: current.current.revision,
+        });
+        if (!alive.current) return;
+        updateDraft((previous) => ({
+          ...previous,
+          revision: result.sessionRevision,
+          entries: previous.entries.map((row) =>
+            row.entryId === entryId
+              ? {
+                  ...row,
+                  revision: result.revision,
+                  measurement: {
+                    token: result.token,
+                    revision: result.revision,
+                  },
+                  dirty: true,
+                  needsMeasurement: false,
+                }
+              : row,
+          ),
+        }));
+      } catch (reason) {
+        fail(reason, entryId);
+      } finally {
+        starts.current.delete(entryId);
+        if (alive.current) setStarting([...starts.current]);
+      }
+    };
+    startQueue.current = startQueue.current.then(work, work);
   }
 
   function changeEntry(
@@ -176,7 +218,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
 
   async function saveDraft(): Promise<CountCaptureDTO | null> {
     if (
-      busy ||
+      busyRef.current ||
       offline ||
       starts.current.size ||
       current.current.needsRevalidation
@@ -185,8 +227,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
     const dirty = current.current.entries.filter((entry) => entry.dirty);
     const invalid = dirty.find(
       (entry) =>
-        countEntryIssue(entry) ||
-        (entry.input.trim() && (!entry.measurement || entry.needsMeasurement)),
+        countEntryIssue(entry) || !entry.measurement || entry.needsMeasurement,
     );
     if (invalid) {
       setError(
@@ -196,6 +237,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
       );
       return null;
     }
+    busyRef.current = true;
     setBusy("save");
     setError(null);
     setSavedMessage("");
@@ -263,18 +305,20 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
         );
         onCaptureChange?.(latest);
       }
-      if (alive.current) setSavedMessage("Borrador guardado en servidor");
+      if (alive.current) setSavedMessage("Borrador guardado");
       return latest;
     } catch (reason) {
       fail(reason);
       return null;
     } finally {
+      busyRef.current = false;
       if (alive.current) setBusy(null);
     }
   }
 
   async function revalidate() {
-    if (busy || offline) return;
+    if (busyRef.current || offline || starts.current.size) return;
+    busyRef.current = true;
     setBusy("revalidate");
     setError(null);
     setSavedMessage("");
@@ -301,12 +345,14 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
     } catch (reason) {
       fail(reason);
     } finally {
+      busyRef.current = false;
       if (alive.current) setBusy(null);
     }
   }
 
   async function submit() {
-    if (busy || offline || !canSubmit) return;
+    if (busyRef.current || offline || !canSubmit) return;
+    busyRef.current = true;
     setBusy("submit");
     setError(null);
     setSavedMessage("");
@@ -323,6 +369,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
     } catch (reason) {
       fail(reason);
     } finally {
+      busyRef.current = false;
       if (alive.current) setBusy(null);
     }
   }
@@ -364,11 +411,15 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
     draft.pendingMovements !== null &&
     (!draft.pendingMovements || draft.pendingMovementsNote.trim().length >= 3);
   const canSubmit =
+    draft.entries.length > 0 &&
     !draft.needsRevalidation &&
     !dirty &&
     progress.pending === 0 &&
     progress.invalid === 0 &&
     progress.saved === progress.total &&
+    draft.entries.every(
+      (entry) => !countEntryIssue(entry) && !entry.needsMeasurement,
+    ) &&
     declarationComplete &&
     starting.length === 0;
   const disabled = !!busy || accessLost || submitted;
@@ -401,12 +452,22 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
         </p>
       </section>
     );
+  if (capture.status === "cancelled")
+    return (
+      <section className="rounded-xl border border-line bg-white p-6">
+        <h2 className="text-xl font-bold">Control cancelado</h2>
+        <p className="mt-2 text-sm leading-6 text-muted">
+          Esta planilla está cerrada. Consultá tus declaraciones o elegí un
+          control pendiente para continuar.
+        </p>
+      </section>
+    );
 
   return (
     <div className="space-y-5">
       <section
         aria-label="Avance del control"
-        className="sticky top-0 z-20 rounded-xl border border-line bg-white p-4"
+        className="rounded-xl border border-line bg-white p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-bold tabular-nums text-brand" aria-live="polite">
@@ -418,7 +479,9 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
               : savedMessage ||
                 (dirty
                   ? "Hay cambios sin guardar"
-                  : `${progress.saved} guardados en servidor`)}
+                  : progress.saved
+                    ? `${progress.saved} insumos guardados`
+                    : "Cantidades sin completar")}
           </span>
         </div>
         <progress
@@ -445,7 +508,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
           type="button"
           variant="outline"
           size="lg"
-          disabled={!!busy || offline}
+          disabled={!!busy || offline || !!starting.length}
           onClick={() => void revalidate()}
         >
           <RefreshCw aria-hidden="true" />
@@ -549,7 +612,7 @@ function CountFormSession({ capture, actions, onCaptureChange }: Props) {
                 <CountEntry
                   key={entry.entryId}
                   entry={entry}
-                  disabled={disabled}
+                  disabled={disabled || draft.needsRevalidation}
                   starting={starting.includes(entry.entryId)}
                   onChange={changeEntry}
                   onStart={startEntry}

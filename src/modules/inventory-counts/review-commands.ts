@@ -99,6 +99,18 @@ export const createRecountSessionSchema = command
   );
 const timingBase = command.extend({
   expectedReviewSequence: sequence,
+  endpointReviewSequences: z
+    .array(
+      z
+        .object({ sessionId: z.uuid(), expectedReviewSequence: sequence })
+        .strict(),
+    )
+    .max(2)
+    .refine(
+      (rows) => new Set(rows.map((row) => row.sessionId)).size === rows.length,
+      "No repitas sesiones de referencia.",
+    )
+    .optional(),
   movements: z
     .array(
       z
@@ -482,20 +494,48 @@ export async function classifyMovementTiming(
           400,
         );
       const physical = endpoints.map((row) => row!);
-      // The usual subject/baseline action uses the comparison's public frontier.
-      // Older explicit endpoints add only their session frontier, obtainable
-      // from that session's private detail, without pulling in its ancestors.
-      const actualSequence = await readCountReviewSequence(
-        tx,
-        ctx.branchId,
-        locked.selectedObservations,
-        input.sessionId,
-        physical.map((row) => row.sessionId),
-      );
-      assertCountReviewSequence(
-        { reviewSequence: actualSequence },
-        input.expectedReviewSequence,
-      );
+      // The subject/direct-baseline token came from one atomic detail read.
+      // Independently read endpoint tokens must never mask a changed subject.
+      assertCountReviewSequence(locked, input.expectedReviewSequence);
+      const baseline = subject.previousObservationId
+        ? locked.observations.find(
+            (row) => row.id === subject.previousObservationId,
+          )
+        : undefined;
+      if (subject.previousObservationId && !baseline)
+        countReviewConflict(
+          "La evidencia de la referencia física necesita revisión.",
+          "COUNT_EVIDENCE_INVALID",
+        );
+      const subjectSessions = new Set([
+        subject.sessionId,
+        ...(baseline ? [baseline.sessionId] : []),
+      ]);
+      const additionalSessions = [
+        ...new Set(physical.map((row) => row.sessionId)),
+      ].filter((id) => !subjectSessions.has(id));
+      const endpointSequences = input.endpointReviewSequences ?? [];
+      if (
+        endpointSequences.length !== additionalSessions.length ||
+        endpointSequences.some(
+          (row) => !additionalSessions.includes(row.sessionId),
+        )
+      )
+        countReviewConflict(
+          "Actualizá las sesiones de referencia elegidas antes de confirmar esta atribución.",
+        );
+      for (const endpoint of endpointSequences) {
+        const actualSequence = await readCountReviewSequence(
+          tx,
+          ctx.branchId,
+          [],
+          endpoint.sessionId,
+        );
+        assertCountReviewSequence(
+          { reviewSequence: actualSequence },
+          endpoint.expectedReviewSequence,
+        );
+      }
       if (input.assignment === "physical_interval") {
         const [start, end] = physical;
         const previous = locked.observations.find(

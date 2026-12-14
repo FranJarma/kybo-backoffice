@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import {
   countEntryIssue,
+  countConversionLabel,
   formatCountQuantity,
   type CountEntryDraft,
 } from "./capture-state";
@@ -121,13 +122,13 @@ export function CountEntry({
             id={`${id}-unit`}
             label={`Unidad de ${entry.itemName} en ${entry.locationName}`}
             value={entry.inputUnit}
-            selectedLabel={conversion?.label ?? ""}
+            selectedLabel={countConversionLabel(conversion)}
             options={entry.conversions.map((option) => ({
               id: option.unit,
-              name: option.label,
+              name: countConversionLabel(option),
               description:
                 option.kind === "presentation"
-                  ? `Equivale a ${formatCountQuantity(option.factor, entry.baseUnit)} · versión ${option.revision}`
+                  ? `Equivale a ${formatCountQuantity(option.factor, entry.baseUnit)}`
                   : undefined,
             }))}
             required
@@ -143,8 +144,7 @@ export function CountEntry({
           {presentation && (
             <p className="text-xs leading-5 text-muted">
               Una presentación ={" "}
-              {formatCountQuantity(conversion.factor, entry.baseUnit)} · versión{" "}
-              {conversion.revision}.
+              {formatCountQuantity(conversion.factor, entry.baseUnit)}.
             </p>
           )}
         </div>

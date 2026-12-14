@@ -361,9 +361,7 @@ function ReviewEntry({
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line bg-surface p-4 sm:p-5">
         <div>
           <h3 className="text-lg font-bold">{row.itemName}</h3>
-          <p className="mt-1 text-sm text-muted">
-            {row.locationName} · Comparación {row.version}
-          </p>
+          <p className="mt-1 text-sm text-muted">{row.locationName}</p>
         </div>
         <span className="rounded-md border border-line bg-white px-3 py-2 text-sm font-semibold">
           {comparisonStatusLabels[row.status]}

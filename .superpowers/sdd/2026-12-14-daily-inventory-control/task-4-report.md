@@ -15,7 +15,7 @@ Common command metadata: `requestId: UUID`, `sessionId: UUID`. Every private dec
 | `amendCountTranscription` | `observationId`, `expectedRevision` = observation version, `expectedReviewSequence`, `input`, `inputUnit`, `conversionRevision`, `remainderInput` (default `""`), `note` (default `""`), `reason`, required `evidence` | `sessionId, observationId` (new amendment), `revision` (new observation version), `status: "amended"`, `reviewSequence` |
 | `createRecountSession` | `entryIds: UUID[]`, optional `additionalScopes: {itemId,locationId}[]`, `expectedRevision` = session revision, `expectedReviewSequence`, `assignedTo`, `reason`; nonempty union, no repeated pairs | Neutral existing `CountSessionSummary`, with the new recount session ID |
 | `assignCountSession` | Existing assignment schema/session revision/target account/reason | Existing neutral summary; re-exported from scope |
-| `classifyMovementTiming` | `expectedReviewSequence`, `movements: {movementId,expectedVersion}[]`, `reason`, required `evidence`; either `assignment: "covered_by_observation"` + `coveredObservationId`, or `assignment: "physical_interval"` + `intervalStartObservationId, intervalEndObservationId`. Optional `physicalClassification: "receipt"` only for documented positive accounting opening/count in a physical interval | `sessionId, status: "classified", attributionIds, reviewSequence` |
+| `classifyMovementTiming` | `expectedReviewSequence` = subject/direct-baseline token; optional `endpointReviewSequences: {sessionId,expectedReviewSequence}[]` required exactly for explicit endpoints outside that set; `movements: {movementId,expectedVersion}[]`, `reason`, required `evidence`; either `assignment: "covered_by_observation"` + `coveredObservationId`, or `assignment: "physical_interval"` + `intervalStartObservationId, intervalEndObservationId`. Optional `physicalClassification: "receipt"` only for documented positive accounting opening/count in a physical interval | `sessionId, status: "classified", attributionIds, reviewSequence` |
 | `reconcileCountObservation` | `observationId`, `expectedRevision` = observation version, `expectedReviewSequence`, private `reason`, `lots` and optional `excess` below | `sessionId, observationId, reconciliationId, documentId, status: "reconciled", quantity` (signed), `reviewSequence` |
 
 `getCountReconciliationPreview(db, actor, {sessionId, observationId})` is admin-only and returns:
@@ -158,7 +158,9 @@ The fix preserves the published API and the guard. `readCountReviewSequence` now
 
 No endpoint ancestor is added implicitly. Full affected-session lock discovery remains unchanged and broader where necessary for safe comparison rebuilding; locks do not define the UI decision frontier. No query, route, DTO, schema, reconciliation implementation or UI code changed in this fix.
 
-### Final timing integration contract
+### Timing integration contract at I1 completion
+
+This section records the independently approved I1 change. The later **Final integration check — independently read frontiers** below supersedes its advanced maximum-composition instruction and removes the optional helper parameter; the ordinary B/A contract and exact session scope remain unchanged.
 
 For usual B/A interval attribution or coverage by A, continue passing B's current comparison `reviewSequence`. A later review of X alone is irrelevant to that decision; a new event in A or B still makes the earlier token stale.
 
@@ -192,3 +194,79 @@ node node_modules/eslint/bin/eslint.js src/modules/inventory-counts/review-conte
 ### Self-review and handoff
 
 Checked that optional session IDs default to an empty list for existing helper callers; explicit endpoints are validated in the same authorized branch/item/location before their sessions are added; the complete lock order, immutable lineage, genuine stale guard and per-movement attribution versions are retained. Reviewed the focused diff and preserved all unrelated Task 5/7/UI and root privacy-test work. I1 is addressed and ready for the coordinator's independent scoped re-review; no full-feature acceptance or production rollout is claimed.
+
+## Final integration check — independently read frontiers
+
+I1's scoped re-review was approved. Its outside-scope note identified a separate, pre-existing integration risk in combining maxima obtained from sequential private GETs. The coordinator requested one focused public-DTO regression before any production change. This check does not reopen or relabel I1.
+
+```sh
+DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts -t 'unseen subject correction masked'
+```
+
+**Confirmed RED:** start **16:48:56**, duration **6.62s**, **exit 1**, **1 failed / 11 skipped**. The token was constructed exclusively from the actual public detail DTOs. A direct event read documented the intervening correction and did not contribute to the submitted token. Observed diagnostic:
+
+```json
+{
+  "subjectSequence": "9",
+  "subjectCorrectionSequence": "11",
+  "endpointSequence": "12",
+  "combined": "12",
+  "outcome": "accepted"
+}
+```
+
+Thus X's later event masked an unseen B correction: the client and server maxima agreed despite the stale subject view. Production was unchanged at this diagnostic/report stage. The proposed bounded correction keeps the ordinary B/A `expectedReviewSequence` and validates additional endpoint session tokens independently, using the existing session-only detail tokens; the exact proposed field and scope were sent to the coordinator before implementation.
+
+### Approved implementation and current timing contract
+
+After receiving the reproduction, the coordinator approved independent endpoint tokens as the smallest correction. This is a separate final integration hardening, not an I1 regression or a broader audit.
+
+For every timing decision, `expectedReviewSequence` must equal the selected subject comparison's current `reviewSequence`, covering its session and its direct physical-baseline session. Each explicitly selected endpoint session outside that pair must instead supply its own existing private detail's **top-level, session-only `reviewSequence`**:
+
+```ts
+{
+  // Existing ordinary timing fields, unchanged:
+  requestId, sessionId, assignment,
+  expectedReviewSequence: subjectDetail.comparisons[index].reviewSequence,
+  movements: [{ movementId, expectedVersion }],
+  reason, evidence,
+  // Existing coveredObservationId or intervalStart/EndObservationId fields.
+
+  // Omit this field when all endpoints belong to subject/direct baseline.
+  endpointReviewSequences: [
+    { sessionId: additionalEndpointDetail.sessionId,
+      expectedReviewSequence: additionalEndpointDetail.reviewSequence }
+  ]
+}
+```
+
+The endpoint array contains at most two strict objects, with unique UUID session IDs and canonical nonnegative bigint strings (the existing maximum length of 30). It must cover the exact additional-endpoint session set: missing, extra, duplicate, foreign and stale entries are rejected before any event or attribution write. It has no default, so ordinary B/A requests and their canonical replay payloads retain their existing shape. An explicitly empty array is permitted only when that additional set is empty. `expectedVersion` still independently guards each movement attribution.
+
+The service validates the subject token and each additional session token separately under the existing complete sorted session/entry locks. It never combines values from different GETs, never includes endpoint ancestors implicitly and never replaces the submitted tokens with fresh server tokens. The obsolete `additionalSessionIds` parameter was removed from `readCountReviewSequence`, with an explicit warning against future maximum composition across separate reads. Existing authorization before command replay is unchanged.
+
+Task 6 confirmed its UI permits only the current subject/direct baseline and therefore needs no payload change. No UI, HTTP adapter source, API route, response DTO, app runner, schema, migration or database runtime was changed. The shared `integration-contracts.md` working document now explicitly supersedes the old maximum-composition instruction; it remains outside this scoped commit as in the earlier handoff.
+
+### GREEN and focused regression evidence
+
+```sh
+DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts -t 'unseen subject correction masked|older-endpoint timing frontier|public timing frontier'
+```
+
+**GREEN:** start **16:53:49**, duration **8.47s**, **exit 0**, **4 passed / 8 skipped**. Public-DTO regressions now reject the unsafe legacy maximum and the stale subject token paired with a fresh X token, verify no attribution was written, then accept a refreshed B token with the same unchanged X token. The older-endpoint test independently rejects a changed X token, checks missing/duplicate/redundant/foreign entries, and verifies one eventual attribution with an unchanged stock ledger. The ordinary B/A tests continue to pass after a later unrelated X review and still reject real B/A changes.
+
+```sh
+DATABASE_URL= KYBO_TEST_DATABASE_URL= KYBO_ALLOW_TEST_MIGRATIONS=disposable-only node node_modules/vitest/vitest.mjs run tests/inventory-count-review.integration.test.ts tests/inventory-count-comparison.test.ts tests/inventory-count.http.test.ts
+node node_modules/typescript/bin/tsc --noEmit --incremental false --pretty false --project .superpowers/sdd/2026-12-14-daily-inventory-control/tsconfig.task-4.json
+node node_modules/eslint/bin/eslint.js src/modules/inventory-counts/review-context.ts src/modules/inventory-counts/review-commands.ts tests/inventory-count-review.integration.test.ts
+node node_modules/prettier/bin/prettier.cjs --write src/modules/inventory-counts/review-context.ts src/modules/inventory-counts/review-commands.ts tests/inventory-count-review.integration.test.ts
+```
+
+- One final regression run: start **16:55:39**, duration **24.00s**, **3 files / 66 tests passed**, **exit 0**. This includes the existing ordinary timing HTTP handler, before-replay authorization/HTTP coverage and comparison/timing calculation cases.
+- Focused TypeScript and ESLint: **exit 0, no diagnostics**. Their collection was repeated only after the earlier result output was truncated; the regression suite was not repeated.
+- Prettier completed with **exit 0** on the three owned TypeScript paths before final verification. Unrelated pre-existing fixture chain formatting was preserved to keep the diff scoped.
+- `git diff --check -- src/modules/inventory-counts/review-context.ts src/modules/inventory-counts/review-commands.ts tests/inventory-count-review.integration.test.ts .superpowers/sdd/2026-12-14-daily-inventory-control/task-4-report.md` completed with **exit 0, no whitespace errors**.
+- All database commands used fresh in-memory PGlite with both URL variables explicitly blank and disposable migration permission. No native database or broad suite was rerun.
+
+### Self-review and scoped handoff
+
+Reviewed exact endpoint-set equality, schema strictness/uniqueness, absent optional-field preservation, independent subject and endpoint freshness, original physical endpoint validation, unchanged movement versions and before-replay authorization. The source change is confined to `review-commands.ts` and `review-context.ts`; tests and this report complete the four owned paths. Concurrent UI/E2E, root privacy and other task work was preserved. This integration hardening is ready for its separate scoped review; it does not claim whole-branch acceptance or production rollout.

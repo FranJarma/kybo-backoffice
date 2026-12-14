@@ -3,15 +3,22 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { SearchCombobox } from "@/components/ui/search-combobox";
 import type { CountCaptureDTO } from "@/modules/inventory-counts/types";
 import {
   CountClientError,
+  countConversionLabel,
   countDateLabel,
   countErrorMessage,
   sortCountEntries,
 } from "./capture-state";
 
-export type CountCorrectionRequest = { sessionId: string; reason: string };
+export type CountCorrectionRequest = {
+  sessionId: string;
+  entryIds: string[];
+  revision: number;
+  reason: string;
+};
 
 export function CountHistory({
   captures,
@@ -65,23 +72,44 @@ function Declaration({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [uncertain, setUncertain] = useState<CountCorrectionRequest | null>(
+    null,
+  );
   async function request() {
-    if (!onRequestCorrection || busy || reason.trim().length < 3) return;
+    if (
+      !onRequestCorrection ||
+      busy ||
+      reason.trim().length < 3 ||
+      !selected.length
+    )
+      return;
     setBusy(true);
     setError("");
+    const input = uncertain ?? {
+      sessionId: capture.sessionId,
+      entryIds: selected,
+      revision: capture.revision,
+      reason: reason.trim(),
+    };
     try {
-      await onRequestCorrection({
-        sessionId: capture.sessionId,
-        reason: reason.trim(),
-      });
+      await onRequestCorrection(input);
+      setUncertain(null);
       setMessage("Solicitud registrada. La declaración original se conserva.");
       setRequesting(false);
       setReason("");
     } catch (failure) {
+      const unknown =
+        !(failure instanceof CountClientError) ||
+        failure.kind === "offline" ||
+        failure.kind === "unavailable";
+      setUncertain(unknown ? input : null);
       setError(
-        failure instanceof CountClientError
-          ? failure.message
-          : countErrorMessage("unavailable"),
+        unknown
+          ? "No pudimos confirmar la solicitud. Conservamos lo escrito; usá Confirmar solicitud anterior para verificarla sin enviarla dos veces."
+          : failure instanceof CountClientError
+            ? failure.message
+            : countErrorMessage("unavailable"),
       );
     } finally {
       setBusy(false);
@@ -130,7 +158,7 @@ function Declaration({
               <p className="tabular-nums text-brand">
                 {entry.input === null || entry.input.trim() === ""
                   ? "Sin cantidad declarada"
-                  : `${entry.input} ${entry.conversions.find((conversion) => conversion.unit === entry.inputUnit)?.label ?? entry.inputUnit ?? entry.baseUnit}`}
+                  : `${entry.input} ${countConversionLabel(entry.conversions.find((conversion) => conversion.unit === entry.inputUnit)) || (entry.baseUnit === "unit" ? "un." : entry.baseUnit)}`}
                 {entry.remainderInput
                   ? ` + ${entry.remainderInput} ${entry.baseUnit === "unit" ? "un." : entry.baseUnit}`
                   : ""}
@@ -174,6 +202,68 @@ function Declaration({
           )}
         {requesting && (
           <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+            <fieldset className="space-y-2">
+              <legend className="mb-2 text-sm font-semibold">
+                Filas que necesitás corregir
+              </legend>
+              <div className="space-y-2 [&_button]:min-h-11 [&_button]:min-w-11">
+                <Label htmlFor={`correction-entry-${capture.sessionId}`}>
+                  Agregar insumo y ubicación
+                </Label>
+                <SearchCombobox
+                  id={`correction-entry-${capture.sessionId}`}
+                  label="Agregar insumo y ubicación a la solicitud"
+                  value=""
+                  selectedLabel=""
+                  options={sortCountEntries(capture.entries)
+                    .filter(
+                      (entry) =>
+                        entry.measuredAt && !selected.includes(entry.entryId),
+                    )
+                    .map((entry) => ({
+                      id: entry.entryId,
+                      name: `${entry.itemName} · ${entry.locationName}`,
+                    }))}
+                  onChange={(id) => {
+                    if (id) setSelected((previous) => [...previous, id]);
+                  }}
+                  onSearch={() => {}}
+                  placeholder="Buscá una fila de tu declaración"
+                  inputClassName="h-12"
+                  disabled={busy || !!uncertain}
+                />
+              </div>
+              <ul className="space-y-2">
+                {selected.map((id) => {
+                  const entry = capture.entries.find(
+                    (row) => row.entryId === id,
+                  );
+                  return (
+                    <li
+                      key={id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-line bg-white px-3 py-2 text-sm"
+                    >
+                      <span>
+                        {entry?.itemName ?? "Insumo no disponible"} ·{" "}
+                        {entry?.locationName ?? "Ubicación no disponible"}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        disabled={busy || !!uncertain}
+                        onClick={() =>
+                          setSelected((previous) =>
+                            previous.filter((value) => value !== id),
+                          )
+                        }
+                        aria-label={`Quitar ${entry?.itemName ?? "fila"} de la solicitud`}
+                      >
+                        Quitar
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </fieldset>
             <Label htmlFor={`correction-${capture.sessionId}`} required>
               Qué necesitás corregir o volver a contar
             </Label>
@@ -182,7 +272,7 @@ function Declaration({
               rows={3}
               maxLength={2000}
               value={reason}
-              disabled={busy}
+              disabled={busy || !!uncertain}
               className="w-full rounded-[9px] border border-line bg-white p-3 text-sm focus-visible:outline-2 focus-visible:outline-blue"
               onChange={(event) => setReason(event.target.value)}
             />
@@ -190,16 +280,20 @@ function Declaration({
               <Button
                 type="button"
                 size="lg"
-                disabled={busy || reason.trim().length < 3}
+                disabled={busy || reason.trim().length < 3 || !selected.length}
                 onClick={() => void request()}
               >
-                {busy ? "Enviando…" : "Enviar solicitud"}
+                {busy
+                  ? "Enviando…"
+                  : uncertain
+                    ? "Confirmar solicitud anterior"
+                    : "Enviar solicitud"}
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 size="lg"
-                disabled={busy}
+                disabled={busy || !!uncertain}
                 onClick={() => setRequesting(false)}
               >
                 Cancelar
