@@ -31,11 +31,10 @@ const legacyReceipts: Record<number, [string, string]> = {
 };
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-export function dailyInventoryMigration() {
+export function dailyInventoryMigration(target: 38 | 39 = 38) {
   const journal = JSON.parse(
     readFileSync("drizzle/meta/_journal.json", "utf8"),
   ) as { entries: { idx: number; tag: string; when: number }[] };
-  const target = 38;
   const files = journal.entries.slice(0, target + 1).map((entry, index) => {
     if (entry.idx !== index) throw new Error("Unexpected migration order");
     const sql = readFileSync(`drizzle/${entry.tag}.sql`, "utf8");
@@ -45,8 +44,9 @@ export function dailyInventoryMigration() {
     return { ...entry, sql, digest };
   });
   if (
-    files.length !== 39 ||
-    files[target].tag !== "0038_daily_inventory_control"
+    files.length !== target + 1 ||
+    files[38].tag !== "0038_daily_inventory_control" ||
+    (target === 39 && files[39].tag !== "0039_daily_inventory_policies")
   )
     throw new Error("Unexpected migration target");
   const profile = (legacy: boolean) =>
@@ -62,9 +62,14 @@ export function dailyInventoryMigration() {
     );
   const preflight = `DO $migration$ DECLARE history jsonb; BEGIN
     SELECT jsonb_agg(jsonb_build_array(created_at::text, hash) ORDER BY created_at, id) INTO history FROM drizzle.__drizzle_migrations;
-    IF history IS DISTINCT FROM '${profile(false)}'::jsonb AND history IS DISTINCT FROM '${profile(true)}'::jsonb THEN RAISE EXCEPTION 'Unexpected migration history; require reviewed database at 0037'; END IF;
+    IF history IS DISTINCT FROM '${profile(false)}'::jsonb AND history IS DISTINCT FROM '${profile(true)}'::jsonb THEN RAISE EXCEPTION 'Unexpected migration history; require reviewed database at ${target - 1}'; END IF;
     IF (SELECT status FROM data_model_state WHERE id=1) IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'Inventory transition not ready'; END IF;
-    IF to_regclass('public.daily_inventory_counts') IS NOT NULL OR to_regclass('public.daily_inventory_entries') IS NOT NULL OR to_regclass('public.daily_inventory_branch_date') IS NOT NULL THEN RAISE EXCEPTION 'Daily inventory objects already exist'; END IF;
+    ${
+      target === 38
+        ? "IF to_regclass('public.daily_inventory_counts') IS NOT NULL OR to_regclass('public.daily_inventory_entries') IS NOT NULL OR to_regclass('public.daily_inventory_branch_date') IS NOT NULL THEN RAISE EXCEPTION 'Daily inventory objects already exist'; END IF;"
+        : "IF to_regclass('public.daily_inventory_counts') IS NULL OR to_regclass('public.daily_inventory_entries') IS NULL OR to_regclass('public.daily_inventory_policies') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='tolerance') THEN RAISE EXCEPTION 'Unexpected daily inventory schema'; END IF;"
+    }
+
   END $migration$`;
   const statements = [
     "SET LOCAL lock_timeout='10s'",
@@ -85,7 +90,6 @@ async function main() {
   if (process.argv.slice(2).some((arg) => arg !== "--apply"))
     throw new Error("Opción inválida; usar --apply únicamente.");
   const apply = process.argv.includes("--apply");
-  const migration = dailyInventoryMigration();
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     connectionTimeoutMillis: 15000,
@@ -94,15 +98,31 @@ async function main() {
     const client = await pool.connect();
     try {
       await client.query(apply ? "BEGIN" : "BEGIN READ ONLY");
-      for (const statement of apply
-        ? migration.statements
-        : [migration.preflight])
-        await client.query(statement);
+      if (apply)
+        await client.query(
+          "LOCK TABLE drizzle.__drizzle_migrations IN SHARE ROW EXCLUSIVE MODE",
+        );
+      const result = await client.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM drizzle.__drizzle_migrations",
+      );
+      const next = Number(result.rows[0].count);
+      if (next !== 38 && next !== 39)
+        throw new Error("Se requiere el historial revisado en 0037 o 0038.");
+      const targets: (38 | 39)[] = next === 38 ? [38, 39] : [39];
+      for (const target of targets) {
+        const migration = dailyInventoryMigration(target);
+        if (!apply) {
+          await client.query(migration.preflight);
+          break;
+        }
+        for (const statement of migration.statements)
+          await client.query(statement);
+      }
       await client.query("COMMIT");
       console.log(
         apply
-          ? "Migración 0038 instalada."
-          : "Migración 0038 preparada; no se realizaron escrituras.",
+          ? "Migraciones pendientes del control instaladas."
+          : "Control de inventario preparado; no se realizaron escrituras.",
       );
     } catch (error) {
       await client.query("ROLLBACK");

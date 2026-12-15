@@ -18,13 +18,19 @@ export function compareCount(
     itemId: string;
     quantity: string;
     unitCost: string | null;
+    tolerance?: string;
     movementTotals: Record<string, string>;
   },
   previous?: { quantity: string; movementTotals: Record<string, string> },
+  previousDate: string | null = null,
 ): CountComparison {
+  const tolerance = current.tolerance ?? "0.000000";
   if (!previous)
     return {
       itemId: current.itemId,
+      previousDate: null,
+      tolerance,
+      outsideTolerance: false,
       previousQuantity: null,
       expectedQuantity: null,
       difference: null,
@@ -48,6 +54,10 @@ export function compareCount(
   const difference = integer(current.quantity) - expected;
   return {
     itemId: current.itemId,
+    previousDate,
+    tolerance,
+    outsideTolerance:
+      (difference < 0n ? -difference : difference) > integer(tolerance),
     previousQuantity: previous.quantity,
     expectedQuantity: six(expected),
     difference: six(difference),
@@ -71,12 +81,14 @@ export function summarizeCountReview(
     uncomparedCount = 0,
     missingCostCount = 0;
   let estimatedLoss = 0n;
+  let outsideToleranceCount = 0;
   for (const row of review.rows) {
     if (row.difference === null) {
       uncomparedCount++;
       continue;
     }
     const difference = integer(row.difference);
+    if (row.outsideTolerance) outsideToleranceCount++;
     if (difference < 0n) {
       missingCount++;
       if (row.estimatedLoss === null) missingCostCount++;
@@ -91,6 +103,7 @@ export function summarizeCountReview(
     comparedCount: review.rows.length - uncomparedCount,
     estimatedLoss: six(estimatedLoss),
     missingCostCount,
+    outsideToleranceCount,
   };
 }
 

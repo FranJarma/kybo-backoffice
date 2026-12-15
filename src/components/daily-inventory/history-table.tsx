@@ -66,15 +66,18 @@ export function CountHistoryTable({
               : !comparable
                 ? "Sin referencia"
                 : different
-                  ? "Con diferencias"
+                  ? comparison?.outsideToleranceCount
+                    ? "Fuera de tolerancia"
+                    : "Dentro de tolerancia"
                   : partial
                     ? "Comparación parcial"
                     : "Sin diferencias";
-            const statusClass = different
-              ? "bg-red-50 text-red-800"
-              : comparable && !partial
-                ? "bg-emerald-50 text-emerald-800"
-                : "bg-amber-50 text-amber-800";
+            const statusClass =
+              different && comparison?.outsideToleranceCount
+                ? "bg-red-50 text-red-800"
+                : comparable && !partial && !different
+                  ? "bg-emerald-50 text-emerald-800"
+                  : "bg-amber-50 text-amber-800";
             return (
               <TableRow
                 key={row.id}
@@ -99,7 +102,7 @@ export function CountHistoryTable({
                       </span>
                       {comparison?.previousDate && (
                         <div className="mt-1 text-xs text-muted">
-                          vs. {formatDate(comparison.previousDate)}
+                          Última ref. {formatDate(comparison.previousDate)}
                           {partial && comparable
                             ? ` · ${comparison.uncomparedCount} sin referencia`
                             : ""}

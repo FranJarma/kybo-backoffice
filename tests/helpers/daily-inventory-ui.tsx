@@ -8,9 +8,22 @@ createRoot(document.getElementById("root")!).render(
       initial={{
         today: "2026-12-15",
         items: [
-          { itemId: "cups", name: "Vasos", baseUnit: "unit" },
-          { itemId: "milk", name: "Leche", baseUnit: "ml" },
+          {
+            itemId: "cups",
+            name: "Vasos",
+            baseUnit: "unit",
+            frequency: "daily",
+            presentations: [],
+          },
+          {
+            itemId: "milk",
+            name: "Leche",
+            baseUnit: "ml",
+            frequency: "daily",
+            presentations: [],
+          },
         ],
+        policies: null,
         history: [],
         historyRange: { dateFrom: "2026-11-16", dateTo: "2026-12-15" },
         canReview: false,

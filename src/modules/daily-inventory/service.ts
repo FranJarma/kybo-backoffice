@@ -15,21 +15,28 @@ import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import { user } from "@/db/auth-schema";
 import { items } from "@/db/item-schema";
+import { purchasePresentations, suppliers } from "@/db/business-schema";
 import { nameOrderKeySql } from "@/db/name-order";
 import {
   dailyInventoryCounts as counts,
   dailyInventoryEntries as entries,
+  dailyInventoryPolicies as policies,
 } from "@/db/daily-inventory-schema";
 import { stockMovements } from "@/db/stock-movement-schema";
 import { inventoryValuations } from "@/db/stock-schema";
 import { AppError } from "@/lib/errors";
 import { requireCatalogAccess, type Actor } from "@/lib/access";
 import { businessDate } from "@/modules/operations/business-date";
-import { decimal, integer, safeQuantity } from "@/modules/inventory/decimal";
+import { parseCountQuantity } from "./quantities";
+export { parseCountQuantity } from "./quantities";
 import { compareCount, summarizeCountReview } from "./comparison";
 import { historyRangeFromQuery, recentHistoryRange } from "./history-filters";
 import type {
   CountDetail,
+  CountCatalog,
+  CountFrequency,
+  CountPolicy,
+  CountPresentation,
   CountHistoryRange,
   CountHistoryRow,
   CountSummary,
@@ -74,25 +81,215 @@ function summary(row: {
 }): CountSummary {
   return { ...row, submittedAt: row.submittedAt.toISOString() };
 }
-function catalog(db: AppDb | Tx) {
-  return db
-    .select({ itemId: items.id, name: items.name, baseUnit: items.baseUnit })
+async function catalog(
+  db: AppDb | Tx,
+  branchId: string,
+): Promise<CountPolicy[]> {
+  const rows = await db
+    .select({
+      itemId: items.id,
+      name: items.name,
+      baseUnit: items.baseUnit,
+      frequency: policies.frequency,
+      tolerance: policies.tolerance,
+    })
     .from(items)
+    .leftJoin(
+      policies,
+      and(eq(policies.branchId, branchId), eq(policies.itemId, items.id)),
+    )
     .where(and(isNull(items.archivedAt), eq(items.stockTracked, true)))
     .orderBy(nameOrderKeySql(items.name), asc(items.id));
+  return rows.map((row) => ({
+    ...row,
+    frequency: (row.frequency ?? "daily") as CountFrequency,
+    tolerance: row.tolerance ?? "0.000000",
+  }));
+}
+
+async function dueItems(
+  db: AppDb | Tx,
+  actor: Actor,
+  date: string,
+  all: CountPolicy[],
+) {
+  const weekly = all.filter((item) => item.frequency === "weekly");
+  const before = recentHistoryRange(date, 7).dateFrom;
+  const recent = weekly.length
+    ? await db
+        .selectDistinct({ itemId: entries.itemId })
+        .from(entries)
+        .innerJoin(counts, eq(entries.countId, counts.id))
+        .where(
+          and(
+            eq(counts.branchId, actor.branchId!),
+            lt(counts.businessDate, date),
+            gte(counts.businessDate, before),
+            inArray(
+              entries.itemId,
+              weekly.map((item) => item.itemId),
+            ),
+          ),
+        )
+    : [];
+  const counted = new Set(recent.map((row) => row.itemId));
+  return all.filter(
+    (item) =>
+      item.frequency === "daily" ||
+      (item.frequency === "weekly" && !counted.has(item.itemId)),
+  );
+}
+
+export async function getCountCatalog(
+  db: AppDb,
+  actor: Actor,
+  date: string,
+): Promise<CountCatalog> {
+  requireCountAccess(actor);
+  const all = await catalog(db, actor.branchId!);
+  const due = await dueItems(db, actor, date, all);
+  const packs = due.length
+    ? await db
+        .select({
+          itemId: purchasePresentations.itemId,
+          id: purchasePresentations.id,
+          name: purchasePresentations.name,
+          baseQuantity: purchasePresentations.baseQuantity,
+        })
+        .from(purchasePresentations)
+        .innerJoin(
+          suppliers,
+          eq(purchasePresentations.supplierId, suppliers.id),
+        )
+        .where(
+          and(
+            isNull(purchasePresentations.archivedAt),
+            isNull(suppliers.archivedAt),
+            inArray(
+              purchasePresentations.itemId,
+              due.map((item) => item.itemId),
+            ),
+          ),
+        )
+        .orderBy(
+          asc(purchasePresentations.baseQuantity),
+          nameOrderKeySql(purchasePresentations.name),
+          asc(purchasePresentations.id),
+        )
+    : [];
+  const grouped = new Map<string, CountPresentation[]>();
+  for (const { itemId, ...pack } of packs) {
+    const group = grouped.get(itemId) ?? [];
+    if (!group.some((existing) => existing.baseQuantity === pack.baseQuantity))
+      group.push(pack);
+    grouped.set(itemId, group);
+  }
+  return {
+    items: due.map(({ itemId, name, baseUnit, frequency }) => ({
+      itemId,
+      name,
+      baseUnit,
+      frequency,
+      presentations: grouped.get(itemId) ?? [],
+    })),
+    policies: actor.role === "admin" ? all : null,
+  };
+}
+
+const policyInput = z
+  .array(
+    z
+      .object({
+        itemId: z.uuid(),
+        frequency: z.enum(["daily", "weekly", "excluded"]),
+        tolerance: z.string().max(32),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(1000);
+
+export async function updateCountPolicies(
+  db: AppDb,
+  actor: Actor,
+  raw: unknown,
+  now = new Date(),
+) {
+  requireCountAccess(actor);
+  if (actor.role !== "admin")
+    throw new AppError(
+      "FORBIDDEN",
+      "Solo el administrador puede configurar el control.",
+      403,
+    );
+  const changes = policyInput.parse(raw);
+  if (new Set(changes.map((row) => row.itemId)).size !== changes.length)
+    throw new AppError("VALIDATION", "Hay insumos repetidos.", 400);
+  await db.transaction(async (tx) => {
+    const all = new Map(
+      (await catalog(tx, actor.branchId!)).map((item) => [item.itemId, item]),
+    );
+    const values = changes.map((change) => {
+      const item = all.get(change.itemId);
+      if (!item)
+        throw new AppError("VALIDATION", "El insumo ya no está activo.", 400);
+      return {
+        ...change,
+        branchId: actor.branchId!,
+        tolerance: parseCountQuantity(change.tolerance || "0", item.baseUnit),
+      };
+    });
+    await tx
+      .insert(policies)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [policies.branchId, policies.itemId],
+        set: {
+          frequency: sql`excluded.frequency`,
+          tolerance: sql`excluded.tolerance`,
+        },
+      });
+  });
+  return getCountCatalog(db, actor, businessDate(now, actor.timeZone!));
+}
+
+type Reference = { entry: typeof entries.$inferSelect; date: string };
+async function previousEntries(db: AppDb, actor: Actor, date: string) {
+  const rows = await db
+    .selectDistinctOn([entries.itemId], {
+      entry: entries,
+      date: counts.businessDate,
+    })
+    .from(entries)
+    .innerJoin(counts, eq(entries.countId, counts.id))
+    .where(
+      and(eq(counts.branchId, actor.branchId!), lt(counts.businessDate, date)),
+    )
+    .orderBy(asc(entries.itemId), desc(counts.businessDate));
+  return new Map(rows.map((reference) => [reference.entry.itemId, reference]));
 }
 function compareEntries(
   rows: (typeof entries.$inferSelect)[],
-  previousRows: (typeof entries.$inferSelect)[],
+  previous: Map<string, Reference>,
+  date: string,
 ) {
-  const byItem = new Map(previousRows.map((row) => [row.itemId, row]));
-  return rows.map((row) => {
-    const reference = byItem.get(row.itemId);
+  const comparisons = rows.map((row) => {
+    const reference = previous.get(row.itemId);
     return compareCount(
       row,
-      reference?.baseUnit === row.baseUnit ? reference : undefined,
+      reference?.entry.baseUnit === row.baseUnit ? reference.entry : undefined,
+      reference?.entry.baseUnit === row.baseUnit ? reference.date : null,
     );
   });
+  for (const row of rows) previous.set(row.itemId, { entry: row, date });
+  const previousDate = comparisons.reduce<string | null>(
+    (latest, row) =>
+      row.previousDate && (!latest || row.previousDate > latest)
+        ? row.previousDate
+        : latest,
+    null,
+  );
+  return { previousDate, rows: comparisons };
 }
 
 export async function getCountHistory(
@@ -116,48 +313,39 @@ export async function getCountHistory(
   if (actor.role !== "admin" || !headers.length)
     return headers.map((header) => ({ ...summary(header), comparison: null }));
 
-  // The first count in a filtered period still compares to its real predecessor.
-  const [reference] = await db
-    .select({ id: counts.id, businessDate: counts.businessDate })
-    .from(counts)
-    .where(
-      and(
-        eq(counts.branchId, actor.branchId!),
-        lt(counts.businessDate, headers[headers.length - 1].businessDate),
+  const [previous, allEntries] = await Promise.all([
+    previousEntries(db, actor, headers[headers.length - 1].businessDate),
+    db
+      .select()
+      .from(entries)
+      .where(
+        inArray(
+          entries.countId,
+          headers.map((header) => header.id),
+        ),
       ),
-    )
-    .orderBy(desc(counts.businessDate))
-    .limit(1);
+  ]);
   const grouped = new Map<string, (typeof entries.$inferSelect)[]>();
-  const allEntries = await db
-    .select()
-    .from(entries)
-    .where(
-      inArray(entries.countId, [
-        ...headers.map((header) => header.id),
-        ...(reference ? [reference.id] : []),
-      ]),
-    );
   for (const entry of allEntries) {
     const group = grouped.get(entry.countId) ?? [];
     group.push(entry);
     grouped.set(entry.countId, group);
   }
-  return headers.map((header, index) => {
-    const previous = headers[index + 1] ?? reference;
-    const rows = compareEntries(
-      grouped.get(header.id) ?? [],
-      previous ? (grouped.get(previous.id) ?? []) : [],
-    );
-    return {
+  return [...headers]
+    .reverse()
+    .map((header) => ({
       ...summary(header),
-      comparison: summarizeCountReview({
-        previousDate: previous?.businessDate ?? null,
-        rows,
-      }),
-    };
-  });
+      comparison: summarizeCountReview(
+        compareEntries(
+          grouped.get(header.id) ?? [],
+          previous,
+          header.businessDate,
+        ),
+      ),
+    }))
+    .reverse();
 }
+
 export async function getDailyCount(
   db: AppDb,
   actor: Actor,
@@ -186,28 +374,14 @@ export async function getDailyCount(
       .orderBy(nameOrderKeySql(entries.name), asc(entries.itemId));
     return { summary: summary(header), entries: rows, review: null };
   }
-  const [rows, previousHeaders] = await Promise.all([
+  const [rows, previous] = await Promise.all([
     db
       .select()
       .from(entries)
       .where(eq(entries.countId, header.id))
       .orderBy(nameOrderKeySql(entries.name), asc(entries.itemId)),
-    db
-      .select({ id: counts.id, businessDate: counts.businessDate })
-      .from(counts)
-      .where(
-        and(
-          eq(counts.branchId, actor.branchId!),
-          lt(counts.businessDate, date),
-        ),
-      )
-      .orderBy(desc(counts.businessDate))
-      .limit(1),
+    previousEntries(db, actor, date),
   ]);
-  const previous = previousHeaders[0];
-  const previousRows = previous
-    ? await db.select().from(entries).where(eq(entries.countId, previous.id))
-    : [];
   return {
     summary: summary(header),
     entries: rows.map(({ itemId, name, baseUnit, quantity }) => ({
@@ -216,10 +390,7 @@ export async function getDailyCount(
       baseUnit,
       quantity,
     })),
-    review: {
-      previousDate: previous?.businessDate ?? null,
-      rows: compareEntries(rows, previousRows),
-    },
+    review: compareEntries(rows, previous, date),
   };
 }
 export async function getDailyInventory(
@@ -234,22 +405,18 @@ export async function getDailyInventory(
     ? historyRangeFromQuery(query, today)
     : recentHistoryRange(today);
   const [options, history, current] = await Promise.all([
-    catalog(db),
+    getCountCatalog(db, actor, today),
     getCountHistory(db, actor, historyRange),
     getDailyCount(db, actor, today),
   ]);
   return {
     today,
-    items: options,
+    ...options,
     history,
     historyRange,
     canReview: actor.role === "admin",
     current,
   };
-}
-// Inputs use the application's Spanish decimal convention and kg/l/unidades.
-export function parseCountQuantity(value: string, baseUnit: string) {
-  return safeQuantity(integer(decimal(value, baseUnit === "unit" ? 6 : 9)!));
 }
 export async function submitDailyCount(
   db: AppDb,
@@ -318,7 +485,12 @@ export async function submitDailyCount(
           "Cambió la fecha. Volvé a abrir la planilla para el día actual.",
           409,
         );
-      const scope = await catalog(tx);
+      const scope = await dueItems(
+        tx,
+        actor,
+        input.date,
+        await catalog(tx, branchId),
+      );
       if (
         scope.length !== quantities.size ||
         quantities.size !== input.quantities.length ||
@@ -326,13 +498,16 @@ export async function submitDailyCount(
       )
         throw new AppError(
           "COUNT_SCOPE_CHANGED",
-          "Completá todos los insumos activos. Si cambió el catálogo, actualizá la página.",
+          "Completá todos los insumos previstos para hoy. Si cambió el catálogo, actualizá la página.",
           409,
         );
       const normalized = scope.map((item) => {
         try {
           return {
-            ...item,
+            itemId: item.itemId,
+            name: item.name,
+            baseUnit: item.baseUnit,
+            tolerance: item.tolerance,
             quantity: parseCountQuantity(
               quantities.get(item.itemId)!,
               item.baseUnit,

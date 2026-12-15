@@ -1,4 +1,22 @@
 export type CountItem = { itemId: string; name: string; baseUnit: string };
+export type CountFrequency = "daily" | "weekly" | "excluded";
+export type CountPresentation = {
+  id: string;
+  name: string;
+  baseQuantity: string;
+};
+export type CountCatalogItem = CountItem & {
+  frequency: CountFrequency;
+  presentations: CountPresentation[];
+};
+export type CountPolicy = CountItem & {
+  frequency: CountFrequency;
+  tolerance: string;
+};
+export type CountCatalog = {
+  items: CountCatalogItem[];
+  policies: CountPolicy[] | null;
+};
 export type CountEntry = CountItem & { quantity: string };
 export type CountSummary = {
   id: string;
@@ -9,6 +27,9 @@ export type CountSummary = {
 };
 export type CountComparison = {
   itemId: string;
+  previousDate: string | null;
+  tolerance: string;
+  outsideTolerance: boolean;
   previousQuantity: string | null;
   expectedQuantity: string | null;
   difference: string | null;
@@ -28,14 +49,14 @@ export type CountHistoryComparison = {
   comparedCount: number;
   estimatedLoss: string;
   missingCostCount: number;
+  outsideToleranceCount: number;
 };
 export type CountHistoryRow = CountSummary & {
   comparison: CountHistoryComparison | null;
 };
 export type CountHistoryRange = { dateFrom: string; dateTo: string };
-export type CountWorkspace = {
+export type CountWorkspace = CountCatalog & {
   today: string;
-  items: CountItem[];
   history: CountHistoryRow[];
   historyRange: CountHistoryRange;
   canReview: boolean;

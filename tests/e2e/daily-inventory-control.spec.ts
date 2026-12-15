@@ -68,7 +68,7 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await page.addScriptTag({ path: bundle });
   await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("0");
   await page.getByRole("textbox", { name: "Buscar insumo" }).fill("Leche");
-  await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("2,5");
+  await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("2500");
   await page.getByRole("textbox", { name: "Buscar insumo" }).clear();
   await expect(
     page.getByRole("textbox", { name: "Cantidad de Vasos" }),
@@ -78,7 +78,7 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await expect(page.getByRole("alert")).toContainText("No pudimos guardar");
   await expect(
     page.getByRole("textbox", { name: "Cantidad de Leche" }),
-  ).toHaveValue("2,5");
+  ).toHaveValue("2500");
   await page.getByRole("button", { name: "Guardar control" }).click();
   await expect(page.getByText("Control registrado")).toBeVisible();
   await expect(page.getByText("Diferencias de inventario")).toHaveCount(0);

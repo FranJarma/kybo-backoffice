@@ -49,14 +49,45 @@ export const dailyInventoryEntries = pgTable(
       .$type<Record<string, string>>()
       .notNull(),
     unitCost: numeric("unit_cost", { precision: 18, scale: 6 }),
+    tolerance: numeric("tolerance", { precision: 18, scale: 6 })
+      .notNull()
+      .default("0"),
   },
   (t) => [
     primaryKey({ columns: [t.countId, t.itemId] }),
     check("daily_inventory_quantity_nonnegative", sql`${t.quantity} >= 0`),
+    check("daily_inventory_tolerance_nonnegative", sql`${t.tolerance} >= 0`),
     check("daily_inventory_unit", sql`${t.baseUnit} in ('g','ml','unit')`),
     check(
       "daily_inventory_cost_nonnegative",
       sql`${t.unitCost} is null or ${t.unitCost} >= 0`,
+    ),
+  ],
+);
+
+export const dailyInventoryPolicies = pgTable(
+  "daily_inventory_policies",
+  {
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    frequency: text("frequency").notNull().default("daily"),
+    tolerance: numeric("tolerance", { precision: 18, scale: 6 })
+      .notNull()
+      .default("0"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.branchId, t.itemId] }),
+    check(
+      "daily_inventory_frequency_valid",
+      sql`${t.frequency} in ('daily','weekly','excluded')`,
+    ),
+    check(
+      "daily_inventory_policy_tolerance_nonnegative",
+      sql`${t.tolerance} >= 0`,
     ),
   ],
 );

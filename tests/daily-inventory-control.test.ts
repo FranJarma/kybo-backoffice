@@ -10,9 +10,12 @@ import {
   historyRowsMatching,
   recentHistoryRange,
 } from "../src/modules/daily-inventory/history-filters";
+import { countTotal } from "../src/modules/daily-inventory/quantities";
 import { compareCount } from "../src/modules/daily-inventory/comparison";
 import {
   getDailyInventory,
+  getCountCatalog,
+  updateCountPolicies,
   getDailyCount,
   getCountHistory,
   submitDailyCount,
@@ -30,6 +33,9 @@ beforeAll(async () => {
   fixture = await createDataModelTestContext();
   await fixture.client.exec(
     await readFile("drizzle/0038_daily_inventory_control.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0039_daily_inventory_policies.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -63,7 +69,7 @@ beforeAll(async () => {
     })
     .returning();
   secondItem = extra.id;
-}, 30_000);
+}, 90_000);
 afterAll(async () => {
   await fixture?.close();
 });
@@ -327,3 +333,110 @@ it("defaults to an inclusive 30-day range and restores valid date filters", () =
     historyRangeFromQuery(new URLSearchParams("dateFrom=invalid"), today),
   ).toEqual(recentHistoryRange(today));
 });
+
+it("normalizes closed packages and loose amounts without treating blanks as zero counts", () => {
+  expect(countTotal("35", "5", "100.000000", "g")).toBe("0,535");
+  expect(countTotal("400", "12", "1000.000000", "ml")).toBe("12,4");
+  expect(countTotal("23", "10", "50.000000", "unit")).toBe("523");
+  expect(countTotal("", "", "50.000000", "unit")).toBeNull();
+  expect(countTotal("", "0", "50.000000", "unit")).toBe("0");
+  expect(() => countTotal("0", "1,5", "50.000000", "unit")).toThrow();
+});
+
+it("schedules weekly counts, uses earlier item reference and keeps tolerance private and immutable", async () => {
+  const { db, itemId } = fixture;
+  const [supplier] = await db
+    .insert(schema.suppliers)
+    .values({ name: "Proveedor de prueba" })
+    .returning();
+  await db.insert(schema.purchasePresentations).values({
+    itemId: secondItem,
+    supplierId: supplier.id,
+    name: "Botella",
+    baseQuantity: "1000.000000",
+  });
+  const date = new Date("2026-12-18T13:00:00Z");
+  const changes = [
+    { itemId: secondItem, frequency: "weekly", tolerance: "0,15" },
+  ];
+  await expect(
+    updateCountPolicies(db, manager, changes, date),
+  ).rejects.toMatchObject({ status: 403 });
+  const updated = await updateCountPolicies(db, admin, changes, date);
+  expect(updated.items.map((item) => item.itemId)).toEqual([itemId]);
+  expect(
+    updated.policies?.find((item) => item.itemId === secondItem),
+  ).toMatchObject({ frequency: "weekly", tolerance: "150.000000" });
+  const section = await getCountCatalog(db, manager, "2026-12-18");
+  expect(section.policies).toBeNull();
+  await submitDailyCount(
+    db,
+    manager,
+    {
+      actorId: manager.id,
+      requestId: randomUUID(),
+      date: "2026-12-18",
+      quantities: [{ itemId, quantity: "9" }],
+    },
+    date,
+  );
+  const due = await getCountCatalog(db, manager, "2026-12-24");
+  expect(due.items.find((item) => item.itemId === secondItem)).toMatchObject({
+    frequency: "weekly",
+    presentations: [{ name: "Botella", baseQuantity: "1000.000000" }],
+  });
+  expect(due.items.every((item) => !("tolerance" in item))).toBe(true);
+  const countDate = new Date("2026-12-24T13:00:00Z");
+  const raw = {
+    actorId: manager.id,
+    requestId: randomUUID(),
+    date: "2026-12-24",
+    quantities: [
+      { itemId, quantity: "9" },
+      { itemId: secondItem, quantity: "0,9" },
+    ],
+  };
+  await expect(
+    submitDailyCount(
+      db,
+      manager,
+      { ...raw, quantities: raw.quantities.slice(0, 1) },
+      countDate,
+    ),
+  ).rejects.toMatchObject({ code: "COUNT_SCOPE_CHANGED" });
+  expect(
+    (await submitDailyCount(db, manager, raw, countDate))?.review,
+  ).toBeNull();
+  const detail = await getDailyCount(db, admin, raw.date);
+  expect(
+    detail?.review?.rows.find((row) => row.itemId === secondItem),
+  ).toMatchObject({
+    previousDate: "2026-12-17",
+    difference: "-100.000000",
+    tolerance: "150.000000",
+    outsideTolerance: false,
+  });
+  expect(
+    detail?.review?.rows.find((row) => row.itemId === itemId)?.previousDate,
+  ).toBe("2026-12-18");
+  const history = await getCountHistory(db, admin, {
+    dateFrom: raw.date,
+    dateTo: raw.date,
+  });
+  expect(history[0].comparison).toMatchObject({
+    missingCount: 1,
+    outsideToleranceCount: 0,
+  });
+  await updateCountPolicies(
+    db,
+    admin,
+    [{ itemId: secondItem, frequency: "excluded", tolerance: "0" }],
+    countDate,
+  );
+  expect(await getDailyCount(db, admin, raw.date)).toEqual(detail);
+  expect(
+    (await getCountCatalog(db, manager, "2027-01-02")).items.map(
+      (row) => row.itemId,
+    ),
+  ).toEqual([itemId]);
+}, 30_000);

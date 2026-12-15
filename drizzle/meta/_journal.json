@@ -274,6 +274,13 @@
       "when": 1797292800000,
       "tag": "0038_daily_inventory_control",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797292801000,
+      "tag": "0039_daily_inventory_policies",
+      "breakpoints": true
     }
   ]
 }

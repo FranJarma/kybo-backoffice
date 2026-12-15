@@ -1,0 +1,188 @@
+"use client";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  formatTransferAmount,
+  transferEntryUnit,
+} from "@/modules/transfers/quantities";
+import type {
+  CountCatalog,
+  CountFrequency,
+  CountPolicy,
+} from "@/modules/daily-inventory/types";
+
+type Change = { itemId: string; frequency: CountFrequency; tolerance: string };
+export function CountPolicies({
+  policies,
+  branchId,
+  onSaved,
+}: {
+  policies: CountPolicy[];
+  branchId: string;
+  onSaved: (catalog: CountCatalog) => void;
+}) {
+  const [changes, setChanges] = useState<Record<string, Change>>({});
+  const [search, setSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  function value(item: CountPolicy) {
+    return (
+      changes[item.itemId] ?? {
+        itemId: item.itemId,
+        frequency: item.frequency,
+        tolerance: formatTransferAmount(item.tolerance, item.baseUnit),
+      }
+    );
+  }
+  function change(item: CountPolicy, patch: Partial<Change>) {
+    setChanges((old) => ({
+      ...old,
+      [item.itemId]: { ...value(item), ...patch },
+    }));
+    setMessage("");
+    setError("");
+  }
+  async function save() {
+    if (saving || !Object.keys(changes).length) return;
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/inventory/daily-controls", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Kybo-Branch-Id": branchId,
+        },
+        body: JSON.stringify(Object.values(changes)),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      onSaved(data);
+      setChanges({});
+      setMessage("Configuración guardada.");
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "No pudimos guardar la configuración.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-bold">Frecuencia y tolerancia</h2>
+          <p className="text-sm text-muted">
+            Semanal: cada siete días desde el último conteo. Tolerancia 0:
+            cualquier diferencia genera una alerta. Los controles ya registrados
+            no cambian.
+          </p>
+        </div>
+        <Input
+          className="h-11 max-w-xs bg-white"
+          aria-label="Buscar insumo para configurar"
+          placeholder="Buscar insumo…"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </div>
+      <div className="overflow-hidden rounded-[13px] border border-line bg-white">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Insumo</TableHead>
+              <TableHead>Frecuencia</TableHead>
+              <TableHead>Tolerancia</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {policies
+              .filter((item) =>
+                item.name
+                  .toLocaleLowerCase("es-AR")
+                  .includes(search.trim().toLocaleLowerCase("es-AR")),
+              )
+              .map((item) => (
+                <TableRow key={item.itemId}>
+                  <TableCell className="whitespace-normal font-medium">
+                    {item.name}
+                  </TableCell>
+                  <TableCell>
+                    <Select
+                      className="h-11 rounded-[9px] border border-line bg-white px-3"
+                      aria-label={`Frecuencia de ${item.name}`}
+                      value={value(item).frequency}
+                      optionOrder="preserve"
+                      disabled={saving}
+                      onChange={(event) =>
+                        change(item, {
+                          frequency: event.target.value as CountFrequency,
+                        })
+                      }
+                    >
+                      <option value="daily">Diaria</option>
+                      <option value="weekly">Semanal</option>
+                      <option value="excluded">Excluir</option>
+                    </Select>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        className="h-11 w-28 text-right"
+                        inputMode="decimal"
+                        aria-label={`Tolerancia de ${item.name}`}
+                        value={value(item).tolerance}
+                        onChange={(event) =>
+                          change(item, { tolerance: event.target.value })
+                        }
+                        disabled={saving}
+                      />
+                      <span className="text-sm text-muted">
+                        {transferEntryUnit(item.baseUnit)?.symbol}
+                      </span>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+          </TableBody>
+        </Table>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-red-700">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="text-sm text-emerald-700">
+          {message}
+        </p>
+      )}
+      <div className="sticky bottom-0 flex justify-end rounded-[13px] border border-line bg-white p-3">
+        <Button type="submit" disabled={saving || !Object.keys(changes).length}>
+          {saving ? "Guardando…" : "Guardar configuración"}
+        </Button>
+      </div>
+    </form>
+  );
+}

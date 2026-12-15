@@ -30,8 +30,16 @@ import {
   summarizeCountReview,
 } from "@/modules/daily-inventory/comparison";
 import { CountHistoryTable } from "./history-table";
+import {
+  CountFields,
+  emptyQuantity,
+  totalAmount,
+  type QuantityDraft,
+} from "./count-fields";
+import { CountPolicies } from "./count-policies";
 import type {
   CountDetail,
+  CountCatalog,
   CountHistoryRange,
   CountHistoryRow,
   CountWorkspace,
@@ -96,8 +104,8 @@ function SavedCount({
           {review.previousDate && comparison ? (
             <>
               <p className="mt-2 text-sm text-muted">
-                Desde el control del {formatDate(review.previousDate)}.
-                Contabiliza los movimientos registrados entre ambos conteos.
+                Compara cada insumo con la fecha de su último conteo y los
+                movimientos registrados desde entonces.
               </p>
               <div className="mt-4 flex flex-wrap gap-8">
                 <div>
@@ -129,6 +137,12 @@ function SavedCount({
                   )}
                 </div>
               </div>
+              {comparison.missingCount + comparison.excessCount > 0 && (
+                <p className="mt-3 text-sm font-semibold">
+                  {comparison.outsideToleranceCount} insumos fuera de
+                  tolerancia.
+                </p>
+              )}
               {comparison.uncomparedCount > 0 && (
                 <p className="mt-3 text-sm text-muted">
                   {comparison.uncomparedCount} insumos sin referencia previa.
@@ -205,6 +219,11 @@ function SavedCount({
                           row?.previousQuantity ?? null,
                           item.baseUnit,
                         )}
+                        {row?.previousDate && (
+                          <div className="text-xs text-muted">
+                            {formatDate(row.previousDate)}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {formatAmount(
@@ -220,9 +239,16 @@ function SavedCount({
                   {review && (
                     <>
                       <TableCell
-                        className={`text-right font-semibold tabular-nums ${row?.difference?.startsWith("-") ? "text-red-700" : differentItems.has(item.itemId) ? "text-amber-800" : ""}`}
+                        className={`text-right font-semibold tabular-nums ${row?.outsideTolerance && row.difference?.startsWith("-") ? "text-red-700" : differentItems.has(item.itemId) ? "text-amber-800" : ""}`}
                       >
                         {formatAmount(row?.difference ?? null, item.baseUnit)}
+                        {row &&
+                          differentItems.has(item.itemId) &&
+                          !row.outsideTolerance && (
+                            <div className="text-xs font-normal text-muted">
+                              Dentro de tolerancia
+                            </div>
+                          )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {row?.difference?.startsWith("-")
@@ -343,7 +369,11 @@ export function DailyInventoryManager({
   timeZone: string;
 }) {
   const [current, setCurrent] = useState(initial.current);
-  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<Record<string, QuantityDraft>>({});
+  const [catalog, setCatalog] = useState<CountCatalog>({
+    items: initial.items,
+    policies: initial.policies,
+  });
   const [search, setSearch] = useState("");
   const { query, updateQuery } = useUrlQuery();
   const range = historyRangeFromQuery(query, initial.today);
@@ -362,13 +392,15 @@ export function DailyInventoryManager({
       ? requestedStatus
       : "";
   const tab =
-    query.get("tab") === "history"
-      ? "history"
-      : query.get("tab") === "today"
-        ? "today"
-        : initial.canReview && initial.history.length
-          ? "history"
-          : "today";
+    initial.canReview && query.get("tab") === "settings"
+      ? "settings"
+      : query.get("tab") === "history"
+        ? "history"
+        : query.get("tab") === "today"
+          ? "today"
+          : initial.canReview && initial.history.length
+            ? "history"
+            : "today";
   const loadingHistory = historyResult.key !== rangeKey;
   const saved =
     current &&
@@ -446,10 +478,16 @@ export function DailyInventoryManager({
   function retryHistory() {
     setHistoryResult((previous) => ({ ...previous, key: "", error: "" }));
   }
-  const entered = initial.items.filter((item) =>
-    draft[item.itemId]?.trim(),
+  const totals = new Map(
+    catalog.items.map((item) => [
+      item.itemId,
+      totalAmount(item, draft[item.itemId]),
+    ]),
+  );
+  const entered = catalog.items.filter(
+    (item) => totals.get(item.itemId) !== null,
   ).length;
-  const filtered = initial.items.filter((item) =>
+  const filtered = catalog.items.filter((item) =>
     item.name
       .toLocaleLowerCase("es-AR")
       .includes(search.trim().toLocaleLowerCase("es-AR")),
@@ -486,7 +524,7 @@ export function DailyInventoryManager({
     }
   }
   async function save() {
-    if (saving || entered !== initial.items.length || !initial.items.length)
+    if (saving || entered !== catalog.items.length || !catalog.items.length)
       return;
     setSaving(true);
     setError("");
@@ -499,9 +537,9 @@ export function DailyInventoryManager({
           date: initial.today,
           actorId,
           requestId: requestId.current,
-          quantities: initial.items.map((item) => ({
+          quantities: catalog.items.map((item) => ({
             itemId: item.itemId,
-            quantity: draft[item.itemId],
+            quantity: totals.get(item.itemId)!,
           })),
         }),
       });
@@ -535,6 +573,9 @@ export function DailyInventoryManager({
         <Tabs.List aria-label="Control de inventario">
           <Tabs.Trigger value="today">Control de hoy</Tabs.Trigger>
           <Tabs.Trigger value="history">Controles registrados</Tabs.Trigger>
+          {initial.canReview && (
+            <Tabs.Trigger value="settings">Configuración</Tabs.Trigger>
+          )}
         </Tabs.List>
         <Tabs.Content value="today" className="space-y-4 pt-4">
           {current ? (
@@ -550,11 +591,12 @@ export function DailyInventoryManager({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="font-bold">
-                    {entered} de {initial.items.length} insumos contados
+                    {entered} de {catalog.items.length} insumos contados
                   </div>
                   <p className="mt-1 text-sm text-muted">
-                    Contá todo el stock del local, incluido el depósito.
-                    Idealmente antes de las 12:00. Ingresá 0 si no queda nada.
+                    Contá los envases cerrados y medí el contenido suelto,
+                    incluido el depósito. Ingresá 0 si no queda nada. Idealmente
+                    antes de las 12:00.
                   </p>
                 </div>
                 <Input
@@ -570,47 +612,34 @@ export function DailyInventoryManager({
                   <TableHeader>
                     <TableRow>
                       <TableHead>Insumo</TableHead>
-                      <TableHead className="w-20">Unidad</TableHead>
-                      <TableHead className="w-36">Cantidad física</TableHead>
+                      <TableHead>Envases cerrados</TableHead>
+                      <TableHead>Suelto / abierto</TableHead>
+                      <TableHead className="text-right">Total</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filtered.map((item) => (
-                      <TableRow key={item.itemId}>
-                        <TableCell className="whitespace-normal font-medium">
-                          {item.name}
-                        </TableCell>
-                        <TableCell>
-                          {transferEntryUnit(item.baseUnit)?.symbol}
-                        </TableCell>
-                        <TableCell>
-                          <Input
-                            inputMode="decimal"
-                            autoComplete="off"
-                            className="h-12 text-right tabular-nums"
-                            aria-label={`Cantidad de ${item.name}`}
-                            placeholder="—"
-                            maxLength={32}
-                            disabled={saving}
-                            value={draft[item.itemId] ?? ""}
-                            onChange={(event) => {
-                              setDraft((previous) => ({
-                                ...previous,
-                                [item.itemId]: event.target.value,
-                              }));
-                              setError("");
-                            }}
-                          />
-                        </TableCell>
-                      </TableRow>
+                      <CountFields
+                        key={item.itemId}
+                        item={item}
+                        draft={draft[item.itemId] ?? emptyQuantity(item)}
+                        disabled={saving}
+                        onChange={(value) => {
+                          setDraft((previous) => ({
+                            ...previous,
+                            [item.itemId]: value,
+                          }));
+                          setError("");
+                        }}
+                      />
                     ))}
                   </TableBody>
                 </Table>
                 {!filtered.length && (
                   <p className="p-5 text-sm text-muted">
-                    {initial.items.length
+                    {catalog.items.length
                       ? "No se encontraron insumos."
-                      : "No hay insumos activos con seguimiento de stock."}
+                      : "No hay insumos previstos para contar hoy."}
                   </p>
                 )}
               </div>
@@ -624,17 +653,17 @@ export function DailyInventoryManager({
               )}
               <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-[13px] border border-line bg-white p-4">
                 <span className="text-sm font-medium">
-                  {entered === initial.items.length
+                  {entered === catalog.items.length
                     ? "Control completo"
-                    : `Faltan ${initial.items.length - entered} insumos`}
+                    : `Faltan ${catalog.items.length - entered} insumos`}
                 </span>
                 <Button
                   type="submit"
                   size="lg"
                   disabled={
                     saving ||
-                    entered !== initial.items.length ||
-                    !initial.items.length
+                    entered !== catalog.items.length ||
+                    !catalog.items.length
                   }
                 >
                   {saving ? "Guardando…" : "Guardar control"}
@@ -643,6 +672,15 @@ export function DailyInventoryManager({
             </form>
           )}
         </Tabs.Content>
+        {initial.canReview && catalog.policies && (
+          <Tabs.Content value="settings" className="space-y-4 pt-4">
+            <CountPolicies
+              policies={catalog.policies}
+              branchId={branchId}
+              onSaved={setCatalog}
+            />
+          </Tabs.Content>
+        )}
         <Tabs.Content value="history" className="space-y-4 pt-4">
           <HistoryDateControls
             key={rangeKey}

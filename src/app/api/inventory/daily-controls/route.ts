@@ -11,6 +11,7 @@ import {
   getCountHistory,
   getDailyCount,
   submitDailyCount,
+  updateCountPolicies,
 } from "@/modules/daily-inventory/service";
 
 export async function GET(request: Request) {
@@ -39,6 +40,21 @@ export async function POST(request: Request) {
     const actor = await operationalActor(request);
     return privateJson(
       await submitDailyCount(
+        await getDb(),
+        actor,
+        await requestInput(request, 120000),
+      ),
+    );
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const actor = await operationalActor(request);
+    return privateJson(
+      await updateCountPolicies(
         await getDb(),
         actor,
         await requestInput(request, 120000),
