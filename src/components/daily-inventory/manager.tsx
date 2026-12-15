@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
@@ -17,8 +17,14 @@ import {
   formatTransferAmount,
   transferEntryUnit,
 } from "@/modules/transfers/quantities";
+import {
+  historyRow,
+  summarizeCountReview,
+} from "@/modules/daily-inventory/comparison";
+import { CountHistoryTable } from "./history-table";
 import type {
   CountDetail,
+  CountHistoryPage,
   CountWorkspace,
 } from "@/modules/daily-inventory/types";
 
@@ -50,12 +56,18 @@ function SavedCount({
 }) {
   const review = detail.review;
   const rows = new Map(review?.rows.map((row) => [row.itemId, row]));
-  const missing =
-    review?.rows.filter((row) => row.difference?.startsWith("-")) ?? [];
-  const totalLoss = missing.reduce(
-    (total, row) => total + Number(row.estimatedLoss ?? 0),
-    0,
+  const comparison = review ? summarizeCountReview(review) : null;
+  const differentItems = new Set(
+    review?.rows
+      .filter((row) => row.difference !== null && Number(row.difference) !== 0)
+      .map((row) => row.itemId),
   );
+  const [onlyDifferences, setOnlyDifferences] = useState(
+    differentItems.size > 0,
+  );
+  const visibleEntries = onlyDifferences
+    ? detail.entries.filter((item) => differentItems.has(item.itemId))
+    : detail.entries;
   return (
     <div className="space-y-4">
       <div className="rounded-[13px] border border-line bg-white p-4">
@@ -72,7 +84,7 @@ function SavedCount({
       {review && (
         <div className="rounded-[13px] border border-line bg-white p-4">
           <h2 className="font-bold">Diferencias de inventario</h2>
-          {review.previousDate ? (
+          {review.previousDate && comparison ? (
             <>
               <p className="mt-2 text-sm text-muted">
                 Desde el control del {formatDate(review.previousDate)}.
@@ -81,8 +93,14 @@ function SavedCount({
               <div className="mt-4 flex flex-wrap gap-8">
                 <div>
                   <p className="text-sm text-muted">Insumos con faltantes</p>
-                  <p className="text-2xl font-bold tabular-nums">
-                    {missing.length}
+                  <p className="text-2xl font-bold tabular-nums text-red-700">
+                    {comparison.missingCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-sm text-muted">Insumos con sobrantes</p>
+                  <p className="text-2xl font-bold tabular-nums text-amber-800">
+                    {comparison.excessCount}
                   </p>
                 </div>
                 <div>
@@ -90,15 +108,23 @@ function SavedCount({
                     Valor estimado de faltantes
                   </p>
                   <p className="text-2xl font-bold tabular-nums">
-                    {money(totalLoss.toFixed(2))}
+                    {comparison.missingCount > 0 &&
+                    comparison.missingCostCount === comparison.missingCount
+                      ? "Sin costo"
+                      : money(comparison.estimatedLoss)}
                   </p>
-                  {missing.some((row) => row.estimatedLoss === null) && (
+                  {comparison.missingCostCount > 0 && (
                     <p className="text-sm text-muted">
                       Hay faltantes sin costo registrado.
                     </p>
                   )}
                 </div>
               </div>
+              {comparison.uncomparedCount > 0 && (
+                <p className="mt-3 text-sm text-muted">
+                  {comparison.uncomparedCount} insumos sin referencia previa.
+                </p>
+              )}
               <p className="mt-3 text-sm text-muted">
                 Los ajustes de libro no se suman al conteo físico previo. Si
                 hubo operaciones durante el conteo, revisá las diferencias. No
@@ -111,6 +137,23 @@ function SavedCount({
               próximo control.
             </p>
           )}
+        </div>
+      )}
+      {review && differentItems.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-medium">
+            {onlyDifferences
+              ? `${differentItems.size} insumos con diferencias`
+              : `${detail.entries.length} insumos registrados`}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            aria-pressed={onlyDifferences}
+            onClick={() => setOnlyDifferences((previous) => !previous)}
+          >
+            {onlyDifferences ? "Ver todos los insumos" : "Solo diferencias"}
+          </Button>
         </div>
       )}
       <div className="overflow-hidden rounded-[13px] border border-line bg-white">
@@ -136,7 +179,7 @@ function SavedCount({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {detail.entries.map((item) => {
+            {visibleEntries.map((item) => {
               const row = rows.get(item.itemId);
               return (
                 <TableRow key={item.itemId}>
@@ -168,7 +211,7 @@ function SavedCount({
                   {review && (
                     <>
                       <TableCell
-                        className={`text-right font-semibold tabular-nums ${row?.difference?.startsWith("-") ? "text-red-700" : ""}`}
+                        className={`text-right font-semibold tabular-nums ${row?.difference?.startsWith("-") ? "text-red-700" : differentItems.has(item.itemId) ? "text-amber-800" : ""}`}
                       >
                         {formatAmount(row?.difference ?? null, item.baseUnit)}
                       </TableCell>
@@ -218,14 +261,23 @@ export function DailyInventoryManager({
   const [historyDate, setHistoryDate] = useState(
     initial.history[0]?.businessDate ?? initial.today,
   );
-  const [history, setHistory] = useState<CountDetail | null>(initial.current);
-  const [historyLoaded, setHistoryLoaded] = useState(!!initial.current);
+  const [historyList, setHistoryList] = useState(initial.history);
+  const [nextBefore, setNextBefore] = useState(initial.historyNextBefore);
+  const [onlyDifferent, setOnlyDifferent] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [history, setHistory] = useState<CountDetail | null>(null);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [reading, setReading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef<string | null>(null);
   const readSequence = useRef(0);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (history) detailRef.current?.scrollIntoView({ block: "start" });
+  }, [history]);
   const entered = initial.items.filter((item) =>
     draft[item.itemId]?.trim(),
   ).length;
@@ -236,6 +288,15 @@ export function DailyInventoryManager({
   );
   const branchHeaders = { "X-Kybo-Branch-Id": branchId };
   async function readHistory(date: string) {
+    setHistoryDate(date);
+    if (current?.summary.businessDate === date) {
+      ++readSequence.current;
+      setHistory(current);
+      setHistoryLoaded(true);
+      setHistoryError("");
+      setReading(false);
+      return;
+    }
     const sequence = ++readSequence.current;
     setReading(true);
     setHistoryError("");
@@ -259,6 +320,35 @@ export function DailyInventoryManager({
         );
     } finally {
       if (sequence === readSequence.current) setReading(false);
+    }
+  }
+  async function loadMore() {
+    if (!nextBefore || loadingMore) return;
+    setLoadingMore(true);
+    setHistoryError("");
+    try {
+      const response = await fetch(
+        `${endpoint}?before=${encodeURIComponent(nextBefore)}`,
+        { headers: branchHeaders, cache: "no-store" },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const page: CountHistoryPage = data;
+      setHistoryList((previous) => [
+        ...previous,
+        ...page.rows.filter(
+          (row) => !previous.some((existing) => existing.id === row.id),
+        ),
+      ]);
+      setNextBefore(page.nextBefore);
+    } catch (failure) {
+      setHistoryError(
+        failure instanceof Error
+          ? failure.message
+          : "No pudimos consultar los controles anteriores.",
+      );
+    } finally {
+      setLoadingMore(false);
     }
   }
   async function save() {
@@ -285,9 +375,12 @@ export function DailyInventoryManager({
       if (!response.ok || !data)
         throw new Error(data?.error ?? "No se pudo confirmar el guardado.");
       setCurrent(data);
-      setHistory(data);
+      const savedRow = historyRow(data);
+      setHistoryList((previous) => [
+        savedRow,
+        ...previous.filter((row) => row.id !== savedRow.id),
+      ]);
       setHistoryDate(initial.today);
-      setHistoryLoaded(true);
       setDraft({});
     } catch (failure) {
       setError(
@@ -307,10 +400,14 @@ export function DailyInventoryManager({
         </h1>
         <p className="mt-1 text-sm text-muted">{formatDate(initial.today)}</p>
       </header>
-      <Tabs.Root defaultValue="today">
+      <Tabs.Root
+        defaultValue={
+          initial.canReview && initial.history.length ? "history" : "today"
+        }
+      >
         <Tabs.List aria-label="Control de inventario">
           <Tabs.Trigger value="today">Control de hoy</Tabs.Trigger>
-          <Tabs.Trigger value="history">Historial</Tabs.Trigger>
+          <Tabs.Trigger value="history">Controles registrados</Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content value="today" className="space-y-4 pt-4">
           {current ? (
@@ -446,36 +543,74 @@ export function DailyInventoryManager({
               {reading ? "Consultando…" : "Consultar"}
             </Button>
           </form>
-          <div className="flex flex-wrap gap-2">
-            {[
-              ...(current ? [current.summary] : []),
-              ...initial.history.filter(
-                (entry) => entry.id !== current?.summary.id,
-              ),
-            ]
-              .slice(0, 7)
-              .map((entry) => (
-                <Button
-                  key={entry.id}
-                  variant="outline"
-                  type="button"
-                  disabled={reading}
-                  onClick={() => {
-                    setHistoryDate(entry.businessDate);
-                    void readHistory(entry.businessDate);
-                  }}
-                >
-                  {formatDate(entry.businessDate)}
-                </Button>
-              ))}
+          <div
+            ref={listRef}
+            className="flex scroll-mt-4 flex-wrap items-center justify-between gap-3"
+          >
+            <span className="text-sm font-semibold">
+              {historyList.length} controles registrados
+              {nextBefore ? " (cargados)" : ""}
+            </span>
+            {initial.canReview && (
+              <Button
+                type="button"
+                variant={onlyDifferent ? "default" : "outline"}
+                aria-pressed={onlyDifferent}
+                onClick={() => setOnlyDifferent((previous) => !previous)}
+              >
+                {onlyDifferent ? "Ver todos" : "Solo con diferencias"}
+              </Button>
+            )}
           </div>
+          <CountHistoryTable
+            rows={
+              onlyDifferent
+                ? historyList.filter(
+                    (row) =>
+                      (row.comparison?.missingCount ?? 0) +
+                        (row.comparison?.excessCount ?? 0) >
+                      0,
+                  )
+                : historyList
+            }
+            canReview={initial.canReview}
+            timeZone={timeZone}
+            selectedId={history?.summary.id}
+            reading={reading}
+            onSelect={(date) => void readHistory(date)}
+          />
+          {nextBefore && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+            >
+              {loadingMore ? "Consultando…" : "Ver controles anteriores"}
+            </Button>
+          )}
           {historyError && (
             <p role="alert" className="text-sm text-red-700">
               {historyError}
             </p>
           )}
           {history ? (
-            <SavedCount detail={history} timeZone={timeZone} />
+            <div ref={detailRef} className="space-y-3 scroll-mt-4">
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() =>
+                  listRef.current?.scrollIntoView({ block: "start" })
+                }
+              >
+                Volver al listado
+              </Button>
+              <SavedCount
+                key={history.summary.id}
+                detail={history}
+                timeZone={timeZone}
+              />
+            </div>
           ) : historyLoaded ? (
             <p className="rounded-[13px] border border-line bg-white p-5 text-sm text-muted">
               No hay un control registrado para esa fecha.

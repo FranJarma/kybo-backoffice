@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
@@ -15,8 +15,13 @@ import { AppError } from "@/lib/errors";
 import { requireCatalogAccess, type Actor } from "@/lib/access";
 import { businessDate } from "@/modules/operations/business-date";
 import { decimal, integer, safeQuantity } from "@/modules/inventory/decimal";
-import { compareCount } from "./comparison";
-import type { CountDetail, CountSummary, CountWorkspace } from "./types";
+import { compareCount, summarizeCountReview } from "./comparison";
+import type {
+  CountDetail,
+  CountHistoryPage,
+  CountSummary,
+  CountWorkspace,
+} from "./types";
 
 const countInput = z
   .object({
@@ -60,6 +65,82 @@ function catalog(db: AppDb | Tx) {
     .from(items)
     .where(and(isNull(items.archivedAt), eq(items.stockTracked, true)))
     .orderBy(nameOrderKeySql(items.name), asc(items.id));
+}
+function compareEntries(
+  rows: (typeof entries.$inferSelect)[],
+  previousRows: (typeof entries.$inferSelect)[],
+) {
+  const byItem = new Map(previousRows.map((row) => [row.itemId, row]));
+  return rows.map((row) => {
+    const reference = byItem.get(row.itemId);
+    return compareCount(
+      row,
+      reference?.baseUnit === row.baseUnit ? reference : undefined,
+    );
+  });
+}
+
+export async function getCountHistory(
+  db: AppDb,
+  actor: Actor,
+  before?: string,
+): Promise<CountHistoryPage> {
+  requireCountAccess(actor);
+  const pageSize = 30;
+  // One extra control provides the comparison for the oldest visible row.
+  const headers = await db
+    .select(summaryFields)
+    .from(counts)
+    .innerJoin(user, eq(counts.actorId, user.id))
+    .where(
+      and(
+        eq(counts.branchId, actor.branchId!),
+        before ? lt(counts.businessDate, before) : undefined,
+      ),
+    )
+    .orderBy(desc(counts.businessDate))
+    .limit(pageSize + 1);
+  const visible = headers.slice(0, pageSize);
+  const nextBefore =
+    headers.length > pageSize ? visible[visible.length - 1].businessDate : null;
+  if (actor.role !== "admin" || !visible.length)
+    return {
+      rows: visible.map((header) => ({ ...summary(header), comparison: null })),
+      nextBefore,
+    };
+  // Fetch entries for the whole page once; never send movement snapshots or costs in the list.
+  const grouped = new Map<string, (typeof entries.$inferSelect)[]>();
+  const allEntries = await db
+    .select()
+    .from(entries)
+    .where(
+      inArray(
+        entries.countId,
+        headers.map((header) => header.id),
+      ),
+    );
+  for (const entry of allEntries) {
+    const group = grouped.get(entry.countId) ?? [];
+    group.push(entry);
+    grouped.set(entry.countId, group);
+  }
+  return {
+    nextBefore,
+    rows: visible.map((header, index) => {
+      const previous = headers[index + 1];
+      const rows = compareEntries(
+        grouped.get(header.id) ?? [],
+        previous ? (grouped.get(previous.id) ?? []) : [],
+      );
+      return {
+        ...summary(header),
+        comparison: summarizeCountReview({
+          previousDate: previous?.businessDate ?? null,
+          rows,
+        }),
+      };
+    }),
+  };
 }
 export async function getDailyCount(
   db: AppDb,
@@ -111,7 +192,6 @@ export async function getDailyCount(
   const previousRows = previous
     ? await db.select().from(entries).where(eq(entries.countId, previous.id))
     : [];
-  const byItem = new Map(previousRows.map((row) => [row.itemId, row]));
   return {
     summary: summary(header),
     entries: rows.map(({ itemId, name, baseUnit, quantity }) => ({
@@ -122,13 +202,7 @@ export async function getDailyCount(
     })),
     review: {
       previousDate: previous?.businessDate ?? null,
-      rows: rows.map((row) => {
-        const reference = byItem.get(row.itemId);
-        return compareCount(
-          row,
-          reference?.baseUnit === row.baseUnit ? reference : undefined,
-        );
-      }),
+      rows: compareEntries(rows, previousRows),
     },
   };
 }
@@ -141,16 +215,17 @@ export async function getDailyInventory(
   const today = businessDate(now, actor.timeZone!);
   const [options, history, current] = await Promise.all([
     catalog(db),
-    db
-      .select(summaryFields)
-      .from(counts)
-      .innerJoin(user, eq(counts.actorId, user.id))
-      .where(eq(counts.branchId, actor.branchId!))
-      .orderBy(desc(counts.businessDate))
-      .limit(30),
+    getCountHistory(db, actor),
     getDailyCount(db, actor, today),
   ]);
-  return { today, items: options, history: history.map(summary), current };
+  return {
+    today,
+    items: options,
+    history: history.rows,
+    historyNextBefore: history.nextBefore,
+    canReview: actor.role === "admin",
+    current,
+  };
 }
 // Inputs use the application's Spanish decimal convention and kg/l/unidades.
 export function parseCountQuantity(value: string, baseUnit: string) {

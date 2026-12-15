@@ -19,9 +19,27 @@ export type CountDetail = {
   entries: CountEntry[];
   review: { previousDate: string | null; rows: CountComparison[] } | null;
 };
+export type CountHistoryComparison = {
+  previousDate: string | null;
+  missingCount: number;
+  excessCount: number;
+  uncomparedCount: number;
+  comparedCount: number;
+  estimatedLoss: string;
+  missingCostCount: number;
+};
+export type CountHistoryRow = CountSummary & {
+  comparison: CountHistoryComparison | null;
+};
+export type CountHistoryPage = {
+  rows: CountHistoryRow[];
+  nextBefore: string | null;
+};
 export type CountWorkspace = {
   today: string;
   items: CountItem[];
-  history: CountSummary[];
+  history: CountHistoryRow[];
+  historyNextBefore: string | null;
+  canReview: boolean;
   current: CountDetail | null;
 };

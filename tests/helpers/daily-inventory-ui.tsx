@@ -10,6 +10,8 @@ createRoot(document.getElementById("root")!).render(
         { itemId: "milk", name: "Leche", baseUnit: "ml" },
       ],
       history: [],
+      historyNextBefore: null,
+      canReview: false,
       current: null,
     }}
     actorId="manager"

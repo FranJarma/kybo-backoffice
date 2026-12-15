@@ -8,6 +8,7 @@ import { compareCount } from "../src/modules/daily-inventory/comparison";
 import {
   getDailyInventory,
   getDailyCount,
+  getCountHistory,
   submitDailyCount,
   parseCountQuantity,
 } from "../src/modules/daily-inventory/service";
@@ -33,15 +34,13 @@ beforeAll(async () => {
     accountKind: "personal",
   };
   admin = { ...manager, id: randomUUID(), role: "admin" };
-  await fixture.db
-    .insert(schema.user)
-    .values(
-      [manager, admin].map((actor) => ({
-        id: actor.id,
-        name: actor.role,
-        email: `${actor.id}@example.invalid`,
-      })),
-    );
+  await fixture.db.insert(schema.user).values(
+    [manager, admin].map((actor) => ({
+      id: actor.id,
+      name: actor.role,
+      email: `${actor.id}@example.invalid`,
+    })),
+  );
   await fixture.db
     .update(schema.items)
     .set({ unitCost: "10.000000" })
@@ -187,7 +186,10 @@ it("records complete counts, preserves stock, compares actual movements and rest
     ...input,
     date: "2026-12-16",
     requestId: randomUUID(),
-    quantities: [{ itemId, quantity: "9" }, input.quantities[1]],
+    quantities: [
+      { itemId, quantity: "9" },
+      { itemId: secondItem, quantity: "1" },
+    ],
   };
   const next = await submitDailyCount(db, manager, nextInput, dayTwo);
   expect(next?.review).toBeNull();
@@ -207,6 +209,39 @@ it("records complete counts, preserves stock, compares actual movements and rest
     estimatedLoss: "10.000000",
     movements: { waste: "-2.000000" },
   });
+  const history = await getCountHistory(db, admin);
+  expect(history.rows.map((row) => row.businessDate)).toEqual([
+    "2026-12-16",
+    "2026-12-15",
+  ]);
+  expect(history.rows[0]).toMatchObject({
+    actorName: manager.role,
+    submittedAt: dayTwo.toISOString(),
+    comparison: {
+      previousDate: "2026-12-15",
+      missingCount: 1,
+      excessCount: 1,
+      comparedCount: 2,
+      uncomparedCount: 0,
+      estimatedLoss: "10.000000",
+      missingCostCount: 0,
+    },
+  });
+  expect(history.rows[1].comparison).toMatchObject({
+    previousDate: null,
+    comparedCount: 0,
+    uncomparedCount: 2,
+  });
+  expect((await getCountHistory(db, admin, "2026-12-16")).rows).toEqual([
+    history.rows[1],
+  ]);
+  const managerHistory = await getCountHistory(db, manager);
+  expect(managerHistory.rows).toEqual(
+    history.rows.map((row) => ({ ...row, comparison: null })),
+  );
+  expect(
+    (await getCountHistory(db, { ...admin, branchId: randomUUID() })).rows,
+  ).toEqual([]);
   expect(await db.select().from(schema.locationStockBalances)).toEqual(
     afterMovement,
   );

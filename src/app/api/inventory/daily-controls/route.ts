@@ -7,6 +7,7 @@ import {
   requestInput,
 } from "@/modules/catalog/http";
 import {
+  getCountHistory,
   getDailyCount,
   submitDailyCount,
 } from "@/modules/daily-inventory/service";
@@ -14,9 +15,16 @@ import {
 export async function GET(request: Request) {
   try {
     const actor = await operationalActor(request);
-    const date = z.iso
-      .date()
-      .parse(new URL(request.url).searchParams.get("date"));
+    const params = new URL(request.url).searchParams;
+    if (params.has("before"))
+      return privateJson(
+        await getCountHistory(
+          await getDb(),
+          actor,
+          z.iso.date().parse(params.get("before")),
+        ),
+      );
+    const date = z.iso.date().parse(params.get("date"));
     return privateJson(await getDailyCount(await getDb(), actor, date));
   } catch (error) {
     return errorResponse(error);

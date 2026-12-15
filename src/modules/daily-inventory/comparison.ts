@@ -4,7 +4,12 @@ import {
   SCALE,
   roundedDivision,
 } from "@/modules/inventory/decimal";
-import type { CountComparison } from "./types";
+import type {
+  CountComparison,
+  CountDetail,
+  CountHistoryComparison,
+  CountHistoryRow,
+} from "./types";
 
 // Cumulative signed totals are taken from committed kardex rows at each submission.
 // Subtract snapshots instead of assuming timestamps/sequences reflect commit order.
@@ -55,5 +60,43 @@ export function compareCount(
               roundedDivision(-difference * integer(current.unitCost), SCALE),
             ),
     movements,
+  };
+}
+
+export function summarizeCountReview(
+  review: NonNullable<CountDetail["review"]>,
+): CountHistoryComparison {
+  let missingCount = 0,
+    excessCount = 0,
+    uncomparedCount = 0,
+    missingCostCount = 0;
+  let estimatedLoss = 0n;
+  for (const row of review.rows) {
+    if (row.difference === null) {
+      uncomparedCount++;
+      continue;
+    }
+    const difference = integer(row.difference);
+    if (difference < 0n) {
+      missingCount++;
+      if (row.estimatedLoss === null) missingCostCount++;
+      else estimatedLoss += integer(row.estimatedLoss);
+    } else if (difference > 0n) excessCount++;
+  }
+  return {
+    previousDate: review.previousDate,
+    missingCount,
+    excessCount,
+    uncomparedCount,
+    comparedCount: review.rows.length - uncomparedCount,
+    estimatedLoss: six(estimatedLoss),
+    missingCostCount,
+  };
+}
+
+export function historyRow(detail: CountDetail): CountHistoryRow {
+  return {
+    ...detail.summary,
+    comparison: detail.review ? summarizeCountReview(detail.review) : null,
   };
 }
