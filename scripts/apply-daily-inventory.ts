@@ -1,0 +1,127 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { Pool } from "pg";
+import { config } from "dotenv";
+
+// Reviewed historical receipts: the old SQL has exactly the same text with
+// specific newline differences. Accept the entire observed vector, not arbitrary
+// replacements or mixtures; never rewrite the earlier migration journal.
+const legacyReceipts: Record<number, [string, string]> = {
+  8: [
+    "573445291db3036f37c5341c110d6017dd4979f319a0b8e5100a0637d041f1c7",
+    "e0f6b61692584913424c1a82200e1b334a5a1c6403fba3ac7fcc385751d04ada",
+  ],
+  16: [
+    "9e610e927bf3135c35d3ceada2ecf93a92e8dfcc6d7052d9a869a55941e636ee",
+    "bc7df0e74fa4656962abbda0555900a026802b16cdee64c7eb8fcb6d982dac8f",
+  ],
+  26: [
+    "72ab1938c268052413107378d76d52ac0fabfcb914224034e078555ba22f7eb2",
+    "1fb5208e2ed91be0596f80380e2f92e4458ecb2fc35fdf867d8cc9046d9aff2f",
+  ],
+  27: [
+    "a9d7f1b6b24e529244e924506e8169600ea6842c38cc1bbc8e305e9c9f177f68",
+    "c09c9bb21af76ba7c5255f23bcd4b01e4303bac05c6a474e24e3058c2a91462a",
+  ],
+  32: [
+    "c695f1d45d0bea3a6406d9db2cf9d40f93f13fd4c07fbfa54f3d1c170aa2d2ae",
+    "b3fe146416850a472921a6c6fe47bf4e08cc24db5c3521b2e24964af17102c51",
+  ],
+};
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+export function dailyInventoryMigration() {
+  const journal = JSON.parse(
+    readFileSync("drizzle/meta/_journal.json", "utf8"),
+  ) as { entries: { idx: number; tag: string; when: number }[] };
+  const target = 38;
+  const files = journal.entries.slice(0, target + 1).map((entry, index) => {
+    if (entry.idx !== index) throw new Error("Unexpected migration order");
+    const sql = readFileSync(`drizzle/${entry.tag}.sql`, "utf8");
+    const digest = hash(sql);
+    if (legacyReceipts[index] && legacyReceipts[index][0] !== digest)
+      throw new Error(`Changed canonical migration ${index}`);
+    return { ...entry, sql, digest };
+  });
+  if (
+    files.length !== 39 ||
+    files[target].tag !== "0038_daily_inventory_control"
+  )
+    throw new Error("Unexpected migration target");
+  const profile = (legacy: boolean) =>
+    JSON.stringify(
+      files
+        .slice(0, target)
+        .map((file) => [
+          String(file.when),
+          legacy && legacyReceipts[file.idx]
+            ? legacyReceipts[file.idx][1]
+            : file.digest,
+        ]),
+    );
+  const preflight = `DO $migration$ DECLARE history jsonb; BEGIN
+    SELECT jsonb_agg(jsonb_build_array(created_at::text, hash) ORDER BY created_at, id) INTO history FROM drizzle.__drizzle_migrations;
+    IF history IS DISTINCT FROM '${profile(false)}'::jsonb AND history IS DISTINCT FROM '${profile(true)}'::jsonb THEN RAISE EXCEPTION 'Unexpected migration history; require reviewed database at 0037'; END IF;
+    IF (SELECT status FROM data_model_state WHERE id=1) IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'Inventory transition not ready'; END IF;
+    IF to_regclass('public.daily_inventory_counts') IS NOT NULL OR to_regclass('public.daily_inventory_entries') IS NOT NULL OR to_regclass('public.daily_inventory_branch_date') IS NOT NULL THEN RAISE EXCEPTION 'Daily inventory objects already exist'; END IF;
+  END $migration$`;
+  const statements = [
+    "SET LOCAL lock_timeout='10s'",
+    "LOCK TABLE drizzle.__drizzle_migrations IN SHARE ROW EXCLUSIVE MODE",
+    preflight,
+    ...files[target].sql
+      .split("--> statement-breakpoint")
+      .map((statement) => statement.trim())
+      .filter(Boolean),
+    `INSERT INTO drizzle.__drizzle_migrations(hash, created_at) VALUES ('${files[target].digest}', ${files[target].when})`,
+  ];
+  return { preflight, statements, digest: files[target].digest };
+}
+async function main() {
+  config({ quiet: true });
+  if (!process.env.DATABASE_URL)
+    throw new Error("DATABASE_URL no está configurada.");
+  if (process.argv.slice(2).some((arg) => arg !== "--apply"))
+    throw new Error("Opción inválida; usar --apply únicamente.");
+  const apply = process.argv.includes("--apply");
+  const migration = dailyInventoryMigration();
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 15000,
+  });
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query(apply ? "BEGIN" : "BEGIN READ ONLY");
+      for (const statement of apply
+        ? migration.statements
+        : [migration.preflight])
+        await client.query(statement);
+      await client.query("COMMIT");
+      console.log(
+        apply
+          ? "Migración 0038 instalada."
+          : "Migración 0038 preparada; no se realizaron escrituras.",
+      );
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  } finally {
+    await pool.end();
+  }
+}
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main().catch((error) => {
+    console.error(
+      error instanceof Error ? error.message : "Error de migración",
+    );
+    process.exitCode = 1;
+  });
+}

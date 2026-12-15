@@ -29,6 +29,14 @@ export const navigation = [
     access: "all",
   },
   {
+    id: "daily-inventory-control",
+    area: "Negocio",
+    label: "Control de Inventario Diario",
+    href: "/operations/inventory-control",
+    icon: "ListChecks",
+    access: "manager",
+  },
+  {
     id: "sales",
     area: "Ventas",
     label: "Punto de venta",

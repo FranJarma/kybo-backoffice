@@ -1,0 +1,88 @@
+import { expect, test } from "@playwright/test";
+import { createRequire } from "node:module";
+import { mkdir } from "node:fs/promises";
+const require = createRequire(import.meta.url);
+const bundle = ".next-e2e/daily-inventory-control.js";
+
+test("tablet count retains edits, retries a failed save and does not display private comparison columns", async ({
+  page,
+}) => {
+  await mkdir(".next-e2e", { recursive: true });
+  await createRequire(require.resolve("tsx"))("esbuild").build({
+    entryPoints: ["tests/helpers/daily-inventory-ui.tsx"],
+    outfile: bundle,
+    bundle: true,
+    platform: "browser",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  let calls = 0;
+  let firstBody: unknown;
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/__daily-inventory-ui")
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html lang="es"><body><div id="root"></div></body></html>',
+      });
+    if (url.pathname !== "/api/inventory/daily-controls") return route.abort();
+    calls++;
+    const body = route.request().postDataJSON();
+    if (calls === 1) {
+      firstBody = body;
+      return route.fulfill({
+        status: 503,
+        json: { error: "No pudimos guardar." },
+      });
+    }
+    expect(body).toEqual(firstBody);
+    return route.fulfill({
+      json: {
+        summary: {
+          id: body.requestId,
+          businessDate: body.date,
+          actorName: "Encargada",
+          submittedAt: "2026-12-15T16:00:00Z",
+        },
+        entries: [
+          {
+            itemId: "cups",
+            name: "Vasos",
+            baseUnit: "unit",
+            quantity: "0.000000",
+          },
+          {
+            itemId: "milk",
+            name: "Leche",
+            baseUnit: "ml",
+            quantity: "2500.000000",
+          },
+        ],
+        review: null,
+      },
+    });
+  });
+  await page.goto("/__daily-inventory-ui");
+  await page.addScriptTag({ path: bundle });
+  await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("0");
+  await page.getByRole("textbox", { name: "Buscar insumo" }).fill("Leche");
+  await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("2,5");
+  await page.getByRole("textbox", { name: "Buscar insumo" }).clear();
+  await expect(
+    page.getByRole("textbox", { name: "Cantidad de Vasos" }),
+  ).toHaveValue("0");
+  expect(calls).toBe(0);
+  await page.getByRole("button", { name: "Guardar control" }).click();
+  await expect(page.getByRole("alert")).toContainText("No pudimos guardar");
+  await expect(
+    page.getByRole("textbox", { name: "Cantidad de Leche" }),
+  ).toHaveValue("2,5");
+  await page.getByRole("button", { name: "Guardar control" }).click();
+  await expect(page.getByText("Control registrado")).toBeVisible();
+  await expect(page.getByText("Diferencias de inventario")).toHaveCount(0);
+  await expect(
+    page.getByRole("columnheader", { name: "Esperado" }),
+  ).toHaveCount(0);
+  expect(calls).toBe(2);
+});
