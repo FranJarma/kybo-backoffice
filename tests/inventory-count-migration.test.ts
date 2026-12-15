@@ -722,3 +722,223 @@ it("accepts PostgreSQL 18 NOT NULL metadata while retaining the same semantic sc
     await database.close();
   }
 }, 60000);
+
+// Independently recorded on the isolated preview clone on 2026-12-15. These
+// literal hashes are fixture inputs, not imported from the installer. All SQL
+// was executed by migrationFixture; only its byte-level historical receipt
+// differs. Never use this fixture-only update to repair an existing database.
+const recordedLegacyHistory = [
+  {
+    index: 8,
+    hash: "e0f6b61692584913424c1a82200e1b334a5a1c6403fba3ac7fcc385751d04ada",
+  },
+  {
+    index: 16,
+    hash: "bc7df0e74fa4656962abbda0555900a026802b16cdee64c7eb8fcb6d982dac8f",
+  },
+  {
+    index: 26,
+    hash: "1fb5208e2ed91be0596f80380e2f92e4458ecb2fc35fdf867d8cc9046d9aff2f",
+  },
+  {
+    index: 27,
+    hash: "c09c9bb21af76ba7c5255f23bcd4b01e4303bac05c6a474e24e3058c2a91462a",
+  },
+  {
+    index: 32,
+    hash: "b3fe146416850a472921a6c6fe47bf4e08cc24db5c3521b2e24964af17102c51",
+  },
+];
+
+async function legacyMigrationFixture() {
+  requireMigrationTestPermission();
+  const database = new PGlite();
+  const client = {
+    query: async (text: string, values?: unknown[]) =>
+      values?.length
+        ? database.query(text, values)
+        : ((await database.exec(text)).at(-1) ?? { rows: [] }),
+  } as unknown as PoolClient;
+  try {
+    const prepared = await migrationFixture(client);
+    for (const entry of recordedLegacyHistory) {
+      const source = await readFile(
+        `drizzle/${prepared.journal[entry.index].tag}.sql`,
+        "utf8",
+      );
+      // Reproduce the observed bytes solely as fixture evidence. 0008 has CRLF
+      // after the initial DO's closing $$;, 0016 after the final closing $$;.
+      // The other three migrations have CRLF throughout and no function bodies.
+      let recorded: string;
+      if (entry.index === 8)
+        recorded = source.slice(0, 1344) + "\r" + source.slice(1344);
+      else if (entry.index === 16) recorded = source.slice(0, -1) + "\r\n";
+      else recorded = source.replaceAll("\n", "\r\n");
+      expect(createHash("sha256").update(recorded).digest("hex")).toBe(
+        entry.hash,
+      );
+      await client.query(
+        "update drizzle.__drizzle_migrations set hash=$1 where created_at=$2",
+        [entry.hash, prepared.journal[entry.index].when],
+      );
+    }
+    return { database, client, ...prepared };
+  } catch (error) {
+    await database.close();
+    throw error;
+  }
+}
+
+it("installs and reapplies 0038 without rewriting the reviewed legacy history", async () => {
+  const { database, client, journal } = await legacyMigrationFixture();
+  const history = async () =>
+    (
+      await database.query(
+        "select id,hash,created_at::text from drizzle.__drizzle_migrations order by created_at,id",
+      )
+    ).rows;
+  const stock = async () =>
+    (
+      await database.query(
+        "select to_jsonb(t)::text as row from lot_location_balances t order by to_jsonb(t)::text",
+      )
+    ).rows;
+  const baseline = async () =>
+    (await database.query("select * from stock_transition_baselines")).rows;
+  const sequence = async () =>
+    (
+      await database.query(
+        "select last_value,is_called from stock_movements_sequence_seq",
+      )
+    ).rows;
+  try {
+    const before = await history(),
+      stockBefore = await stock(),
+      baselineBefore = await baseline(),
+      sequenceBefore = await sequence();
+    expect(before).toHaveLength(38);
+    await expect(runInventoryCountMigration(client)).resolves.toMatchObject({
+      pending: true,
+      applied: false,
+      historyVerified: true,
+      historyProfile: "legacy-line-endings-2026-12-15",
+      schemaVerified: true,
+      contentPreserved: true,
+    });
+    expect(await history()).toEqual(before);
+    expect(
+      (
+        await database.query<{ name: string | null }>(
+          "select to_regclass('inventory_count_sessions') as name",
+        )
+      ).rows[0].name,
+    ).toBeNull();
+    await expect(
+      runInventoryCountMigration(client, { apply: true }),
+    ).resolves.toMatchObject({
+      applied: true,
+      pending: false,
+      historyProfile: "legacy-line-endings-2026-12-15",
+      contentPreserved: true,
+      installationCreatesEnabledSettings: false,
+    });
+    const installed = await history();
+    expect(installed).toHaveLength(39);
+    expect(installed.slice(0, 38)).toEqual(before);
+    expect(installed[38]).toMatchObject({
+      hash: "c410e73ef05d6f89f437d200d08504a67bbfdcf32e7afc5124ad2a59e8b0f5ee",
+      created_at: String(journal[38].when),
+    });
+    await expect(
+      runInventoryCountMigration(client, { apply: true }),
+    ).resolves.toMatchObject({
+      applied: false,
+      pending: false,
+      historyProfile: "legacy-line-endings-2026-12-15",
+      contentPreserved: true,
+    });
+    expect(await history()).toEqual(installed);
+    expect(await stock()).toEqual(stockBefore);
+    expect(await baseline()).toEqual(baselineBefore);
+    expect(await sequence()).toEqual(sequenceBefore);
+    expect(
+      (
+        await database.query<{ count: number }>(
+          "select count(*)::int as count from inventory_count_branch_settings",
+        )
+      ).rows[0].count,
+    ).toBe(0);
+    expect(
+      (
+        await database.query<{ count: number }>(
+          "select count(*)::int as count from inventory_count_observations",
+        )
+      ).rows[0].count,
+    ).toBe(0);
+  } finally {
+    await database.close();
+  }
+}, 60000);
+
+it.each([
+  {
+    name: "an unknown legacy hash",
+    sql: "update drizzle.__drizzle_migrations set hash=$1 where created_at=$2",
+    values: ["f".repeat(64), 1790556429880],
+    code: "MIGRATION_HISTORY_HASH",
+  },
+  {
+    name: "an altered legacy timestamp",
+    sql: "update drizzle.__drizzle_migrations set created_at=$1 where created_at=$2",
+    values: [1792150000001, 1792150000000],
+    code: "MIGRATION_HISTORY_HASH",
+  },
+  {
+    name: "an unreviewed mixture of canonical and legacy hashes",
+    sql: "update drizzle.__drizzle_migrations set hash=$1 where created_at=$2",
+    values: [
+      "573445291db3036f37c5341c110d6017dd4979f319a0b8e5100a0637d041f1c7",
+      1790556429880,
+    ],
+    code: "MIGRATION_HISTORY_HASH",
+  },
+  {
+    name: "semantic schema drift with an exact legacy history",
+    sql: "alter table items add column unreviewed_migration_column text",
+    values: [],
+    code: "MIGRATION_PRIOR_SCHEMA_DRIFT",
+  },
+])(
+  "rejects $name without installing 0038",
+  async ({ sql, values, code }) => {
+    const { database, client } = await legacyMigrationFixture();
+    try {
+      await client.query(sql, values);
+      const before = (
+        await database.query(
+          "select * from drizzle.__drizzle_migrations order by created_at,id",
+        )
+      ).rows;
+      await expect(
+        runInventoryCountMigration(client, { apply: true }),
+      ).rejects.toMatchObject({ code });
+      expect(
+        (
+          await database.query(
+            "select * from drizzle.__drizzle_migrations order by created_at,id",
+          )
+        ).rows,
+      ).toEqual(before);
+      expect(
+        (
+          await database.query<{ name: string | null }>(
+            "select to_regclass('inventory_count_sessions') as name",
+          )
+        ).rows[0].name,
+      ).toBeNull();
+    } finally {
+      await database.close();
+    }
+  },
+  60000,
+);

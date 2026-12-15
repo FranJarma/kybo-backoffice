@@ -10,6 +10,65 @@ const target = 38;
 const migration = "0038_inventory_counts";
 const expectedSqlHash =
   "c410e73ef05d6f89f437d200d08504a67bbfdcf32e7afc5124ad2a59e8b0f5ee";
+// Exact prior-history profile observed on the isolated preview clone on
+// 2026-12-15. The five receipts differ only in reviewed newline bytes; never
+// normalize source/history or accept arbitrary per-file combinations. Source
+// pins bind this profile to the original Git SQL, and the complete semantic
+// schema/content checks below remain mandatory for either history profile.
+const legacyLineEndingReceipts = [
+  {
+    index: 8,
+    tag: "0008_data_model_finalize",
+    when: 1790556429880,
+    // Git 19a4a8588daaa782236a0e05d6ac8342afd0f27d; only line24's
+    // terminator after the initial DO's closing $$; is CRLF (byte1344).
+    canonicalHash:
+      "573445291db3036f37c5341c110d6017dd4979f319a0b8e5100a0637d041f1c7",
+    recordedHash:
+      "e0f6b61692584913424c1a82200e1b334a5a1c6403fba3ac7fcc385751d04ada",
+  },
+  {
+    index: 16,
+    tag: "0016_production_result_review",
+    when: 1792150000000,
+    // Git f9b6c4712f928d031881d8829853c044570a80fc; only the final
+    // terminator after the function's closing $$; is CRLF (byte1820).
+    canonicalHash:
+      "9e610e927bf3135c35d3ceada2ecf93a92e8dfcc6d7052d9a869a55941e636ee",
+    recordedHash:
+      "bc7df0e74fa4656962abbda0555900a026802b16cdee64c7eb8fcb6d982dac8f",
+  },
+  {
+    index: 26,
+    tag: "0026_supply_alerts",
+    when: 1792760000000,
+    // Git 00e2823b050f85755b9b056598e866970b6c0a7a; all LF are CRLF.
+    canonicalHash:
+      "72ab1938c268052413107378d76d52ac0fabfcb914224034e078555ba22f7eb2",
+    recordedHash:
+      "1fb5208e2ed91be0596f80380e2f92e4458ecb2fc35fdf867d8cc9046d9aff2f",
+  },
+  {
+    index: 27,
+    tag: "0027_purchase_orders",
+    when: 1792770000000,
+    // Git dbaf53f377d5a7e72a6aed967f756115b8125622; all LF are CRLF.
+    canonicalHash:
+      "a9d7f1b6b24e529244e924506e8169600ea6842c38cc1bbc8e305e9c9f177f68",
+    recordedHash:
+      "c09c9bb21af76ba7c5255f23bcd4b01e4303bac05c6a474e24e3058c2a91462a",
+  },
+  {
+    index: 32,
+    tag: "0032_attendance_workplace_access",
+    when: 1793300400000,
+    // Git 883d1ba238969e22633a058f00e223f2b1c64d3d; all LF are CRLF.
+    canonicalHash:
+      "c695f1d45d0bea3a6406d9db2cf9d40f93f13fd4c07fbfa54f3d1c170aa2d2ae",
+    recordedHash:
+      "b3fe146416850a472921a6c6fe47bf4e08cc24db5c3521b2e24964af17102c51",
+  },
+] as const;
 // Generated and reviewed against the complete prior history in disposable
 // PostgreSQL. Only deterministic structure is included: no OIDs, ownership,
 // physical file identifiers, planner statistics or runtime sequence counters.
@@ -73,6 +132,18 @@ async function migrationFiles() {
       "MIGRATION_SQL_CHANGED",
       "El hash de 0038 difiere del SQL revisado. Se requiere una revisión del circuito, sin editar el historial previo.",
     );
+  for (const receipt of legacyLineEndingReceipts) {
+    const file = files[receipt.index];
+    if (
+      file.tag !== receipt.tag ||
+      file.when !== receipt.when ||
+      hash(file.sql) !== receipt.canonicalHash
+    )
+      refuse(
+        "MIGRATION_HISTORY_SOURCE_CHANGED",
+        `La fuente canónica de ${receipt.tag} cambió. El perfil histórico requiere los archivos originales revisados, sin normalizarlos ni editar el historial.`,
+      );
+  }
   const tables = [
     ...files[target].sql.matchAll(/CREATE TABLE IF NOT EXISTS "(\w+)"/g),
   ]
@@ -286,16 +357,26 @@ export async function runInventoryCountMigration(
         "MIGRATION_HISTORY_INVALID",
         "El historial debe terminar exactamente en 0037 o en la 0038 ya verificada; no se omiten migraciones previas.",
       );
-    history.forEach((entry, index) => {
-      if (
-        entry.hash !== hash(manifest.files[index].sql) ||
-        String(entry.created_at) !== String(manifest.files[index].when)
-      )
-        refuse(
-          "MIGRATION_HISTORY_HASH",
-          `Difiere el historial/hash de la migración ${String(index).padStart(4, "0")}. Investigá la instalación sin editar los SQL ni su historial.`,
-        );
-    });
+    const canonicalHashes = manifest.files.map((file) => hash(file.sql));
+    const legacyHashes = [...canonicalHashes];
+    for (const receipt of legacyLineEndingReceipts)
+      legacyHashes[receipt.index] = receipt.recordedHash;
+    const matchesHistory = (hashes: readonly string[]) =>
+      history.every(
+        (entry, index) =>
+          entry.hash === hashes[index] &&
+          String(entry.created_at) === String(manifest.files[index].when),
+      );
+    const historyProfile = matchesHistory(canonicalHashes)
+      ? "canonical"
+      : matchesHistory(legacyHashes)
+        ? "legacy-line-endings-2026-12-15"
+        : null;
+    if (!historyProfile)
+      refuse(
+        "MIGRATION_HISTORY_HASH",
+        "El historial/hash no coincide con un perfil completo revisado. Investigá la instalación sin combinar perfiles, editar los SQL ni reescribir su historial.",
+      );
     const pending = history.length === target;
     if (
       (await client.query("select status from data_model_state where id=1"))
@@ -429,6 +510,7 @@ export async function runInventoryCountMigration(
       applied: pending && apply,
       serverVersion,
       historyVerified: true,
+      historyProfile,
       schemaVerified: true,
       contentPreserved: true,
       preservedTables: after.tables,
