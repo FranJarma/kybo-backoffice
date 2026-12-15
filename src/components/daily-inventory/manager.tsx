@@ -4,6 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
+import { Select } from "@/components/ui/select";
+import { useUrlQuery } from "@/components/ui/use-query-state";
+import {
+  historyRangeFromQuery,
+  historyRangeSchema,
+  historyRowsMatching,
+  recentHistoryRange,
+} from "@/modules/daily-inventory/history-filters";
 import {
   Table,
   TableBody,
@@ -24,7 +32,8 @@ import {
 import { CountHistoryTable } from "./history-table";
 import type {
   CountDetail,
-  CountHistoryPage,
+  CountHistoryRange,
+  CountHistoryRow,
   CountWorkspace,
 } from "@/modules/daily-inventory/types";
 
@@ -244,6 +253,84 @@ function SavedCount({
   );
 }
 
+function HistoryDateControls({
+  range,
+  today,
+  onChange,
+}: {
+  range: CountHistoryRange;
+  today: string;
+  onChange: (range: CountHistoryRange) => void;
+}) {
+  const [draft, setDraft] = useState(range);
+  const valid =
+    historyRangeSchema.safeParse(draft).success && draft.dateTo <= today;
+  return (
+    <form
+      className="flex flex-wrap items-end gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) onChange(draft);
+      }}
+    >
+      <label className="space-y-1 text-sm font-medium">
+        <span className="block">Desde</span>
+        <Input
+          type="date"
+          className="h-11 bg-white"
+          required
+          max={today}
+          value={draft.dateFrom}
+          onChange={(event) =>
+            setDraft((previous) => ({
+              ...previous,
+              dateFrom: event.target.value,
+            }))
+          }
+        />
+      </label>
+      <label className="space-y-1 text-sm font-medium">
+        <span className="block">Hasta</span>
+        <Input
+          type="date"
+          className="h-11 bg-white"
+          required
+          max={today}
+          value={draft.dateTo}
+          onChange={(event) =>
+            setDraft((previous) => ({
+              ...previous,
+              dateTo: event.target.value,
+            }))
+          }
+        />
+      </label>
+      <Button type="submit" variant="outline" disabled={!valid}>
+        Aplicar
+      </Button>
+      {[7, 30].map((days) => (
+        <Button
+          type="button"
+          key={days}
+          variant="outline"
+          onClick={() => {
+            const next = recentHistoryRange(today, days);
+            setDraft(next);
+            onChange(next);
+          }}
+        >
+          Últimos {days} días
+        </Button>
+      ))}
+      {!valid && (
+        <p role="alert" className="text-sm text-red-700">
+          Revisá el rango de fechas.
+        </p>
+      )}
+    </form>
+  );
+}
+
 export function DailyInventoryManager({
   initial,
   actorId,
@@ -258,15 +345,50 @@ export function DailyInventoryManager({
   const [current, setCurrent] = useState(initial.current);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
-  const [historyDate, setHistoryDate] = useState(
-    initial.history[0]?.businessDate ?? initial.today,
+  const { query, updateQuery } = useUrlQuery();
+  const range = historyRangeFromQuery(query, initial.today);
+  const rangeKey = range.dateFrom + ":" + range.dateTo;
+  const [historyResult, setHistoryResult] = useState({
+    key: initial.historyRange.dateFrom + ":" + initial.historyRange.dateTo,
+    range: initial.historyRange,
+    rows: initial.history,
+    error: "",
+  });
+  const responsible = query.get("responsible") ?? "";
+  const requestedStatus = query.get("status");
+  const status =
+    initial.canReview &&
+    (requestedStatus === "different" || requestedStatus === "equal")
+      ? requestedStatus
+      : "";
+  const tab =
+    query.get("tab") === "history"
+      ? "history"
+      : query.get("tab") === "today"
+        ? "today"
+        : initial.canReview && initial.history.length
+          ? "history"
+          : "today";
+  const loadingHistory = historyResult.key !== rangeKey;
+  const saved =
+    current &&
+    current.summary.businessDate >= historyResult.range.dateFrom &&
+    current.summary.businessDate <= historyResult.range.dateTo
+      ? historyRow(current)
+      : null;
+  const historyList = saved
+    ? [saved, ...historyResult.rows.filter((row) => row.id !== saved.id)]
+    : historyResult.rows;
+  const people = new Map(
+    historyList.map((row) => [row.actorId, row.actorName]),
   );
-  const [historyList, setHistoryList] = useState(initial.history);
-  const [nextBefore, setNextBefore] = useState(initial.historyNextBefore);
-  const [onlyDifferent, setOnlyDifferent] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const visibleHistory = historyRowsMatching(
+    historyList,
+    responsible,
+    status,
+    initial.canReview,
+  );
   const [history, setHistory] = useState<CountDetail | null>(null);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [reading, setReading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -278,6 +400,52 @@ export function DailyInventoryManager({
   useEffect(() => {
     if (history) detailRef.current?.scrollIntoView({ block: "start" });
   }, [history]);
+  useEffect(() => {
+    if (historyResult.key === rangeKey) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      dateFrom: range.dateFrom,
+      dateTo: range.dateTo,
+    });
+    fetch(`${endpoint}?${params}`, {
+      headers: { "X-Kybo-Branch-Id": branchId },
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        if (!controller.signal.aborted)
+          setHistoryResult({
+            key: rangeKey,
+            range: { dateFrom: range.dateFrom, dateTo: range.dateTo },
+            rows: data as CountHistoryRow[],
+            error: "",
+          });
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted)
+          setHistoryResult((previous) => ({
+            ...previous,
+            key: rangeKey,
+            error:
+              failure instanceof Error
+                ? failure.message
+                : "No pudimos consultar los controles.",
+          }));
+      });
+    return () => controller.abort();
+  }, [rangeKey, range.dateFrom, range.dateTo, historyResult.key, branchId]);
+  function changeRange(next: CountHistoryRange) {
+    if (next.dateFrom === range.dateFrom && next.dateTo === range.dateTo) {
+      if (historyResult.error) retryHistory();
+      return;
+    }
+    updateQuery({ ...next, tab: "history" });
+  }
+  function retryHistory() {
+    setHistoryResult((previous) => ({ ...previous, key: "", error: "" }));
+  }
   const entered = initial.items.filter((item) =>
     draft[item.itemId]?.trim(),
   ).length;
@@ -288,11 +456,9 @@ export function DailyInventoryManager({
   );
   const branchHeaders = { "X-Kybo-Branch-Id": branchId };
   async function readHistory(date: string) {
-    setHistoryDate(date);
     if (current?.summary.businessDate === date) {
       ++readSequence.current;
       setHistory(current);
-      setHistoryLoaded(true);
       setHistoryError("");
       setReading(false);
       return;
@@ -307,10 +473,7 @@ export function DailyInventoryManager({
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      if (sequence === readSequence.current) {
-        setHistory(data);
-        setHistoryLoaded(true);
-      }
+      if (sequence === readSequence.current) setHistory(data);
     } catch (failure) {
       if (sequence === readSequence.current)
         setHistoryError(
@@ -320,35 +483,6 @@ export function DailyInventoryManager({
         );
     } finally {
       if (sequence === readSequence.current) setReading(false);
-    }
-  }
-  async function loadMore() {
-    if (!nextBefore || loadingMore) return;
-    setLoadingMore(true);
-    setHistoryError("");
-    try {
-      const response = await fetch(
-        `${endpoint}?before=${encodeURIComponent(nextBefore)}`,
-        { headers: branchHeaders, cache: "no-store" },
-      );
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      const page: CountHistoryPage = data;
-      setHistoryList((previous) => [
-        ...previous,
-        ...page.rows.filter(
-          (row) => !previous.some((existing) => existing.id === row.id),
-        ),
-      ]);
-      setNextBefore(page.nextBefore);
-    } catch (failure) {
-      setHistoryError(
-        failure instanceof Error
-          ? failure.message
-          : "No pudimos consultar los controles anteriores.",
-      );
-    } finally {
-      setLoadingMore(false);
     }
   }
   async function save() {
@@ -375,12 +509,6 @@ export function DailyInventoryManager({
       if (!response.ok || !data)
         throw new Error(data?.error ?? "No se pudo confirmar el guardado.");
       setCurrent(data);
-      const savedRow = historyRow(data);
-      setHistoryList((previous) => [
-        savedRow,
-        ...previous.filter((row) => row.id !== savedRow.id),
-      ]);
-      setHistoryDate(initial.today);
       setDraft({});
     } catch (failure) {
       setError(
@@ -401,9 +529,8 @@ export function DailyInventoryManager({
         <p className="mt-1 text-sm text-muted">{formatDate(initial.today)}</p>
       </header>
       <Tabs.Root
-        defaultValue={
-          initial.canReview && initial.history.length ? "history" : "today"
-        }
+        value={tab}
+        onValueChange={(value) => updateQuery({ tab: value })}
       >
         <Tabs.List aria-label="Control de inventario">
           <Tabs.Trigger value="today">Control de hoy</Tabs.Trigger>
@@ -517,84 +644,91 @@ export function DailyInventoryManager({
           )}
         </Tabs.Content>
         <Tabs.Content value="history" className="space-y-4 pt-4">
-          <form
-            className="flex flex-wrap items-end gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void readHistory(historyDate);
-            }}
-          >
-            <label className="space-y-1 text-sm font-medium">
-              <span className="block">Fecha del control</span>
-              <Input
-                type="date"
-                className="h-11 bg-white"
-                required
-                max={initial.today}
-                value={historyDate}
-                onChange={(event) => setHistoryDate(event.target.value)}
-              />
+          <HistoryDateControls
+            key={rangeKey}
+            range={range}
+            today={initial.today}
+            onChange={changeRange}
+          />
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="min-w-40 space-y-1 text-sm font-medium">
+              <span className="block">Responsable</span>
+              <Select
+                className="h-11 w-full rounded-[9px] border border-line bg-white px-3"
+                value={responsible}
+                onChange={(event) =>
+                  updateQuery({ responsible: event.target.value || null })
+                }
+              >
+                <option value="">Todos los responsables</option>
+                {responsible && !people.has(responsible) && (
+                  <option value={responsible}>
+                    Responsable sin registros en el período
+                  </option>
+                )}
+                {Array.from(people, ([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
             </label>
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={reading || !historyDate}
-            >
-              {reading ? "Consultando…" : "Consultar"}
-            </Button>
-          </form>
+            {initial.canReview && (
+              <label className="min-w-40 space-y-1 text-sm font-medium">
+                <span className="block">Estado</span>
+                <Select
+                  className="h-11 w-full rounded-[9px] border border-line bg-white px-3"
+                  value={status}
+                  onChange={(event) =>
+                    updateQuery({ status: event.target.value || null })
+                  }
+                  optionOrder="preserve"
+                >
+                  <option value="">Todos los estados</option>
+                  <option value="different">Con diferencias</option>
+                  <option value="equal">Sin diferencias</option>
+                </Select>
+              </label>
+            )}
+          </div>
           <div
             ref={listRef}
             className="flex scroll-mt-4 flex-wrap items-center justify-between gap-3"
           >
             <span className="text-sm font-semibold">
-              {historyList.length} controles registrados
-              {nextBefore ? " (cargados)" : ""}
+              {visibleHistory.length} controles registrados
             </span>
-            {initial.canReview && (
-              <Button
-                type="button"
-                variant={onlyDifferent ? "default" : "outline"}
-                aria-pressed={onlyDifferent}
-                onClick={() => setOnlyDifferent((previous) => !previous)}
-              >
-                {onlyDifferent ? "Ver todos" : "Solo con diferencias"}
-              </Button>
+            {loadingHistory && (
+              <span role="status" className="text-sm text-muted">
+                Actualizando período…
+              </span>
             )}
           </div>
+          {!loadingHistory && historyResult.error && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-sm text-red-700">
+                {historyResult.error} Se muestran los resultados anteriores.
+              </p>
+              <Button variant="outline" onClick={retryHistory}>
+                Reintentar
+              </Button>
+            </div>
+          )}
           <CountHistoryTable
-            rows={
-              onlyDifferent
-                ? historyList.filter(
-                    (row) =>
-                      (row.comparison?.missingCount ?? 0) +
-                        (row.comparison?.excessCount ?? 0) >
-                      0,
-                  )
-                : historyList
-            }
+            rows={visibleHistory}
             canReview={initial.canReview}
             timeZone={timeZone}
             selectedId={history?.summary.id}
             reading={reading}
             onSelect={(date) => void readHistory(date)}
           />
-          {nextBefore && (
-            <Button
-              variant="outline"
-              type="button"
-              disabled={loadingMore}
-              onClick={() => void loadMore()}
-            >
-              {loadingMore ? "Consultando…" : "Ver controles anteriores"}
-            </Button>
-          )}
           {historyError && (
             <p role="alert" className="text-sm text-red-700">
               {historyError}
             </p>
           )}
-          {history ? (
+          {history &&
+          visibleHistory.some((row) => row.id === history.summary.id) ? (
             <div ref={detailRef} className="space-y-3 scroll-mt-4">
               <Button
                 variant="outline"
@@ -611,15 +745,7 @@ export function DailyInventoryManager({
                 timeZone={timeZone}
               />
             </div>
-          ) : historyLoaded ? (
-            <p className="rounded-[13px] border border-line bg-white p-5 text-sm text-muted">
-              No hay un control registrado para esa fecha.
-            </p>
-          ) : (
-            <p className="text-sm text-muted">
-              Elegí la fecha que querés consultar.
-            </p>
-          )}
+          ) : null}
         </Tabs.Content>
       </Tabs.Root>
     </div>

@@ -3,6 +3,7 @@ export type CountEntry = CountItem & { quantity: string };
 export type CountSummary = {
   id: string;
   businessDate: string;
+  actorId: string;
   actorName: string;
   submittedAt: string;
 };
@@ -31,15 +32,12 @@ export type CountHistoryComparison = {
 export type CountHistoryRow = CountSummary & {
   comparison: CountHistoryComparison | null;
 };
-export type CountHistoryPage = {
-  rows: CountHistoryRow[];
-  nextBefore: string | null;
-};
+export type CountHistoryRange = { dateFrom: string; dateTo: string };
 export type CountWorkspace = {
   today: string;
   items: CountItem[];
   history: CountHistoryRow[];
-  historyNextBefore: string | null;
+  historyRange: CountHistoryRange;
   canReview: boolean;
   current: CountDetail | null;
 };

@@ -4,6 +4,12 @@ import { readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import * as schema from "../src/db/schema";
 import { createDataModelTestContext } from "./helpers/data-model-database";
+import {
+  historyRangeFromQuery,
+  historyRangeSchema,
+  historyRowsMatching,
+  recentHistoryRange,
+} from "../src/modules/daily-inventory/history-filters";
 import { compareCount } from "../src/modules/daily-inventory/comparison";
 import {
   getDailyInventory,
@@ -209,12 +215,14 @@ it("records complete counts, preserves stock, compares actual movements and rest
     estimatedLoss: "10.000000",
     movements: { waste: "-2.000000" },
   });
-  const history = await getCountHistory(db, admin);
-  expect(history.rows.map((row) => row.businessDate)).toEqual([
+  const range = { dateFrom: "2026-12-15", dateTo: "2026-12-16" };
+  const history = await getCountHistory(db, admin, range);
+  expect(history.map((row) => row.businessDate)).toEqual([
     "2026-12-16",
     "2026-12-15",
   ]);
-  expect(history.rows[0]).toMatchObject({
+  expect(history[0]).toMatchObject({
+    actorId: manager.id,
     actorName: manager.role,
     submittedAt: dayTwo.toISOString(),
     comparison: {
@@ -227,21 +235,57 @@ it("records complete counts, preserves stock, compares actual movements and rest
       missingCostCount: 0,
     },
   });
-  expect(history.rows[1].comparison).toMatchObject({
+  expect(history[1].comparison).toMatchObject({
     previousDate: null,
     comparedCount: 0,
     uncomparedCount: 2,
   });
-  expect((await getCountHistory(db, admin, "2026-12-16")).rows).toEqual([
-    history.rows[1],
-  ]);
-  const managerHistory = await getCountHistory(db, manager);
-  expect(managerHistory.rows).toEqual(
-    history.rows.map((row) => ({ ...row, comparison: null })),
+  // Selecting only the second day must not reset its comparison baseline.
+  expect(
+    await getCountHistory(db, admin, {
+      dateFrom: "2026-12-16",
+      dateTo: "2026-12-16",
+    }),
+  ).toEqual([history[0]]);
+  expect(
+    await getCountHistory(db, admin, {
+      dateFrom: "2026-12-15",
+      dateTo: "2026-12-15",
+    }),
+  ).toEqual([history[1]]);
+  const managerHistory = await getCountHistory(db, manager, range);
+  expect(managerHistory).toEqual(
+    history.map((row) => ({ ...row, comparison: null })),
   );
   expect(
-    (await getCountHistory(db, { ...admin, branchId: randomUUID() })).rows,
+    historyRowsMatching(managerHistory, manager.id, "different", false),
+  ).toEqual(managerHistory);
+  expect(
+    await getCountHistory(db, { ...admin, branchId: randomUUID() }, range),
   ).toEqual([]);
+  const third = await submitDailyCount(
+    db,
+    admin,
+    {
+      ...nextInput,
+      actorId: admin.id,
+      date: "2026-12-17",
+      requestId: randomUUID(),
+    },
+    new Date("2026-12-17T13:00:00Z"),
+  );
+  const three = await getCountHistory(db, admin, {
+    ...range,
+    dateTo: "2026-12-17",
+  });
+  expect(three[0].id).toEqual(third?.summary.id);
+  expect(historyRowsMatching(three, manager.id, "different", true)).toEqual([
+    history[0],
+  ]);
+  expect(historyRowsMatching(three, admin.id, "equal", true)).toEqual([
+    three[0],
+  ]);
+  expect(historyRowsMatching(three, manager.id, "equal", true)).toEqual([]);
   expect(await db.select().from(schema.locationStockBalances)).toEqual(
     afterMovement,
   );
@@ -259,3 +303,27 @@ it("records complete counts, preserves stock, compares actual movements and rest
     ),
   ).toBeNull();
 }, 30_000);
+
+it("defaults to an inclusive 30-day range and restores valid date filters", () => {
+  const today = "2026-12-15";
+  expect(recentHistoryRange(today)).toEqual({
+    dateFrom: "2026-11-16",
+    dateTo: today,
+  });
+  expect(recentHistoryRange(today, 7)).toEqual({
+    dateFrom: "2026-12-09",
+    dateTo: today,
+  });
+  const query = new URLSearchParams("dateFrom=2026-11-01&dateTo=2026-11-30");
+  expect(historyRangeFromQuery(query, today)).toEqual({
+    dateFrom: "2026-11-01",
+    dateTo: "2026-11-30",
+  });
+  expect(
+    historyRangeSchema.safeParse({ dateFrom: today, dateTo: "2026-12-01" })
+      .success,
+  ).toBe(false);
+  expect(
+    historyRangeFromQuery(new URLSearchParams("dateFrom=invalid"), today),
+  ).toEqual(recentHistoryRange(today));
+});

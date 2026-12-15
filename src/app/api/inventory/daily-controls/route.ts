@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { historyRangeSchema } from "@/modules/daily-inventory/history-filters";
 import { getDb } from "@/db/client";
 import { operationalActor } from "@/modules/branches/http";
 import {
@@ -16,12 +17,15 @@ export async function GET(request: Request) {
   try {
     const actor = await operationalActor(request);
     const params = new URL(request.url).searchParams;
-    if (params.has("before"))
+    if (params.has("dateFrom") || params.has("dateTo"))
       return privateJson(
         await getCountHistory(
           await getDb(),
           actor,
-          z.iso.date().parse(params.get("before")),
+          historyRangeSchema.parse({
+            dateFrom: params.get("dateFrom"),
+            dateTo: params.get("dateTo"),
+          }),
         ),
       );
     const date = z.iso.date().parse(params.get("date"));

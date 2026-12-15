@@ -1,4 +1,15 @@
-import { and, asc, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
@@ -16,9 +27,11 @@ import { requireCatalogAccess, type Actor } from "@/lib/access";
 import { businessDate } from "@/modules/operations/business-date";
 import { decimal, integer, safeQuantity } from "@/modules/inventory/decimal";
 import { compareCount, summarizeCountReview } from "./comparison";
+import { historyRangeFromQuery, recentHistoryRange } from "./history-filters";
 import type {
   CountDetail,
-  CountHistoryPage,
+  CountHistoryRange,
+  CountHistoryRow,
   CountSummary,
   CountWorkspace,
 } from "./types";
@@ -48,12 +61,14 @@ export function requireCountAccess(actor: Actor) {
 const summaryFields = {
   id: counts.id,
   businessDate: counts.businessDate,
+  actorId: counts.actorId,
   actorName: user.name,
   submittedAt: counts.submittedAt,
 };
 function summary(row: {
   id: string;
   businessDate: string;
+  actorId: string;
   actorName: string;
   submittedAt: Date;
 }): CountSummary {
@@ -83,11 +98,9 @@ function compareEntries(
 export async function getCountHistory(
   db: AppDb,
   actor: Actor,
-  before?: string,
-): Promise<CountHistoryPage> {
+  range: CountHistoryRange,
+): Promise<CountHistoryRow[]> {
   requireCountAccess(actor);
-  const pageSize = 30;
-  // One extra control provides the comparison for the oldest visible row.
   const headers = await db
     .select(summaryFields)
     .from(counts)
@@ -95,52 +108,55 @@ export async function getCountHistory(
     .where(
       and(
         eq(counts.branchId, actor.branchId!),
-        before ? lt(counts.businessDate, before) : undefined,
+        gte(counts.businessDate, range.dateFrom),
+        lte(counts.businessDate, range.dateTo),
+      ),
+    )
+    .orderBy(desc(counts.businessDate));
+  if (actor.role !== "admin" || !headers.length)
+    return headers.map((header) => ({ ...summary(header), comparison: null }));
+
+  // The first count in a filtered period still compares to its real predecessor.
+  const [reference] = await db
+    .select({ id: counts.id, businessDate: counts.businessDate })
+    .from(counts)
+    .where(
+      and(
+        eq(counts.branchId, actor.branchId!),
+        lt(counts.businessDate, headers[headers.length - 1].businessDate),
       ),
     )
     .orderBy(desc(counts.businessDate))
-    .limit(pageSize + 1);
-  const visible = headers.slice(0, pageSize);
-  const nextBefore =
-    headers.length > pageSize ? visible[visible.length - 1].businessDate : null;
-  if (actor.role !== "admin" || !visible.length)
-    return {
-      rows: visible.map((header) => ({ ...summary(header), comparison: null })),
-      nextBefore,
-    };
-  // Fetch entries for the whole page once; never send movement snapshots or costs in the list.
+    .limit(1);
   const grouped = new Map<string, (typeof entries.$inferSelect)[]>();
   const allEntries = await db
     .select()
     .from(entries)
     .where(
-      inArray(
-        entries.countId,
-        headers.map((header) => header.id),
-      ),
+      inArray(entries.countId, [
+        ...headers.map((header) => header.id),
+        ...(reference ? [reference.id] : []),
+      ]),
     );
   for (const entry of allEntries) {
     const group = grouped.get(entry.countId) ?? [];
     group.push(entry);
     grouped.set(entry.countId, group);
   }
-  return {
-    nextBefore,
-    rows: visible.map((header, index) => {
-      const previous = headers[index + 1];
-      const rows = compareEntries(
-        grouped.get(header.id) ?? [],
-        previous ? (grouped.get(previous.id) ?? []) : [],
-      );
-      return {
-        ...summary(header),
-        comparison: summarizeCountReview({
-          previousDate: previous?.businessDate ?? null,
-          rows,
-        }),
-      };
-    }),
-  };
+  return headers.map((header, index) => {
+    const previous = headers[index + 1] ?? reference;
+    const rows = compareEntries(
+      grouped.get(header.id) ?? [],
+      previous ? (grouped.get(previous.id) ?? []) : [],
+    );
+    return {
+      ...summary(header),
+      comparison: summarizeCountReview({
+        previousDate: previous?.businessDate ?? null,
+        rows,
+      }),
+    };
+  });
 }
 export async function getDailyCount(
   db: AppDb,
@@ -210,19 +226,23 @@ export async function getDailyInventory(
   db: AppDb,
   actor: Actor,
   now = new Date(),
+  query?: Pick<URLSearchParams, "get">,
 ): Promise<CountWorkspace> {
   requireCountAccess(actor);
   const today = businessDate(now, actor.timeZone!);
+  const historyRange = query
+    ? historyRangeFromQuery(query, today)
+    : recentHistoryRange(today);
   const [options, history, current] = await Promise.all([
     catalog(db),
-    getCountHistory(db, actor),
+    getCountHistory(db, actor, historyRange),
     getDailyCount(db, actor, today),
   ]);
   return {
     today,
     items: options,
-    history: history.rows,
-    historyNextBefore: history.nextBefore,
+    history,
+    historyRange,
     canReview: actor.role === "admin",
     current,
   };

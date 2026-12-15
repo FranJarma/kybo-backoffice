@@ -42,6 +42,7 @@ test("tablet count retains edits, retries a failed save and does not display pri
         summary: {
           id: body.requestId,
           businessDate: body.date,
+          actorId: body.actorId,
           actorName: "Encargada",
           submittedAt: "2026-12-15T16:00:00Z",
         },
@@ -84,5 +85,19 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await expect(
     page.getByRole("columnheader", { name: "Esperado" }),
   ).toHaveCount(0);
+  await page.getByRole("tab", { name: "Controles registrados" }).click();
+  await expect(page).toHaveURL(/[?&]tab=history/);
+  await expect(page.getByLabel("Desde", { exact: true })).toHaveValue(
+    "2026-11-16",
+  );
+  await expect(page.getByLabel("Hasta", { exact: true })).toHaveValue(
+    "2026-12-15",
+  );
+  await page.getByLabel("Responsable", { exact: true }).selectOption("manager");
+  await expect(page).toHaveURL(/[?&]responsible=manager/);
+  await expect(
+    page.getByRole("row").filter({ hasText: "Encargada" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Estado", { exact: true })).toHaveCount(0);
   expect(calls).toBe(2);
 });
