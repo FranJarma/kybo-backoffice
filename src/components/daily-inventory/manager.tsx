@@ -350,9 +350,14 @@ function SavedCount({
                                 ))}
                               {item.measurement.draft.grossKg && (
                                 <div>
-                                  {item.measurement.draft.openContainers} tachos
-                                  abiertos · {item.measurement.draft.grossKg} kg
-                                  bruto
+                                  {item.measurement.draft.openContainers}{" "}
+                                  envases abiertos ·{" "}
+                                  {item.measurement.draft.grossKg} kg bruto
+                                </div>
+                              )}
+                              {item.measurement.draft.looseKg && (
+                                <div>
+                                  Suelto: {item.measurement.draft.looseKg} kg
                                 </div>
                               )}
                               {item.measurement.draft.loose && (

@@ -40,6 +40,7 @@ const amount = z.string().max(32);
 export const draftSchema = z
   .object({
     loose: amount,
+    looseKg: amount.optional(),
     packs: z.record(z.string(), amount),
     pieces: amount,
     sealedKg: amount,
@@ -58,6 +59,7 @@ export const defaultCountMethod: CountMethodConfig = {
 export function emptyDraft(): QuantityDraft {
   return {
     loose: "",
+    looseKg: "",
     packs: {},
     pieces: "",
     sealedKg: "",
@@ -101,6 +103,15 @@ export function measuredQuantity(
   >,
   draft: QuantityDraft,
 ) {
+  if (
+    draft.looseKg?.trim() &&
+    (item.baseUnit !== "g" || item.method !== "standard" || draft.loose.trim())
+  )
+    throw new AppError(
+      "VALIDATION",
+      "Usá una sola unidad de pesaje en kg.",
+      400,
+    );
   if (item.method === "deli") {
     const pieces = whole(draft.pieces);
     const sealed = integer(parseCountQuantity(draft.sealedKg, "g"));
@@ -143,6 +154,9 @@ export function measuredQuantity(
         400,
       );
     total += roundedDivision(net * 1000n * SCALE, integer(item.gramsPerLiter));
+    entered = true;
+  } else if (draft.looseKg?.trim()) {
+    total += integer(parseCountQuantity(draft.looseKg, "g"));
     entered = true;
   } else if (draft.loose.trim()) {
     const loose = integer(decimal(draft.loose, 6)!);

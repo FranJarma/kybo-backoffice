@@ -598,6 +598,36 @@ it("schedules weekly counts, uses earlier item reference and keeps tolerance pri
   ).toEqual([itemId]);
 }, 30_000);
 
+it("counts standard weighed ingredients in kg without changing historical gram inputs", () => {
+  const item = {
+    ...defaultCountMethod,
+    baseUnit: "g",
+    presentations: [{ id: "bag", name: "Bolsa", baseQuantity: "1000.000000" }],
+  };
+  expect(
+    measuredQuantity(item, {
+      ...emptyDraft(),
+      packs: { bag: "2" },
+      looseKg: "0,035",
+    }),
+  ).toBe("2035.000000");
+  expect(measuredQuantity(item, { ...emptyDraft(), looseKg: "0" })).toBe(
+    "0.000000",
+  );
+  expect(measuredQuantity(item, { ...emptyDraft(), loose: "35" })).toBe(
+    "35.000000",
+  );
+  expect(() =>
+    measuredQuantity(item, { ...emptyDraft(), loose: "35", looseKg: "0,035" }),
+  ).toThrow();
+  expect(() =>
+    measuredQuantity(
+      { ...item, baseUnit: "ml" },
+      { ...emptyDraft(), looseKg: "0,035" },
+    ),
+  ).toThrow();
+});
+
 it("converts net opened ice cream weight, multiple packages and deli pieces without guessing density or piece weight", () => {
   const packs = [
     { id: "case", name: "Caja", baseQuantity: "12000.000000" },

@@ -15,6 +15,8 @@ export type CountMethodConfig = {
 };
 export type QuantityDraft = {
   loose: string;
+  /** Explicit kilogram input; older measurements retain loose in the base unit. */
+  looseKg?: string;
   packs: Record<string, string>;
   pieces: string;
   sealedKg: string;

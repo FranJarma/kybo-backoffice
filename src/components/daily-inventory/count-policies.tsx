@@ -15,6 +15,7 @@ import {
   formatTransferAmount,
   transferEntryUnit,
 } from "@/modules/transfers/quantities";
+import { parseCountQuantity } from "@/modules/daily-inventory/quantities";
 import type {
   CountCatalog,
   CountFrequency,
@@ -30,8 +31,8 @@ type Change = {
   criticalPercent: string;
   criticalQuantity: string;
   method: CountMethod;
-  gramsPerLiter: string;
-  tareGrams: string;
+  kgPerLiter: string;
+  tareKg: string;
   extraPackQuantity: string;
 };
 export function CountPolicies({
@@ -70,14 +71,14 @@ export function CountPolicies({
                 item.baseUnit,
               ),
         method: item.method,
-        gramsPerLiter:
+        kgPerLiter:
           item.gramsPerLiter === null
             ? ""
-            : formatTransferAmount(item.gramsPerLiter, "unit"),
-        tareGrams:
+            : formatTransferAmount(item.gramsPerLiter, "g"),
+        tareKg:
           item.tareGrams === null
             ? ""
-            : formatTransferAmount(item.tareGrams, "unit"),
+            : formatTransferAmount(item.tareGrams, "g"),
         extraPackQuantity:
           item.extraPackQuantity === null
             ? ""
@@ -105,7 +106,20 @@ export function CountPolicies({
           "Content-Type": "application/json",
           "X-Kybo-Branch-Id": branchId,
         },
-        body: JSON.stringify(Object.values(changes)),
+        body: JSON.stringify(
+          Object.values(changes).map(({ kgPerLiter, tareKg, ...change }) => ({
+            ...change,
+            gramsPerLiter: kgPerLiter.trim()
+              ? formatTransferAmount(
+                  parseCountQuantity(kgPerLiter, "g"),
+                  "unit",
+                )
+              : "",
+            tareGrams: tareKg.trim()
+              ? formatTransferAmount(parseCountQuantity(tareKg, "g"), "unit")
+              : "",
+          })),
+        ),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
@@ -136,12 +150,12 @@ export function CountPolicies({
             Métodos de conteo, frecuencia y tolerancia
           </h2>
           <p className="text-sm text-muted">
-            Semanal: cada siete días desde el último conteo. Para medir helado
-            por peso, calibrá los gramos netos por litro y la tara del tacho
-            vacío. El límite crítico absoluto se aplica además del porcentaje.
-            En apertura, una diferencia por encima de la precisión de medición
-            genera una advertencia como mínimo. Los controles ya registrados no
-            cambian.
+            Semanal: cada siete días desde el último conteo. Para medir un
+            líquido por peso, calibrá los kg netos por litro y la tara del
+            envase vacío. El límite crítico absoluto se aplica además del
+            porcentaje. En apertura, una diferencia por encima de la precisión
+            de medición genera una advertencia como mínimo. Los controles ya
+            registrados no cambian.
           </p>
         </div>
         <Input
@@ -222,28 +236,28 @@ export function CountPolicies({
                     {value(item).method === "weight_volume" && (
                       <div className="space-y-2">
                         <label className="block text-xs text-muted">
-                          Peso neto por litro (g)
+                          Peso neto por litro (kg)
                           <Input
                             className="mt-1 h-11"
                             inputMode="decimal"
-                            value={value(item).gramsPerLiter}
+                            value={value(item).kgPerLiter}
                             disabled={saving}
                             onChange={(event) =>
                               change(item, {
-                                gramsPerLiter: event.target.value,
+                                kgPerLiter: event.target.value,
                               })
                             }
                           />
                         </label>
                         <label className="block text-xs text-muted">
-                          Tara del tacho vacío (g)
+                          Tara del envase vacío (kg)
                           <Input
                             className="mt-1 h-11"
                             inputMode="decimal"
-                            value={value(item).tareGrams}
+                            value={value(item).tareKg}
                             disabled={saving}
                             onChange={(event) =>
-                              change(item, { tareGrams: event.target.value })
+                              change(item, { tareKg: event.target.value })
                             }
                           />
                         </label>

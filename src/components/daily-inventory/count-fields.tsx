@@ -69,7 +69,7 @@ export function CountFields({
             aria-label={`${label} de ${item.name}`}
             placeholder="—"
             maxLength={32}
-            value={draft[key]}
+            value={draft[key] ?? ""}
             onChange={(event) =>
               onChange({ ...draft, [key]: event.target.value })
             }
@@ -98,7 +98,9 @@ export function CountFields({
                     ? { pieces: "0", sealedKg: "0", openKg: "0", slicedKg: "0" }
                     : weight
                       ? { openContainers: "0", grossKg: "0" }
-                      : { loose: "0" }),
+                      : item.baseUnit === "g"
+                        ? { looseKg: "0" }
+                        : { loose: "0" }),
                 })
               }
             >
@@ -168,20 +170,22 @@ export function CountFields({
           </div>
         ) : weight ? (
           <div className="space-y-2">
-            {field("Tachos abiertos", "openContainers", "unid.", true)}
+            {field("Envases abiertos", "openContainers", "unid.", true)}
             {field("Peso bruto total", "grossKg", "kg")}
           </div>
         ) : (
           <div className="space-y-1">
-            {field(
-              "Cantidad",
-              "loose",
-              item.baseUnit === "unit" ? "unid." : item.baseUnit,
-              item.baseUnit === "unit",
-            )}
+            {item.baseUnit === "g"
+              ? field("Peso neto", "looseKg", "kg")
+              : field(
+                  "Cantidad",
+                  "loose",
+                  item.baseUnit === "unit" ? "unid." : item.baseUnit,
+                  item.baseUnit === "unit",
+                )}
             {item.method === "weight_volume" && (
               <p className="text-xs text-muted">
-                Medí en ml hasta calibrar el peso del tacho.
+                Medí en ml hasta calibrar el peso del insumo.
               </p>
             )}
           </div>
