@@ -14,6 +14,12 @@ createRoot(document.getElementById("root")!).render(
             baseUnit: "unit",
             frequency: "daily",
             presentations: [],
+            method: "standard",
+            gramsPerLiter: null,
+            tareGrams: null,
+            extraPackQuantity: null,
+            expectedQuantity: "10.000000",
+            referenceDate: "2026-12-14",
           },
           {
             itemId: "milk",
@@ -21,6 +27,12 @@ createRoot(document.getElementById("root")!).render(
             baseUnit: "ml",
             frequency: "daily",
             presentations: [],
+            method: "standard",
+            gramsPerLiter: null,
+            tareGrams: null,
+            extraPackQuantity: null,
+            expectedQuantity: "10.000000",
+            referenceDate: "2026-12-14",
           },
         ],
         policies: null,
@@ -28,6 +40,9 @@ createRoot(document.getElementById("root")!).render(
         historyRange: { dateFrom: "2026-11-16", dateTo: "2026-12-15" },
         canReview: false,
         current: null,
+        opening: null,
+        phase: "opening",
+        previousClosingDate: null,
       }}
       actorId="manager"
       branchId="branch"

@@ -14,6 +14,7 @@ import {
 import { user } from "./auth-schema";
 import { branches } from "./branch-schema";
 import { items } from "./item-schema";
+import type { CountMeasurement } from "@/modules/daily-inventory/types";
 
 export const dailyInventoryCounts = pgTable(
   "daily_inventory_counts",
@@ -23,13 +24,24 @@ export const dailyInventoryCounts = pgTable(
       .notNull()
       .references(() => branches.id),
     businessDate: date("business_date").notNull(),
+    phase: text("phase", { enum: ["opening", "closing"] })
+      .notNull()
+      .default("opening"),
     actorId: text("actor_id")
       .notNull()
       .references(() => user.id),
     submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
   },
   (t) => [
-    uniqueIndex("daily_inventory_branch_date").on(t.branchId, t.businessDate),
+    uniqueIndex("daily_inventory_branch_date_phase").on(
+      t.branchId,
+      t.businessDate,
+      t.phase,
+    ),
+    check(
+      "daily_inventory_phase_valid",
+      sql`${t.phase} in ('opening','closing')`,
+    ),
   ],
 );
 
@@ -48,6 +60,7 @@ export const dailyInventoryEntries = pgTable(
     movementTotals: jsonb("movement_totals")
       .$type<Record<string, string>>()
       .notNull(),
+    measurement: jsonb("measurement").$type<CountMeasurement>(),
     unitCost: numeric("unit_cost", { precision: 18, scale: 6 }),
     tolerance: numeric("tolerance", { precision: 18, scale: 6 })
       .notNull()
@@ -75,6 +88,15 @@ export const dailyInventoryPolicies = pgTable(
       .notNull()
       .references(() => items.id),
     frequency: text("frequency").notNull().default("daily"),
+    method: text("method", { enum: ["standard", "deli", "weight_volume"] })
+      .notNull()
+      .default("standard"),
+    gramsPerLiter: numeric("grams_per_liter", { precision: 18, scale: 6 }),
+    tareGrams: numeric("tare_grams", { precision: 18, scale: 6 }),
+    extraPackQuantity: numeric("extra_pack_quantity", {
+      precision: 18,
+      scale: 6,
+    }),
     tolerance: numeric("tolerance", { precision: 18, scale: 6 })
       .notNull()
       .default("0"),
@@ -84,6 +106,10 @@ export const dailyInventoryPolicies = pgTable(
     check(
       "daily_inventory_frequency_valid",
       sql`${t.frequency} in ('daily','weekly','excluded')`,
+    ),
+    check(
+      "daily_inventory_method_valid",
+      sql`${t.method} in ('standard','deli','weight_volume') and (${t.gramsPerLiter} is null or ${t.gramsPerLiter} > 0) and (${t.tareGrams} is null or ${t.tareGrams} >= 0) and (${t.extraPackQuantity} is null or ${t.extraPackQuantity} > 0)`,
     ),
     check(
       "daily_inventory_policy_tolerance_nonnegative",

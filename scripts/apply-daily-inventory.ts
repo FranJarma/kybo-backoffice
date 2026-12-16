@@ -31,7 +31,7 @@ const legacyReceipts: Record<number, [string, string]> = {
 };
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-export function dailyInventoryMigration(target: 38 | 39 = 38) {
+export function dailyInventoryMigration(target: 38 | 39 | 40 = 38) {
   const journal = JSON.parse(
     readFileSync("drizzle/meta/_journal.json", "utf8"),
   ) as { entries: { idx: number; tag: string; when: number }[] };
@@ -46,7 +46,8 @@ export function dailyInventoryMigration(target: 38 | 39 = 38) {
   if (
     files.length !== target + 1 ||
     files[38].tag !== "0038_daily_inventory_control" ||
-    (target === 39 && files[39].tag !== "0039_daily_inventory_policies")
+    (target >= 39 && files[39].tag !== "0039_daily_inventory_policies") ||
+    (target === 40 && files[40].tag !== "0040_daily_inventory_sessions")
   )
     throw new Error("Unexpected migration target");
   const profile = (legacy: boolean) =>
@@ -67,7 +68,9 @@ export function dailyInventoryMigration(target: 38 | 39 = 38) {
     ${
       target === 38
         ? "IF to_regclass('public.daily_inventory_counts') IS NOT NULL OR to_regclass('public.daily_inventory_entries') IS NOT NULL OR to_regclass('public.daily_inventory_branch_date') IS NOT NULL THEN RAISE EXCEPTION 'Daily inventory objects already exist'; END IF;"
-        : "IF to_regclass('public.daily_inventory_counts') IS NULL OR to_regclass('public.daily_inventory_entries') IS NULL OR to_regclass('public.daily_inventory_policies') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='tolerance') THEN RAISE EXCEPTION 'Unexpected daily inventory schema'; END IF;"
+        : target === 39
+          ? "IF to_regclass('public.daily_inventory_counts') IS NULL OR to_regclass('public.daily_inventory_entries') IS NULL OR to_regclass('public.daily_inventory_policies') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='tolerance') THEN RAISE EXCEPTION 'Unexpected daily inventory schema'; END IF;"
+          : "IF to_regclass('public.daily_inventory_policies') IS NULL OR to_regclass('public.daily_inventory_branch_date') IS NULL OR to_regclass('public.daily_inventory_branch_date_phase') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_counts' AND column_name='phase') THEN RAISE EXCEPTION 'Unexpected daily inventory session schema'; END IF;"
     }
 
   END $migration$`;
@@ -106,9 +109,13 @@ async function main() {
         "SELECT count(*)::text AS count FROM drizzle.__drizzle_migrations",
       );
       const next = Number(result.rows[0].count);
-      if (next !== 38 && next !== 39)
-        throw new Error("Se requiere el historial revisado en 0037 o 0038.");
-      const targets: (38 | 39)[] = next === 38 ? [38, 39] : [39];
+      if (next !== 38 && next !== 39 && next !== 40)
+        throw new Error(
+          "Se requiere el historial revisado en 0037, 0038 o 0039.",
+        );
+      const targets = ([38, 39, 40] as const).filter(
+        (target) => target >= next,
+      );
       for (const target of targets) {
         const migration = dailyInventoryMigration(target);
         if (!apply) {

@@ -10,7 +10,12 @@ import {
   historyRowsMatching,
   recentHistoryRange,
 } from "../src/modules/daily-inventory/history-filters";
-import { countTotal } from "../src/modules/daily-inventory/quantities";
+import {
+  countTotal,
+  measuredQuantity,
+  emptyDraft,
+  defaultCountMethod,
+} from "../src/modules/daily-inventory/quantities";
 import { compareCount } from "../src/modules/daily-inventory/comparison";
 import {
   getDailyInventory,
@@ -36,6 +41,9 @@ beforeAll(async () => {
   );
   await fixture.client.exec(
     await readFile("drizzle/0039_daily_inventory_policies.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0040_daily_inventory_sessions.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -127,6 +135,9 @@ it("records complete counts, preserves stock, compares actual movements and rest
       dayOne,
     ),
   ).rejects.toMatchObject({ code: "COUNT_SCOPE_CHANGED" });
+  await expect(
+    submitDailyCount(db, manager, { ...input, phase: "closing" }, dayOne),
+  ).rejects.toMatchObject({ code: "COUNT_OPENING_REQUIRED" });
   const baseline = await submitDailyCount(db, manager, input, dayOne);
   expect(baseline?.review).toBeNull();
   expect(await submitDailyCount(db, manager, input, dayOne)).toEqual(baseline);
@@ -194,24 +205,35 @@ it("records complete counts, preserves stock, compares actual movements and rest
     );
   });
   const afterMovement = await db.select().from(schema.locationStockBalances);
-  const nextInput = {
+  const closingDate = new Date("2026-12-16T03:05:00Z"); // after local midnight
+  const pending = await getDailyInventory(db, manager, closingDate);
+  expect(pending.previousClosingDate).toBe(input.date);
+  const expected = await getCountCatalog(db, manager, input.date, "closing");
+  expect(
+    expected.items.find((row) => row.itemId === itemId)?.expectedQuantity,
+  ).toBe("10.000000");
+  expect(expected.policies).toBeNull();
+  expect(
+    expected.items.every(
+      (row) => !("tolerance" in row) && !("difference" in row),
+    ),
+  ).toBe(true);
+  const closingInput = {
     ...input,
-    date: "2026-12-16",
+    phase: "closing",
     requestId: randomUUID(),
     quantities: [
       { itemId, quantity: "9" },
       { itemId: secondItem, quantity: "1" },
     ],
   };
-  const next = await submitDailyCount(db, manager, nextInput, dayTwo);
-  expect(next?.review).toBeNull();
-  expect(
-    next?.entries.every(
-      (row) =>
-        Object.keys(row).sort().join() === "baseUnit,itemId,name,quantity",
-    ),
-  ).toBe(true);
-  const review = await getDailyCount(db, admin, nextInput.date);
+  const closed = await submitDailyCount(db, manager, closingInput, closingDate);
+  expect(closed?.summary).toMatchObject({
+    businessDate: input.date,
+    phase: "closing",
+  });
+  expect(closed?.review).toBeNull();
+  const review = await getDailyCount(db, admin, input.date, "closing");
   expect(
     review?.review?.rows.find((row) => row.itemId === itemId),
   ).toMatchObject({
@@ -221,18 +243,52 @@ it("records complete counts, preserves stock, compares actual movements and rest
     estimatedLoss: "10.000000",
     movements: { waste: "-2.000000" },
   });
-  const range = { dateFrom: "2026-12-15", dateTo: "2026-12-16" };
+  const newDay = await getDailyInventory(db, manager, dayTwo);
+  expect(newDay.previousClosingDate).toBeNull();
+  expect(newDay.phase).toBe("opening");
+  expect(
+    newDay.items.find((row) => row.itemId === itemId)?.expectedQuantity,
+  ).toBe("9.000000");
+  const nextInput = {
+    ...input,
+    date: "2026-12-16",
+    requestId: randomUUID(),
+    quantities: closingInput.quantities,
+  };
+  const next = await submitDailyCount(db, manager, nextInput, dayTwo);
+  expect(next?.review).toBeNull();
+  expect(
+    next?.entries.every(
+      (row) =>
+        Object.keys(row).sort().join() ===
+        "baseUnit,itemId,measurement,name,quantity",
+    ),
+  ).toBe(true);
+  expect(
+    (await getDailyCount(db, admin, nextInput.date))?.review?.rows.every(
+      (row) => row.difference === "0.000000",
+    ),
+  ).toBe(true);
+  await submitDailyCount(
+    db,
+    manager,
+    { ...nextInput, phase: "closing", requestId: randomUUID() },
+    new Date("2026-12-16T23:00:00Z"),
+  );
+  const range = { dateFrom: input.date, dateTo: nextInput.date };
   const history = await getCountHistory(db, admin, range);
-  expect(history.map((row) => row.businessDate)).toEqual([
-    "2026-12-16",
-    "2026-12-15",
+  expect(history.map((row) => [row.businessDate, row.phase])).toEqual([
+    ["2026-12-16", "closing"],
+    ["2026-12-16", "opening"],
+    ["2026-12-15", "closing"],
+    ["2026-12-15", "opening"],
   ]);
-  expect(history[0]).toMatchObject({
+  expect(history[2]).toMatchObject({
     actorId: manager.id,
     actorName: manager.role,
-    submittedAt: dayTwo.toISOString(),
+    submittedAt: closingDate.toISOString(),
     comparison: {
-      previousDate: "2026-12-15",
+      previousDate: input.date,
       missingCount: 1,
       excessCount: 1,
       comparedCount: 2,
@@ -241,24 +297,23 @@ it("records complete counts, preserves stock, compares actual movements and rest
       missingCostCount: 0,
     },
   });
-  expect(history[1].comparison).toMatchObject({
+  expect(history[3].comparison).toMatchObject({
     previousDate: null,
     comparedCount: 0,
     uncomparedCount: 2,
   });
-  // Selecting only the second day must not reset its comparison baseline.
   expect(
     await getCountHistory(db, admin, {
-      dateFrom: "2026-12-16",
-      dateTo: "2026-12-16",
+      dateFrom: nextInput.date,
+      dateTo: nextInput.date,
     }),
-  ).toEqual([history[0]]);
+  ).toEqual(history.slice(0, 2));
   expect(
     await getCountHistory(db, admin, {
-      dateFrom: "2026-12-15",
-      dateTo: "2026-12-15",
+      dateFrom: input.date,
+      dateTo: input.date,
     }),
-  ).toEqual([history[1]]);
+  ).toEqual(history.slice(2));
   const managerHistory = await getCountHistory(db, manager, range);
   expect(managerHistory).toEqual(
     history.map((row) => ({ ...row, comparison: null })),
@@ -269,29 +324,29 @@ it("records complete counts, preserves stock, compares actual movements and rest
   expect(
     await getCountHistory(db, { ...admin, branchId: randomUUID() }, range),
   ).toEqual([]);
-  const third = await submitDailyCount(
+  const third = {
+    ...nextInput,
+    actorId: admin.id,
+    date: "2026-12-17",
+    requestId: randomUUID(),
+  };
+  await submitDailyCount(db, admin, third, new Date("2026-12-17T13:00:00Z"));
+  await submitDailyCount(
     db,
     admin,
-    {
-      ...nextInput,
-      actorId: admin.id,
-      date: "2026-12-17",
-      requestId: randomUUID(),
-    },
-    new Date("2026-12-17T13:00:00Z"),
+    { ...third, phase: "closing", requestId: randomUUID() },
+    new Date("2026-12-17T23:00:00Z"),
   );
   const three = await getCountHistory(db, admin, {
     ...range,
-    dateTo: "2026-12-17",
+    dateTo: third.date,
   });
-  expect(three[0].id).toEqual(third?.summary.id);
   expect(historyRowsMatching(three, manager.id, "different", true)).toEqual([
-    history[0],
+    history[2],
   ]);
-  expect(historyRowsMatching(three, admin.id, "equal", true)).toEqual([
-    three[0],
-  ]);
-  expect(historyRowsMatching(three, manager.id, "equal", true)).toEqual([]);
+  expect(historyRowsMatching(three, admin.id, "equal", true)).toEqual(
+    three.slice(0, 2),
+  );
   expect(await db.select().from(schema.locationStockBalances)).toEqual(
     afterMovement,
   );
@@ -380,6 +435,18 @@ it("schedules weekly counts, uses earlier item reference and keeps tolerance pri
     },
     date,
   );
+  await submitDailyCount(
+    db,
+    manager,
+    {
+      actorId: manager.id,
+      requestId: randomUUID(),
+      date: "2026-12-18",
+      phase: "closing",
+      quantities: [{ itemId, quantity: "9" }],
+    },
+    new Date("2026-12-18T23:00:00Z"),
+  );
   const due = await getCountCatalog(db, manager, "2026-12-24");
   expect(due.items.find((item) => item.itemId === secondItem)).toMatchObject({
     frequency: "weekly",
@@ -440,3 +507,124 @@ it("schedules weekly counts, uses earlier item reference and keeps tolerance pri
     ),
   ).toEqual([itemId]);
 }, 30_000);
+
+it("converts net opened ice cream weight, multiple packages and deli pieces without guessing density or piece weight", () => {
+  const packs = [
+    { id: "case", name: "Caja", baseQuantity: "12000.000000" },
+    { id: "carton", name: "Cartón", baseQuantity: "1000.000000" },
+  ];
+  expect(
+    measuredQuantity(
+      { ...defaultCountMethod, baseUnit: "ml", presentations: packs },
+      { ...emptyDraft(), packs: { case: "2", carton: "7" }, loose: "350" },
+    ),
+  ).toBe("31350.000000");
+  const ice = {
+    ...defaultCountMethod,
+    method: "weight_volume" as const,
+    baseUnit: "ml",
+    gramsPerLiter: "600.000000",
+    tareGrams: "300.000000",
+    presentations: [
+      { id: "bucket", name: "Tacho", baseQuantity: "10000.000000" },
+    ],
+  };
+  expect(
+    measuredQuantity(ice, {
+      ...emptyDraft(),
+      packs: { bucket: "1" },
+      openContainers: "2",
+      grossKg: "3,3",
+    }),
+  ).toBe("14500.000000");
+  expect(() =>
+    measuredQuantity(ice, {
+      ...emptyDraft(),
+      openContainers: "2",
+      grossKg: "0,1",
+    }),
+  ).toThrow();
+  expect(
+    measuredQuantity(
+      { ...ice, gramsPerLiter: null, tareGrams: null },
+      { ...emptyDraft(), packs: { bucket: "1" }, loose: "4200" },
+    ),
+  ).toBe("14200.000000");
+  const deli = {
+    ...defaultCountMethod,
+    method: "deli" as const,
+    baseUnit: "g",
+    presentations: [],
+  };
+  expect(
+    measuredQuantity(deli, {
+      ...emptyDraft(),
+      pieces: "2",
+      sealedKg: "5,8",
+      openKg: "0,85",
+      slicedKg: "0,4",
+    }),
+  ).toBe("7050.000000");
+  expect(() =>
+    measuredQuantity(deli, {
+      ...emptyDraft(),
+      pieces: "2",
+      sealedKg: "0",
+      openKg: "0",
+      slicedKg: "0",
+    }),
+  ).toThrow();
+});
+
+it("recomputes and snapshots physical measurements server-side", async () => {
+  const { db, itemId } = fixture;
+  const now = new Date("2027-01-02T13:00:00Z");
+  await updateCountPolicies(
+    db,
+    admin,
+    [
+      {
+        itemId: secondItem,
+        frequency: "daily",
+        tolerance: "0",
+        method: "weight_volume",
+        gramsPerLiter: "600",
+        tareGrams: "300",
+      },
+    ],
+    now,
+  );
+  const workspace = await getDailyInventory(db, manager, now);
+  const water = workspace.items.find((item) => item.itemId === secondItem)!;
+  const draft = {
+    ...emptyDraft(),
+    packs: { [water.presentations[0].id]: "1" },
+    openContainers: "1",
+    grossKg: "0,9",
+  };
+  const input = {
+    actorId: manager.id,
+    requestId: randomUUID(),
+    date: workspace.today,
+    phase: "opening",
+    quantities: [
+      { itemId, quantity: "9" },
+      { itemId: secondItem, quantity: "3", measurement: draft },
+    ],
+  };
+  await expect(submitDailyCount(db, manager, input, now)).rejects.toMatchObject(
+    { code: "VALIDATION" },
+  );
+  input.quantities[1].quantity = "2";
+  const recorded = await submitDailyCount(db, manager, input, now);
+  expect(
+    recorded?.entries.find((row) => row.itemId === secondItem),
+  ).toMatchObject({
+    quantity: "2000.000000",
+    measurement: {
+      draft,
+      config: { gramsPerLiter: "600.000000", tareGrams: "300.000000" },
+    },
+  });
+  expect(await submitDailyCount(db, manager, input, now)).toEqual(recorded);
+});

@@ -39,6 +39,7 @@ import {
 import { CountPolicies } from "./count-policies";
 import type {
   CountDetail,
+  CountPhase,
   CountCatalog,
   CountHistoryRange,
   CountHistoryRow,
@@ -63,6 +64,8 @@ const formatAmount = (value: string | null, unit: string) =>
   value === null ? "—" : formatTransferAmount(value, unit);
 const formatDate = (date: string) => date.split("-").reverse().join("/");
 const endpoint = "/api/inventory/daily-controls";
+const phaseLabel = (phase: CountPhase) =>
+  phase === "opening" ? "Apertura" : "Cierre";
 
 function SavedCount({
   detail,
@@ -90,6 +93,7 @@ function SavedCount({
       <div className="rounded-[13px] border border-line bg-white p-4">
         <div className="font-bold text-emerald-700">Control registrado</div>
         <p className="mt-1 text-sm text-muted">
+          {phaseLabel(detail.summary.phase)} ·{" "}
           {formatDate(detail.summary.businessDate)} ·{" "}
           {new Intl.DateTimeFormat("es-AR", {
             timeZone,
@@ -100,12 +104,15 @@ function SavedCount({
       </div>
       {review && (
         <div className="rounded-[13px] border border-line bg-white p-4">
-          <h2 className="font-bold">Diferencias de inventario</h2>
+          <h2 className="font-bold">
+            Diferencias de inventario · {phaseLabel(detail.summary.phase)}
+          </h2>
           {review.previousDate && comparison ? (
             <>
               <p className="mt-2 text-sm text-muted">
-                Compara cada insumo con la fecha de su último conteo y los
-                movimientos registrados desde entonces.
+                {detail.summary.phase === "opening"
+                  ? "Compara con el último cierre registrado y los movimientos posteriores."
+                  : "Compara con la apertura de esta jornada y los movimientos posteriores."}
               </p>
               <div className="mt-4 flex flex-wrap gap-8">
                 <div>
@@ -156,8 +163,8 @@ function SavedCount({
             </>
           ) : (
             <p className="mt-2 text-sm text-muted">
-              Este es el primer conteo. Sirve como referencia para comparar el
-              próximo control.
+              No hay un control de referencia para esta etapa. El conteo
+              guardado sirve como referencia para la siguiente etapa.
             </p>
           )}
         </div>
@@ -208,6 +215,44 @@ function SavedCount({
                 <TableRow key={item.itemId}>
                   <TableCell className="whitespace-normal font-medium">
                     {item.name}
+                    {item.measurement && (
+                      <div className="space-y-0.5 text-xs font-normal text-muted">
+                        {item.measurement.config.method === "deli" ? (
+                          <div>
+                            {item.measurement.draft.pieces} piezas cerradas ·{" "}
+                            {item.measurement.draft.sealedKg} kg cerradas ·{" "}
+                            {item.measurement.draft.openKg} kg abiertas ·{" "}
+                            {item.measurement.draft.slicedKg} kg feteados
+                          </div>
+                        ) : (
+                          <>
+                            {item.measurement.presentations
+                              .filter((pack) =>
+                                item.measurement?.draft.packs[pack.id]?.trim(),
+                              )
+                              .map((pack) => (
+                                <div key={pack.id}>
+                                  {item.measurement!.draft.packs[pack.id]} ×{" "}
+                                  {pack.name}
+                                </div>
+                              ))}
+                            {item.measurement.draft.grossKg && (
+                              <div>
+                                {item.measurement.draft.openContainers} tachos
+                                abiertos · {item.measurement.draft.grossKg} kg
+                                bruto
+                              </div>
+                            )}
+                            {item.measurement.draft.loose && (
+                              <div>
+                                Suelto: {item.measurement.draft.loose}{" "}
+                                {item.baseUnit}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell>
                     {transferEntryUnit(item.baseUnit)?.symbol}
@@ -369,6 +414,14 @@ export function DailyInventoryManager({
   timeZone: string;
 }) {
   const [current, setCurrent] = useState(initial.current);
+  const [records, setRecords] = useState<CountDetail[]>(
+    [initial.opening, initial.current].filter(
+      (row): row is CountDetail => row !== null,
+    ),
+  );
+  const [phase, setPhase] = useState<CountPhase>(initial.phase);
+  const [controlDate, setControlDate] = useState(initial.today);
+  const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState<Record<string, QuantityDraft>>({});
   const [catalog, setCatalog] = useState<CountCatalog>({
     items: initial.items,
@@ -402,15 +455,23 @@ export function DailyInventoryManager({
             ? "history"
             : "today";
   const loadingHistory = historyResult.key !== rangeKey;
-  const saved =
-    current &&
-    current.summary.businessDate >= historyResult.range.dateFrom &&
-    current.summary.businessDate <= historyResult.range.dateTo
-      ? historyRow(current)
-      : null;
-  const historyList = saved
-    ? [saved, ...historyResult.rows.filter((row) => row.id !== saved.id)]
-    : historyResult.rows;
+  const saved = records
+    .filter(
+      (row) =>
+        row.summary.businessDate >= historyResult.range.dateFrom &&
+        row.summary.businessDate <= historyResult.range.dateTo,
+    )
+    .map(historyRow);
+  const historyList = [
+    ...saved,
+    ...historyResult.rows.filter(
+      (row) => !saved.some((record) => record.id === row.id),
+    ),
+  ].sort(
+    (a, b) =>
+      b.businessDate.localeCompare(a.businessDate) ||
+      a.phase.localeCompare(b.phase),
+  );
   const people = new Map(
     historyList.map((row) => [row.actorId, row.actorName]),
   );
@@ -493,10 +554,13 @@ export function DailyInventoryManager({
       .includes(search.trim().toLocaleLowerCase("es-AR")),
   );
   const branchHeaders = { "X-Kybo-Branch-Id": branchId };
-  async function readHistory(date: string) {
-    if (current?.summary.businessDate === date) {
+  async function readHistory(date: string, stage: CountPhase) {
+    const cached = records.find(
+      (row) => row.summary.businessDate === date && row.summary.phase === stage,
+    );
+    if (cached) {
       ++readSequence.current;
-      setHistory(current);
+      setHistory(cached);
       setHistoryError("");
       setReading(false);
       return;
@@ -506,7 +570,7 @@ export function DailyInventoryManager({
     setHistoryError("");
     try {
       const response = await fetch(
-        `${endpoint}?date=${encodeURIComponent(date)}`,
+        `${endpoint}?date=${encodeURIComponent(date)}&phase=${stage}`,
         { headers: branchHeaders, cache: "no-store" },
       );
       const data = await response.json();
@@ -523,6 +587,41 @@ export function DailyInventoryManager({
       if (sequence === readSequence.current) setReading(false);
     }
   }
+  async function startSession(date: string, stage: CountPhase) {
+    if (starting || saving) return;
+    if (
+      Object.keys(draft).length &&
+      !window.confirm(
+        "¿Cambiar de jornada? Se descartarán las cantidades sin guardar.",
+      )
+    )
+      return;
+    setStarting(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `${endpoint}?catalog=1&date=${date}&phase=${stage}`,
+        { headers: branchHeaders, cache: "no-store" },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setCatalog(data);
+      setCurrent(null);
+      setControlDate(date);
+      setPhase(stage);
+      setDraft({});
+      setSearch("");
+      requestId.current = null;
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "No pudimos preparar el control.",
+      );
+    } finally {
+      setStarting(false);
+    }
+  }
   async function save() {
     if (saving || entered !== catalog.items.length || !catalog.items.length)
       return;
@@ -534,12 +633,14 @@ export function DailyInventoryManager({
         method: "POST",
         headers: { ...branchHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({
-          date: initial.today,
+          date: controlDate,
+          phase,
           actorId,
           requestId: requestId.current,
           quantities: catalog.items.map((item) => ({
             itemId: item.itemId,
             quantity: totals.get(item.itemId)!,
+            measurement: draft[item.itemId]!,
           })),
         }),
       });
@@ -547,7 +648,12 @@ export function DailyInventoryManager({
       if (!response.ok || !data)
         throw new Error(data?.error ?? "No se pudo confirmar el guardado.");
       setCurrent(data);
+      setRecords((previous) => [
+        data,
+        ...previous.filter((row) => row.summary.id !== data.summary.id),
+      ]);
       setDraft({});
+      requestId.current = null;
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -578,8 +684,64 @@ export function DailyInventoryManager({
           )}
         </Tabs.List>
         <Tabs.Content value="today" className="space-y-4 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold">
+              {phaseLabel(phase)} · {formatDate(controlDate)}
+            </h2>
+            {current?.summary.phase === "opening" && (
+              <Button
+                variant="outline"
+                disabled={starting}
+                onClick={() => void startSession(controlDate, "closing")}
+              >
+                Comenzar cierre
+              </Button>
+            )}
+            {initial.previousClosingDate &&
+              controlDate === initial.today &&
+              !records.some(
+                (row) =>
+                  row.summary.businessDate === initial.today &&
+                  row.summary.phase === "opening",
+              ) &&
+              !records.some(
+                (row) =>
+                  row.summary.businessDate === initial.previousClosingDate &&
+                  row.summary.phase === "closing",
+              ) && (
+                <Button
+                  variant="outline"
+                  disabled={starting || saving}
+                  onClick={() =>
+                    void startSession(initial.previousClosingDate!, "closing")
+                  }
+                >
+                  Cerrar jornada anterior
+                </Button>
+              )}
+            {controlDate !== initial.today && (
+              <Button
+                variant="outline"
+                disabled={starting || saving}
+                onClick={() => void startSession(initial.today, "opening")}
+              >
+                Ir a apertura de hoy
+              </Button>
+            )}
+          </div>
           {current ? (
-            <SavedCount detail={current} timeZone={timeZone} />
+            <>
+              {error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {error}
+                </p>
+              )}
+              <SavedCount
+                key={current.summary.id}
+                detail={current}
+                timeZone={timeZone}
+              />
+            </>
           ) : (
             <form
               onSubmit={(event) => {
@@ -594,9 +756,11 @@ export function DailyInventoryManager({
                     {entered} de {catalog.items.length} insumos contados
                   </div>
                   <p className="mt-1 text-sm text-muted">
-                    Contá los envases cerrados y medí el contenido suelto,
-                    incluido el depósito. Ingresá 0 si no queda nada. Idealmente
-                    antes de las 12:00.
+                    {phase === "opening"
+                      ? "Realizá el conteo antes de comenzar las ventas."
+                      : "Realizá el conteo después de finalizar las ventas."}{" "}
+                    El stock esperado es solo una referencia. Contá el stock
+                    físico e ingresá 0 si no queda nada.
                   </p>
                 </div>
                 <Input
@@ -612,6 +776,7 @@ export function DailyInventoryManager({
                   <TableHeader>
                     <TableRow>
                       <TableHead>Insumo</TableHead>
+                      <TableHead>Stock esperado</TableHead>
                       <TableHead>Envases cerrados</TableHead>
                       <TableHead>Suelto / abierto</TableHead>
                       <TableHead className="text-right">Total</TableHead>
@@ -622,8 +787,8 @@ export function DailyInventoryManager({
                       <CountFields
                         key={item.itemId}
                         item={item}
-                        draft={draft[item.itemId] ?? emptyQuantity(item)}
-                        disabled={saving}
+                        draft={draft[item.itemId] ?? emptyQuantity()}
+                        disabled={saving || starting}
                         onChange={(value) => {
                           setDraft((previous) => ({
                             ...previous,
@@ -662,6 +827,7 @@ export function DailyInventoryManager({
                   size="lg"
                   disabled={
                     saving ||
+                    starting ||
                     entered !== catalog.items.length ||
                     !catalog.items.length
                   }
@@ -677,7 +843,14 @@ export function DailyInventoryManager({
             <CountPolicies
               policies={catalog.policies}
               branchId={branchId}
-              onSaved={setCatalog}
+              onSaved={(next) => {
+                if (controlDate === initial.today) setCatalog(next);
+                else
+                  setCatalog((previous) => ({
+                    ...previous,
+                    policies: next.policies,
+                  }));
+              }}
             />
           </Tabs.Content>
         )}
@@ -758,7 +931,7 @@ export function DailyInventoryManager({
             timeZone={timeZone}
             selectedId={history?.summary.id}
             reading={reading}
-            onSelect={(date) => void readHistory(date)}
+            onSelect={(date, stage) => void readHistory(date, stage)}
           />
           {historyError && (
             <p role="alert" className="text-sm text-red-700">

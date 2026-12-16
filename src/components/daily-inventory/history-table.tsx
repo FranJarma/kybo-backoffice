@@ -8,7 +8,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { money } from "@/lib/number-format";
-import type { CountHistoryRow } from "@/modules/daily-inventory/types";
+import type {
+  CountHistoryRow,
+  CountPhase,
+} from "@/modules/daily-inventory/types";
 
 const formatDate = (date: string) => date.split("-").reverse().join("/");
 
@@ -25,7 +28,7 @@ export function CountHistoryTable({
   timeZone: string;
   selectedId?: string;
   reading: boolean;
-  onSelect: (date: string) => void;
+  onSelect: (date: string, phase: CountPhase) => void;
 }) {
   const time = new Intl.DateTimeFormat("es-AR", {
     timeZone,
@@ -37,6 +40,7 @@ export function CountHistoryTable({
         <TableHeader>
           <TableRow>
             <TableHead>Fecha</TableHead>
+            <TableHead>Control</TableHead>
             <TableHead>Hora</TableHead>
             <TableHead>Registrado por</TableHead>
             {canReview && (
@@ -85,6 +89,9 @@ export function CountHistoryTable({
               >
                 <TableCell className="font-medium tabular-nums">
                   {formatDate(row.businessDate)}
+                </TableCell>
+                <TableCell>
+                  {row.phase === "opening" ? "Apertura" : "Cierre"}
                 </TableCell>
                 <TableCell className="tabular-nums">
                   {time.format(new Date(row.submittedAt))}
@@ -140,8 +147,8 @@ export function CountHistoryTable({
                     variant="outline"
                     size="sm"
                     disabled={reading}
-                    onClick={() => onSelect(row.businessDate)}
-                    aria-label={`Ver detalle del ${formatDate(row.businessDate)}`}
+                    onClick={() => onSelect(row.businessDate, row.phase)}
+                    aria-label={`Ver ${row.phase === "opening" ? "apertura" : "cierre"} del ${formatDate(row.businessDate)}`}
                   >
                     Ver detalle
                   </Button>

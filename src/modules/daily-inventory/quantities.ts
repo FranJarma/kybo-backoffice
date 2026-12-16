@@ -26,3 +26,136 @@ export function countTotal(
     baseUnit,
   );
 }
+
+import { roundedDivision, SCALE } from "@/modules/inventory/decimal";
+import type {
+  CountCatalogItem,
+  CountMethodConfig,
+  CountPresentation,
+  QuantityDraft,
+} from "./types";
+import { z } from "zod";
+
+const amount = z.string().max(32);
+export const draftSchema = z
+  .object({
+    loose: amount,
+    packs: z.record(z.string(), amount),
+    pieces: amount,
+    sealedKg: amount,
+    openKg: amount,
+    slicedKg: amount,
+    openContainers: amount,
+    grossKg: amount,
+  })
+  .strict();
+export const defaultCountMethod: CountMethodConfig = {
+  method: "standard",
+  gramsPerLiter: null,
+  tareGrams: null,
+  extraPackQuantity: null,
+};
+export function emptyDraft(): QuantityDraft {
+  return {
+    loose: "",
+    packs: {},
+    pieces: "",
+    sealedKg: "",
+    openKg: "",
+    slicedKg: "",
+    openContainers: "",
+    grossKg: "",
+  };
+}
+function whole(value: string) {
+  if (!/^\d{1,12}$/.test(value.trim()))
+    throw new AppError(
+      "VALIDATION",
+      "Ingresá una cantidad entera de envases o piezas.",
+      400,
+    );
+  return BigInt(value.trim());
+}
+export function countPresentations(
+  packs: CountPresentation[],
+  config: CountMethodConfig,
+) {
+  if (
+    !config.extraPackQuantity ||
+    packs.some((pack) => pack.baseQuantity === config.extraPackQuantity)
+  )
+    return packs;
+  return [
+    ...packs,
+    {
+      id: "extra",
+      name: "Envase adicional",
+      baseQuantity: config.extraPackQuantity,
+    },
+  ];
+}
+export function measuredQuantity(
+  item: Pick<
+    CountCatalogItem,
+    "baseUnit" | "method" | "gramsPerLiter" | "tareGrams" | "presentations"
+  >,
+  draft: QuantityDraft,
+) {
+  if (item.method === "deli") {
+    const pieces = whole(draft.pieces);
+    const sealed = integer(parseCountQuantity(draft.sealedKg, "g"));
+    const opened = integer(parseCountQuantity(draft.openKg, "g"));
+    const sliced = integer(parseCountQuantity(draft.slicedKg, "g"));
+    if ((pieces === 0n) !== (sealed === 0n))
+      throw new AppError(
+        "VALIDATION",
+        "El peso de las piezas cerradas debe coincidir con la cantidad de piezas.",
+        400,
+      );
+    return safeQuantity(sealed + opened + sliced);
+  }
+  let total = 0n;
+  let entered = false;
+  for (const [id, value] of Object.entries(draft.packs)) {
+    if (!value.trim()) continue;
+    const pack = item.presentations.find((p) => p.id === id);
+    if (!pack)
+      throw new AppError(
+        "VALIDATION",
+        "La presentación de conteo cambió.",
+        400,
+      );
+    total += whole(value) * integer(pack.baseQuantity);
+    entered = true;
+  }
+  if (
+    item.method === "weight_volume" &&
+    item.gramsPerLiter &&
+    item.tareGrams !== null
+  ) {
+    const containers = whole(draft.openContainers);
+    const gross = integer(parseCountQuantity(draft.grossKg, "g"));
+    const net = gross - containers * integer(item.tareGrams);
+    if (net < 0n || (containers === 0n && gross !== 0n))
+      throw new AppError(
+        "VALIDATION",
+        "Revisá el peso y la cantidad de tachos abiertos.",
+        400,
+      );
+    total += roundedDivision(net * 1000n * SCALE, integer(item.gramsPerLiter));
+    entered = true;
+  } else if (draft.loose.trim()) {
+    const loose = integer(decimal(draft.loose, 6)!);
+    if (item.baseUnit === "unit" && loose % SCALE !== 0n)
+      throw new AppError("VALIDATION", "Ingresá unidades enteras.", 400);
+    total += loose;
+    entered = true;
+  }
+  if (!entered)
+    throw new AppError(
+      "VALIDATION",
+      "Ingresá el stock físico, incluso si es cero.",
+      400,
+    );
+  return safeQuantity(total);
+}

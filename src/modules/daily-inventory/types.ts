@@ -1,26 +1,57 @@
 export type CountItem = { itemId: string; name: string; baseUnit: string };
+export type CountPhase = "opening" | "closing";
 export type CountFrequency = "daily" | "weekly" | "excluded";
 export type CountPresentation = {
   id: string;
   name: string;
   baseQuantity: string;
 };
-export type CountCatalogItem = CountItem & {
-  frequency: CountFrequency;
+export type CountMethod = "standard" | "deli" | "weight_volume";
+export type CountMethodConfig = {
+  method: CountMethod;
+  gramsPerLiter: string | null;
+  tareGrams: string | null;
+  extraPackQuantity: string | null;
+};
+export type QuantityDraft = {
+  loose: string;
+  packs: Record<string, string>;
+  pieces: string;
+  sealedKg: string;
+  openKg: string;
+  slicedKg: string;
+  openContainers: string;
+  grossKg: string;
+};
+export type CountMeasurement = {
+  draft: QuantityDraft;
+  config: CountMethodConfig;
   presentations: CountPresentation[];
 };
-export type CountPolicy = CountItem & {
-  frequency: CountFrequency;
-  tolerance: string;
-};
+export type CountCatalogItem = CountItem &
+  CountMethodConfig & {
+    frequency: CountFrequency;
+    presentations: CountPresentation[];
+    expectedQuantity: string | null;
+    referenceDate: string | null;
+  };
+export type CountPolicy = CountItem &
+  CountMethodConfig & {
+    frequency: CountFrequency;
+    tolerance: string;
+  };
 export type CountCatalog = {
   items: CountCatalogItem[];
   policies: CountPolicy[] | null;
 };
-export type CountEntry = CountItem & { quantity: string };
+export type CountEntry = CountItem & {
+  quantity: string;
+  measurement: CountMeasurement | null;
+};
 export type CountSummary = {
   id: string;
   businessDate: string;
+  phase: CountPhase;
   actorId: string;
   actorName: string;
   submittedAt: string;
@@ -61,4 +92,7 @@ export type CountWorkspace = CountCatalog & {
   historyRange: CountHistoryRange;
   canReview: boolean;
   current: CountDetail | null;
+  opening: CountDetail | null;
+  phase: CountPhase;
+  previousClosingDate: string | null;
 };

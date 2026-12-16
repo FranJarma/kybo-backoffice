@@ -1,36 +1,26 @@
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
   formatTransferAmount,
   transferEntryUnit,
 } from "@/modules/transfers/quantities";
-import { countTotal } from "@/modules/daily-inventory/quantities";
-import type { CountCatalogItem } from "@/modules/daily-inventory/types";
+import {
+  emptyDraft,
+  measuredQuantity,
+} from "@/modules/daily-inventory/quantities";
+import type {
+  CountCatalogItem,
+  QuantityDraft,
+} from "@/modules/daily-inventory/types";
+export type { QuantityDraft } from "@/modules/daily-inventory/types";
 
-export type QuantityDraft = {
-  loose: string;
-  packages: string;
-  presentationId: string;
-};
-export function emptyQuantity(item: CountCatalogItem): QuantityDraft {
-  return {
-    loose: "",
-    packages: "",
-    presentationId:
-      item.presentations.length === 1 ? item.presentations[0].id : "",
-  };
+export function emptyQuantity(): QuantityDraft {
+  return emptyDraft();
 }
 export function totalAmount(item: CountCatalogItem, draft?: QuantityDraft) {
   if (!draft) return null;
   try {
-    return countTotal(
-      draft.loose,
-      draft.packages,
-      item.presentations.find((pack) => pack.id === draft.presentationId)
-        ?.baseQuantity,
-      item.baseUnit,
-    );
+    return formatTransferAmount(measuredQuantity(item, draft), item.baseUnit);
   } catch {
     return null;
   }
@@ -46,9 +36,41 @@ export function CountFields({
   disabled: boolean;
   onChange: (draft: QuantityDraft) => void;
 }) {
-  const pack = item.presentations.find((p) => p.id === draft.presentationId);
   const unit = transferEntryUnit(item.baseUnit)?.symbol;
   const total = totalAmount(item, draft);
+  const deli = item.method === "deli";
+  const weight =
+    item.method === "weight_volume" &&
+    item.gramsPerLiter !== null &&
+    item.tareGrams !== null;
+  function field(
+    label: string,
+    key: Exclude<keyof QuantityDraft, "packs">,
+    suffix: string,
+    numeric = false,
+  ) {
+    return (
+      <label key={key} className="block space-y-1 text-sm text-muted">
+        {label}
+        <div className="flex items-center gap-1">
+          <Input
+            inputMode={numeric ? "numeric" : "decimal"}
+            autoComplete="off"
+            disabled={disabled}
+            className="h-11 text-right text-brand tabular-nums"
+            aria-label={`${label} de ${item.name}`}
+            placeholder="—"
+            maxLength={32}
+            value={draft[key]}
+            onChange={(event) =>
+              onChange({ ...draft, [key]: event.target.value })
+            }
+          />
+          <span className="shrink-0 text-xs">{suffix}</span>
+        </div>
+      </label>
+    );
+  }
   return (
     <TableRow>
       <TableCell className="whitespace-normal font-medium">
@@ -57,77 +79,83 @@ export function CountFields({
           <div className="text-xs font-normal text-muted">Semanal</div>
         )}
       </TableCell>
+      <TableCell className="text-muted tabular-nums">
+        {item.expectedQuantity === null
+          ? "Sin referencia"
+          : `${formatTransferAmount(item.expectedQuantity, item.baseUnit)} ${unit}`}
+        {item.referenceDate && (
+          <div className="text-xs">
+            {item.referenceDate.split("-").reverse().join("/")}
+          </div>
+        )}
+      </TableCell>
       <TableCell className="min-w-44">
-        {item.presentations.length ? (
-          <div className="flex flex-col gap-1">
-            <Select
-              disabled={disabled}
-              aria-label={`Presentación de ${item.name}`}
-              className="h-11 w-full rounded-[9px] border border-line bg-white px-2 text-sm"
-              value={draft.presentationId}
-              onChange={(event) =>
-                onChange({
-                  ...draft,
-                  presentationId: event.target.value,
-                  packages: "",
-                })
-              }
-            >
-              <option value="">Sin envases</option>
-              {item.presentations.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ·{" "}
-                  {formatTransferAmount(p.baseQuantity, item.baseUnit)} {unit}
-                </option>
-              ))}
-            </Select>
-            {pack && (
-              <Input
-                inputMode="numeric"
-                autoComplete="off"
-                disabled={disabled}
-                className="h-11 text-right tabular-nums"
-                aria-label={`Envases cerrados de ${item.name}`}
-                placeholder="0"
-                value={draft.packages}
-                onChange={(event) =>
-                  onChange({ ...draft, packages: event.target.value })
-                }
-              />
-            )}
+        {deli ? (
+          <div className="space-y-2">
+            {field("Piezas cerradas", "pieces", "unid.", true)}
+            {field("Peso neto de piezas cerradas", "sealedKg", "kg")}
+          </div>
+        ) : item.presentations.length ? (
+          <div className="space-y-2">
+            {item.presentations.map((pack) => (
+              <label
+                key={pack.id}
+                className="block space-y-1 text-sm text-muted"
+              >
+                {pack.name} ·{" "}
+                {formatTransferAmount(pack.baseQuantity, item.baseUnit)} {unit}
+                <Input
+                  inputMode="numeric"
+                  autoComplete="off"
+                  disabled={disabled}
+                  className="h-11 text-right text-brand tabular-nums"
+                  aria-label={`Envases cerrados de ${item.name} — ${pack.name}`}
+                  placeholder="—"
+                  maxLength={12}
+                  value={draft.packs[pack.id] ?? ""}
+                  onChange={(event) =>
+                    onChange({
+                      ...draft,
+                      packs: { ...draft.packs, [pack.id]: event.target.value },
+                    })
+                  }
+                />
+              </label>
+            ))}
           </div>
         ) : (
           <span className="text-muted">—</span>
         )}
       </TableCell>
-      <TableCell className="min-w-28">
-        <div className="flex items-center gap-1">
-          <Input
-            inputMode="decimal"
-            autoComplete="off"
-            className="h-12 text-right tabular-nums"
-            aria-label={`Cantidad de ${item.name}`}
-            placeholder="—"
-            maxLength={32}
-            disabled={disabled}
-            value={draft.loose}
-            onChange={(event) =>
-              onChange({ ...draft, loose: event.target.value })
-            }
-          />
-          <span className="text-xs text-muted">
-            {item.baseUnit === "unit" ? "unid." : item.baseUnit}
-          </span>
-        </div>
+      <TableCell className="min-w-36">
+        {deli ? (
+          <div className="space-y-2">
+            {field("Piezas abiertas (neto)", "openKg", "kg")}
+            {field("Feteado (neto)", "slicedKg", "kg")}
+          </div>
+        ) : weight ? (
+          <div className="space-y-2">
+            {field("Tachos abiertos", "openContainers", "unid.", true)}
+            {field("Peso bruto total", "grossKg", "kg")}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {field(
+              "Cantidad",
+              "loose",
+              item.baseUnit === "unit" ? "unid." : item.baseUnit,
+              item.baseUnit === "unit",
+            )}
+            {item.method === "weight_volume" && (
+              <p className="text-xs text-muted">
+                Medí en ml hasta calibrar el peso del tacho.
+              </p>
+            )}
+          </div>
+        )}
       </TableCell>
       <TableCell className="text-right font-semibold tabular-nums">
-        {total !== null ? (
-          `${total} ${unit}`
-        ) : draft.loose.trim() || draft.packages.trim() ? (
-          <span className="text-xs text-red-700">Revisar</span>
-        ) : (
-          "—"
-        )}
+        {total !== null ? `${total} ${unit}` : "—"}
       </TableCell>
     </TableRow>
   );

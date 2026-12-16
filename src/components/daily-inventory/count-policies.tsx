@@ -18,10 +18,19 @@ import {
 import type {
   CountCatalog,
   CountFrequency,
+  CountMethod,
   CountPolicy,
 } from "@/modules/daily-inventory/types";
 
-type Change = { itemId: string; frequency: CountFrequency; tolerance: string };
+type Change = {
+  itemId: string;
+  frequency: CountFrequency;
+  tolerance: string;
+  method: CountMethod;
+  gramsPerLiter: string;
+  tareGrams: string;
+  extraPackQuantity: string;
+};
 export function CountPolicies({
   policies,
   branchId,
@@ -42,6 +51,19 @@ export function CountPolicies({
         itemId: item.itemId,
         frequency: item.frequency,
         tolerance: formatTransferAmount(item.tolerance, item.baseUnit),
+        method: item.method,
+        gramsPerLiter:
+          item.gramsPerLiter === null
+            ? ""
+            : formatTransferAmount(item.gramsPerLiter, "unit"),
+        tareGrams:
+          item.tareGrams === null
+            ? ""
+            : formatTransferAmount(item.tareGrams, "unit"),
+        extraPackQuantity:
+          item.extraPackQuantity === null
+            ? ""
+            : formatTransferAmount(item.extraPackQuantity, item.baseUnit),
       }
     );
   }
@@ -92,11 +114,14 @@ export function CountPolicies({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-bold">Frecuencia y tolerancia</h2>
+          <h2 className="font-bold">
+            Métodos de conteo, frecuencia y tolerancia
+          </h2>
           <p className="text-sm text-muted">
-            Semanal: cada siete días desde el último conteo. Tolerancia 0:
-            cualquier diferencia genera una alerta. Los controles ya registrados
-            no cambian.
+            Semanal: cada siete días desde el último conteo. Para medir helado
+            por peso, calibrá los gramos netos por litro y la tara del tacho
+            vacío. Tolerancia 0: cualquier diferencia genera una alerta. Los
+            controles ya registrados no cambian.
           </p>
         </div>
         <Input
@@ -113,6 +138,8 @@ export function CountPolicies({
             <TableRow>
               <TableHead>Insumo</TableHead>
               <TableHead>Frecuencia</TableHead>
+              <TableHead>Método de conteo</TableHead>
+              <TableHead>Envase adicional (opcional)</TableHead>
               <TableHead>Tolerancia</TableHead>
             </TableRow>
           </TableHeader>
@@ -145,6 +172,82 @@ export function CountPolicies({
                       <option value="weekly">Semanal</option>
                       <option value="excluded">Excluir</option>
                     </Select>
+                  </TableCell>
+                  <TableCell className="min-w-52 space-y-2">
+                    <Select
+                      className="h-11 w-full rounded-[9px] border border-line bg-white px-3"
+                      aria-label={`Método de ${item.name}`}
+                      value={value(item).method}
+                      disabled={saving}
+                      optionOrder="preserve"
+                      onChange={(event) =>
+                        change(item, {
+                          method: event.target.value as CountMethod,
+                        })
+                      }
+                    >
+                      <option value="standard">
+                        Envases y cantidad suelta
+                      </option>
+                      {item.baseUnit === "g" && (
+                        <option value="deli">Piezas y feteado</option>
+                      )}
+                      {item.baseUnit === "ml" && (
+                        <option value="weight_volume">Envases y pesaje</option>
+                      )}
+                    </Select>
+                    {value(item).method === "weight_volume" && (
+                      <div className="space-y-2">
+                        <label className="block text-xs text-muted">
+                          Peso neto por litro (g)
+                          <Input
+                            className="mt-1 h-11"
+                            inputMode="decimal"
+                            value={value(item).gramsPerLiter}
+                            disabled={saving}
+                            onChange={(event) =>
+                              change(item, {
+                                gramsPerLiter: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="block text-xs text-muted">
+                          Tara del tacho vacío (g)
+                          <Input
+                            className="mt-1 h-11"
+                            inputMode="decimal"
+                            value={value(item).tareGrams}
+                            disabled={saving}
+                            onChange={(event) =>
+                              change(item, { tareGrams: event.target.value })
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {value(item).method !== "deli" && (
+                      <div className="flex items-center gap-2">
+                        <Input
+                          className="h-11 w-28 text-right"
+                          inputMode="decimal"
+                          aria-label={`Envase adicional de ${item.name}`}
+                          value={value(item).extraPackQuantity}
+                          placeholder="—"
+                          disabled={saving}
+                          onChange={(event) =>
+                            change(item, {
+                              extraPackQuantity: event.target.value,
+                            })
+                          }
+                        />
+                        <span className="text-sm text-muted">
+                          {transferEntryUnit(item.baseUnit)?.symbol}
+                        </span>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">

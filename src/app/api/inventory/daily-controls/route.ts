@@ -10,6 +10,7 @@ import {
 import {
   getCountHistory,
   getDailyCount,
+  getSessionCatalog,
   submitDailyCount,
   updateCountPolicies,
 } from "@/modules/daily-inventory/service";
@@ -30,7 +31,15 @@ export async function GET(request: Request) {
         ),
       );
     const date = z.iso.date().parse(params.get("date"));
-    return privateJson(await getDailyCount(await getDb(), actor, date));
+    const phase = z
+      .enum(["opening", "closing"])
+      .default("opening")
+      .parse(params.get("phase") ?? undefined);
+    return privateJson(
+      params.get("catalog") === "1"
+        ? await getSessionCatalog(await getDb(), actor, date, phase)
+        : await getDailyCount(await getDb(), actor, date, phase),
+    );
   } catch (error) {
     return errorResponse(error);
   }

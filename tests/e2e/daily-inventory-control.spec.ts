@@ -42,6 +42,7 @@ test("tablet count retains edits, retries a failed save and does not display pri
         summary: {
           id: body.requestId,
           businessDate: body.date,
+          phase: body.phase,
           actorId: body.actorId,
           actorName: "Encargada",
           submittedAt: "2026-12-15T16:00:00Z",
@@ -52,12 +53,14 @@ test("tablet count retains edits, retries a failed save and does not display pri
             name: "Vasos",
             baseUnit: "unit",
             quantity: "0.000000",
+            measurement: null,
           },
           {
             itemId: "milk",
             name: "Leche",
             baseUnit: "ml",
             quantity: "2500.000000",
+            measurement: null,
           },
         ],
         review: null,
