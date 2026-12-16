@@ -34,6 +34,7 @@ export type CountCatalogItem = CountItem &
     presentations: CountPresentation[];
     expectedQuantity?: string | null;
     referenceDate?: string | null;
+    expectedByLocation?: Record<string, string | null>;
   };
 export type CountSeverity = "normal" | "warning" | "critical" | "uncompared";
 export type CountThresholds = {
@@ -60,13 +61,39 @@ export type CountPolicy = CountItem &
     tolerance: string;
     thresholds: CountThresholds;
   };
+export type CountLocation = { id: string; name: string };
+export type CountLocationEntry = {
+  locationId: string;
+  locationName: string;
+  quantity: string;
+  measurement: CountMeasurement | null;
+  movementTotals: Record<string, string>;
+};
+export type CountLocationDifference = {
+  locationId: string;
+  expectedQuantity: string | null;
+  difference: string | null;
+};
+export type CountReplenishment = {
+  itemId: string;
+  itemName: string;
+  baseUnit: string;
+  locationName: string;
+  kind: "transfer" | "production" | "purchase";
+  quantity: string;
+  sources: string[];
+  remainingQuantity: string;
+  reviewSource?: boolean;
+};
 export type CountCatalog = {
+  locations: CountLocation[];
   items: CountCatalogItem[];
   policies: CountPolicy[] | null;
 };
 export type CountEntry = CountItem & {
   quantity: string;
   measurement: CountMeasurement | null;
+  locationCounts?: CountLocationEntry[] | null;
 };
 export type CountSummary = {
   id: string;
@@ -89,11 +116,14 @@ export type CountComparison = {
   difference: string | null;
   estimatedLoss: string | null;
   movements: Record<string, string>;
+  locationDifferences?: CountLocationDifference[];
+  possibleTransfer?: boolean;
 };
 export type CountDetail = {
   summary: CountSummary;
   result: CountResult | null;
   entries: CountEntry[];
+  replenishment?: CountReplenishment[] | null;
   review: { previousDate: string | null; rows: CountComparison[] } | null;
 };
 export type CountHistoryComparison = {
@@ -105,6 +135,7 @@ export type CountHistoryComparison = {
   estimatedLoss: string;
   missingCostCount: number;
   outsideToleranceCount: number;
+  possibleTransferCount?: number;
 };
 export type CountHistoryRow = CountSummary & {
   comparison: CountHistoryComparison | null;
@@ -121,3 +152,12 @@ export type CountWorkspace = CountCatalog & {
   phase: CountPhase;
   previousClosingDate: string | null;
 };
+
+export function canConsolidateWorkLocations(rows: { name: string }[]) {
+  return (
+    rows.length === 3 &&
+    ["Barra", "Cocina", "Depósito principal"].every((name) =>
+      rows.some((row) => row.name === name),
+    )
+  );
+}

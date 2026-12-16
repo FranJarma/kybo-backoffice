@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { consolidateWorkLocations } from "@/modules/branches/consolidate-work-locations";
 import { historyRangeSchema } from "@/modules/daily-inventory/history-filters";
 import { getDb } from "@/db/client";
 import { operationalActor } from "@/modules/branches/http";
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
       await submitDailyCount(
         await getDb(),
         actor,
-        await requestInput(request, 120000),
+        await requestInput(request, 600000),
       ),
     );
   } catch (error) {
@@ -62,6 +63,14 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const actor = await operationalActor(request);
+    if (new URL(request.url).searchParams.get("consolidate") === "1")
+      return privateJson(
+        await consolidateWorkLocations(
+          await getDb(),
+          actor,
+          await requestInput(request),
+        ),
+      );
     return privateJson(
       await updateCountPolicies(
         await getDb(),

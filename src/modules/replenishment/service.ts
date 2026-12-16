@@ -187,6 +187,8 @@ export async function readReplenishmentSnapshot(
   tx: Tx,
   ctx: OperationalContext,
   now: Date,
+  physical?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  transferSourceLocationId?: string,
 ): Promise<ReplenishmentSnapshot> {
   // Explicit projections never expose item costs to staff. All stock reads share one snapshot.
   const policies = await tx
@@ -324,6 +326,8 @@ export async function readReplenishmentSnapshot(
         startedAt: order.startedAt?.toISOString() ?? null,
       })),
       today: businessDate(now, ctx.timeZone),
+      physical,
+      transferSourceLocationId,
     }),
   };
 }

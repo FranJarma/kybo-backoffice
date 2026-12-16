@@ -71,6 +71,16 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await expect(
     page.getByRole("textbox", { name: "Cantidad de Vasos" }),
   ).toHaveValue("0");
+  await expect(
+    page.getByRole("button", { name: "Guardar control" }),
+  ).toBeDisabled();
+  await page.getByRole("tab", { name: /Estación de Trabajo/ }).click();
+  await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("5");
+  await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("1000");
+  await page.getByRole("tab", { name: /Depósito/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Cantidad de Vasos" }),
+  ).toHaveValue("0");
   expect(calls).toBe(0);
   await page.getByRole("button", { name: "Guardar control" }).click();
   await expect(page.getByRole("alert")).toContainText("No pudimos guardar");

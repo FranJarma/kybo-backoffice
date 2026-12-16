@@ -7,6 +7,10 @@ createRoot(document.getElementById("root")!).render(
     <DailyInventoryManager
       initial={{
         today: "2026-12-15",
+        locations: [
+          { id: "depot", name: "Depósito" },
+          { id: "work", name: "Estación de Trabajo" },
+        ],
         items: [
           {
             itemId: "cups",

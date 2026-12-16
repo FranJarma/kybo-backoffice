@@ -42,13 +42,16 @@ export function historyRowsMatching(
     if (!canReview) return true;
     const c = row.comparison;
     if (status === "different")
-      return !!c && c.missingCount + c.excessCount > 0;
+      return (
+        !!c &&
+        c.missingCount + c.excessCount + (c.possibleTransferCount ?? 0) > 0
+      );
     if (status === "equal")
       return (
         !!c &&
         c.comparedCount > 0 &&
         c.uncomparedCount === 0 &&
-        c.missingCount + c.excessCount === 0
+        c.missingCount + c.excessCount + (c.possibleTransferCount ?? 0) === 0
       );
     return true;
   });

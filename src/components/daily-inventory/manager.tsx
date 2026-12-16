@@ -21,6 +21,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { money } from "@/lib/number-format";
+import Link from "next/link";
+import { integer, safeQuantity } from "@/modules/inventory/decimal";
+import { measuredQuantity } from "@/modules/daily-inventory/quantities";
 import {
   formatTransferAmount,
   transferEntryUnit,
@@ -31,13 +34,9 @@ import {
 } from "@/modules/daily-inventory/comparison";
 import { ResultSummary, SeverityBadge } from "./result";
 import { CountHistoryTable } from "./history-table";
-import {
-  CountFields,
-  emptyQuantity,
-  totalAmount,
-  type QuantityDraft,
-} from "./count-fields";
+import { CountFields, emptyQuantity, type QuantityDraft } from "./count-fields";
 import { CountPolicies } from "./count-policies";
+import { canConsolidateWorkLocations } from "@/modules/daily-inventory/types";
 import type {
   CountDetail,
   CountPhase,
@@ -178,6 +177,71 @@ function SavedCount({
           )}
         </div>
       )}
+      {detail.replenishment && detail.replenishment.length > 0 && (
+        <section className="space-y-3 rounded-[13px] border border-line bg-white p-4">
+          <h2 className="font-bold">Reposición al registrar el control</h2>
+          <p className="text-sm text-muted">
+            Sugerencias basadas en el conteo físico y las reglas de reposición.
+            Los traslados se registran por separado; revisá la disponibilidad
+            antes de ejecutarlos.
+          </p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Insumo</TableHead>
+                <TableHead>Destino</TableHead>
+                <TableHead>Acción</TableHead>
+                <TableHead className="text-right">Cantidad</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {detail.replenishment.map((row) => (
+                <TableRow key={row.itemId + ":" + row.locationName}>
+                  <TableCell className="whitespace-normal font-medium">
+                    {row.itemName}
+                  </TableCell>
+                  <TableCell>{row.locationName}</TableCell>
+                  <TableCell className="whitespace-normal">
+                    {row.kind === "transfer"
+                      ? "Trasladar desde " + row.sources.join(", ")
+                      : row.reviewSource
+                        ? "Revisar stock del depósito"
+                        : row.kind === "production"
+                          ? "Producir"
+                          : "Comprar"}
+                    {row.reviewSource && (
+                      <div className="text-xs font-semibold text-amber-800">
+                        Revisá la diferencia de stock del depósito antes de
+                        comprar o completar el traslado.
+                      </div>
+                    )}
+                    {Number(row.remainingQuantity) > 0 && (
+                      <div className="text-xs text-muted">
+                        Faltaría abastecer{" "}
+                        {formatTransferAmount(
+                          row.remainingQuantity,
+                          row.baseUnit,
+                        )}{" "}
+                        {transferEntryUnit(row.baseUnit)?.symbol}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {formatTransferAmount(row.quantity, row.baseUnit)}{" "}
+                    {transferEntryUnit(row.baseUnit)?.symbol}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Link
+            className="inline-block text-sm font-semibold text-blue underline"
+            href="/inventory/replenishment"
+          >
+            Ir a reposición y traslados
+          </Link>
+        </section>
+      )}
       {review && differentItems.size > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium">
@@ -226,6 +290,41 @@ function SavedCount({
                   <TableRow key={item.itemId}>
                     <TableCell className="whitespace-normal font-medium">
                       {item.name}
+                      {item.locationCounts?.map((location) => {
+                        const difference = row?.locationDifferences?.find(
+                          (entry) => entry.locationId === location.locationId,
+                        );
+                        return (
+                          <div
+                            key={location.locationId}
+                            className="text-sm font-normal text-muted"
+                          >
+                            {location.locationName}:{" "}
+                            {formatTransferAmount(
+                              location.quantity,
+                              item.baseUnit,
+                            )}{" "}
+                            {transferEntryUnit(item.baseUnit)?.symbol}
+                            {difference?.difference != null &&
+                              Number(difference.difference) !== 0 && (
+                                <span className="ml-1 font-semibold text-amber-800">
+                                  (
+                                  {Number(difference.difference) > 0 ? "+" : ""}
+                                  {formatTransferAmount(
+                                    difference.difference,
+                                    item.baseUnit,
+                                  )}
+                                  )
+                                </span>
+                              )}
+                          </div>
+                        );
+                      })}
+                      {row?.possibleTransfer && (
+                        <p className="mt-1 text-sm font-semibold text-amber-800">
+                          Posible traslado no registrado
+                        </p>
+                      )}
                       {item.measurement && (
                         <div className="space-y-0.5 text-xs font-normal text-muted">
                           {item.measurement.config.method === "deli" ? (
@@ -486,8 +585,18 @@ export function DailyInventoryManager({
   const [catalog, setCatalog] = useState<CountCatalog>({
     items: initial.items,
     policies: initial.policies,
+    locations: initial.locations,
   });
   const [search, setSearch] = useState("");
+  const [selectedLocation, setSelectedLocation] = useState(
+    initial.locations[0]?.id ?? "",
+  );
+  const locationId = catalog.locations.some(
+    (location) => location.id === selectedLocation,
+  )
+    ? selectedLocation
+    : (catalog.locations[0]?.id ?? "");
+  const draftKey = (id: string, itemId: string) => id + ":" + itemId;
   const { query, updateQuery } = useUrlQuery();
   const range = historyRangeFromQuery(query, initial.today);
   const rangeKey = range.dateFrom + ":" + range.dateTo;
@@ -548,6 +657,43 @@ export function DailyInventoryManager({
   const [reading, setReading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [consolidating, setConsolidating] = useState(false);
+  const [consolidationError, setConsolidationError] = useState("");
+  const consolidationRequest = useRef<string | null>(null);
+  async function consolidate() {
+    if (
+      consolidating ||
+      saving ||
+      Object.keys(draft).length ||
+      !window.confirm(
+        "¿Unificar el stock de Barra y Cocina en Estación de Trabajo y conservar Depósito? Se registrará un traslado de inventario.",
+      )
+    )
+      return;
+    setConsolidating(true);
+    setConsolidationError("");
+    consolidationRequest.current ??= crypto.randomUUID();
+    try {
+      const response = await fetch(endpoint + "?consolidate=1", {
+        method: "PATCH",
+        headers: {
+          "X-Kybo-Branch-Id": branchId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ requestId: consolidationRequest.current }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      window.location.reload();
+    } catch (failure) {
+      setConsolidationError(
+        failure instanceof Error
+          ? failure.message
+          : "No pudimos consolidar las ubicaciones.",
+      );
+      setConsolidating(false);
+    }
+  }
   const [error, setError] = useState("");
   const requestId = useRef<string | null>(null);
   const readSequence = useRef(0);
@@ -602,11 +748,35 @@ export function DailyInventoryManager({
   function retryHistory() {
     setHistoryResult((previous) => ({ ...previous, key: "", error: "" }));
   }
+  const countedByLocation = new Map<string, number>();
   const totals = new Map(
-    catalog.items.map((item) => [
-      item.itemId,
-      totalAmount(item, draft[item.itemId]),
-    ]),
+    catalog.items.map((item) => {
+      let sum = 0n;
+      let complete = catalog.locations.length > 0;
+      for (const location of catalog.locations) {
+        try {
+          const value = draft[draftKey(location.id, item.itemId)];
+          if (!value) throw new Error("Uncounted");
+          sum += integer(measuredQuantity(item, value));
+          countedByLocation.set(
+            location.id,
+            (countedByLocation.get(location.id) ?? 0) + 1,
+          );
+        } catch {
+          complete = false;
+        }
+      }
+      try {
+        return [
+          item.itemId,
+          complete
+            ? formatTransferAmount(safeQuantity(sum), item.baseUnit)
+            : null,
+        ] as const;
+      } catch {
+        return [item.itemId, null] as const;
+      }
+    }),
   );
   const entered = catalog.items.filter(
     (item) => totals.get(item.itemId) !== null,
@@ -669,6 +839,7 @@ export function DailyInventoryManager({
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setCatalog(data);
+      setSelectedLocation(data.locations?.[0]?.id ?? "");
       setCurrent(null);
       setControlDate(date);
       setPhase(stage);
@@ -703,7 +874,10 @@ export function DailyInventoryManager({
           quantities: catalog.items.map((item) => ({
             itemId: item.itemId,
             quantity: totals.get(item.itemId)!,
-            measurement: draft[item.itemId]!,
+            locations: catalog.locations.map((location) => ({
+              locationId: location.id,
+              measurement: draft[draftKey(location.id, item.itemId)]!,
+            })),
           })),
         }),
       });
@@ -856,46 +1030,72 @@ export function DailyInventoryManager({
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </div>
-              <div className="overflow-hidden rounded-[13px] border border-line bg-white">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Insumo</TableHead>
-                      {initial.canReview && (
-                        <TableHead>Stock esperado</TableHead>
-                      )}
-                      <TableHead>Envases cerrados</TableHead>
-                      <TableHead>Suelto / abierto</TableHead>
-                      <TableHead className="text-right">Total</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filtered.map((item) => (
-                      <CountFields
-                        key={item.itemId}
-                        item={item}
-                        draft={draft[item.itemId] ?? emptyQuantity()}
-                        disabled={saving || starting}
-                        showExpected={initial.canReview}
-                        onChange={(value) => {
-                          setDraft((previous) => ({
-                            ...previous,
-                            [item.itemId]: value,
-                          }));
-                          setError("");
-                        }}
-                      />
-                    ))}
-                  </TableBody>
-                </Table>
-                {!filtered.length && (
-                  <p className="p-5 text-sm text-muted">
-                    {catalog.items.length
-                      ? "No se encontraron insumos."
-                      : "No hay insumos previstos para contar hoy."}
+              <Tabs.Root value={locationId} onValueChange={setSelectedLocation}>
+                <Tabs.List aria-label="Ubicación de stock">
+                  {catalog.locations.map((location) => (
+                    <Tabs.Trigger key={location.id} value={location.id}>
+                      {location.name} ({countedByLocation.get(location.id) ?? 0}
+                      /{catalog.items.length})
+                    </Tabs.Trigger>
+                  ))}
+                </Tabs.List>
+                {!catalog.locations.length && (
+                  <p className="p-3 text-sm text-red-700">
+                    No hay ubicaciones de stock activas.
                   </p>
                 )}
-              </div>
+                {catalog.locations.map((location) => (
+                  <Tabs.Content key={location.id} value={location.id}>
+                    <div className="overflow-hidden rounded-[13px] border border-line bg-white">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Insumo</TableHead>
+                            {initial.canReview && (
+                              <TableHead>Stock esperado</TableHead>
+                            )}
+                            <TableHead>Envases cerrados</TableHead>
+                            <TableHead>Suelto / abierto</TableHead>
+                            <TableHead className="text-right">Total</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {filtered.map((item) => (
+                            <CountFields
+                              key={location.id + ":" + item.itemId}
+                              item={{
+                                ...item,
+                                expectedQuantity:
+                                  item.expectedByLocation?.[location.id],
+                              }}
+                              draft={
+                                draft[draftKey(location.id, item.itemId)] ??
+                                emptyQuantity()
+                              }
+                              disabled={saving || starting}
+                              showExpected={initial.canReview}
+                              onChange={(value) => {
+                                setDraft((previous) => ({
+                                  ...previous,
+                                  [draftKey(location.id, item.itemId)]: value,
+                                }));
+                                setError("");
+                              }}
+                            />
+                          ))}
+                        </TableBody>
+                      </Table>
+                      {!filtered.length && (
+                        <p className="p-5 text-sm text-muted">
+                          {catalog.items.length
+                            ? "No se encontraron insumos."
+                            : "No hay insumos previstos para contar hoy."}
+                        </p>
+                      )}
+                    </div>
+                  </Tabs.Content>
+                ))}
+              </Tabs.Root>
               {error && (
                 <p
                   role="alert"
@@ -928,6 +1128,34 @@ export function DailyInventoryManager({
         </Tabs.Content>
         {initial.canReview && catalog.policies && (
           <Tabs.Content value="settings" className="space-y-4 pt-4">
+            {canConsolidateWorkLocations(catalog.locations) && (
+              <section className="rounded-[13px] border border-line bg-white p-4">
+                <h2 className="font-bold">Ubicaciones de stock</h2>
+                <p className="my-2 text-sm text-muted">
+                  Unificá Barra y Cocina en Estación de Trabajo. Conserva los
+                  movimientos, las reglas de reposición y las estaciones de
+                  preparación de pedidos.
+                </p>
+                <Button
+                  disabled={
+                    consolidating || saving || Object.keys(draft).length > 0
+                  }
+                  onClick={() => void consolidate()}
+                >
+                  {consolidating ? "Consolidando…" : "Unificar ubicaciones"}
+                </Button>
+                {Object.keys(draft).length > 0 && (
+                  <p className="mt-2 text-sm text-muted">
+                    Terminá el conteo en curso antes de unificar.
+                  </p>
+                )}
+                {consolidationError && (
+                  <p role="alert" className="mt-2 text-sm text-red-700">
+                    {consolidationError}
+                  </p>
+                )}
+              </section>
+            )}
             <CountPolicies
               policies={catalog.policies}
               branchId={branchId}

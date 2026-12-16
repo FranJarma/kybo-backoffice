@@ -16,6 +16,8 @@ import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import { user } from "@/db/auth-schema";
 import { items } from "@/db/item-schema";
+import { branches, locations } from "@/db/branch-schema";
+import { readReplenishmentSnapshot } from "@/modules/replenishment/service";
 import { purchasePresentations, suppliers } from "@/db/business-schema";
 import { nameOrderKeySql } from "@/db/name-order";
 import {
@@ -37,7 +39,12 @@ import {
   countPresentations,
 } from "./quantities";
 import { recommendedThresholds } from "./thresholds";
-import { decimal } from "@/modules/inventory/decimal";
+import {
+  decimal,
+  integer,
+  safeQuantity,
+  six,
+} from "@/modules/inventory/decimal";
 export { parseCountQuantity } from "./quantities";
 import {
   compareCount,
@@ -58,6 +65,8 @@ import type {
   CountWorkspace,
   CountAlerts,
   CountThresholds,
+  CountLocationEntry,
+  CountReplenishment,
 } from "./types";
 
 const countInput = z
@@ -73,6 +82,18 @@ const countInput = z
             itemId: z.uuid(),
             quantity: z.string().max(32),
             measurement: draftSchema.optional(),
+            locations: z
+              .array(
+                z
+                  .object({
+                    locationId: z.uuid(),
+                    measurement: draftSchema,
+                  })
+                  .strict(),
+              )
+              .min(1)
+              .max(100)
+              .optional(),
           })
           .strict(),
       )
@@ -181,6 +202,14 @@ async function dueItems(
   );
 }
 
+async function activeLocations(db: AppDb | Tx, branchId: string) {
+  return db
+    .select({ id: locations.id, name: locations.name })
+    .from(locations)
+    .where(and(eq(locations.branchId, branchId), isNull(locations.archivedAt)))
+    .orderBy(nameOrderKeySql(locations.name), locations.id);
+}
+
 export async function getCountCatalog(
   db: AppDb,
   actor: Actor,
@@ -188,11 +217,12 @@ export async function getCountCatalog(
   phase: CountPhase = "opening",
 ): Promise<CountCatalog> {
   requireCountAccess(actor);
-  const [all, references] = await Promise.all([
+  const [all, references, branchLocations] = await Promise.all([
     catalog(db, actor.branchId!),
     phase === "closing" || actor.role === "admin"
       ? previousEntries(db, actor, date, phase)
       : Promise.resolve(new Map<string, Reference>()),
+    activeLocations(db, actor.branchId!),
   ]);
   const due = await sessionItems(db, actor, date, phase, all, references);
   const [grouped, totals] = await Promise.all([
@@ -202,6 +232,7 @@ export async function getCountCatalog(
       : Promise.resolve(new Map<string, Record<string, string>>()),
   ]);
   return {
+    locations: branchLocations,
     items: due.map(
       ({
         itemId,
@@ -244,6 +275,23 @@ export async function getCountCatalog(
                   valid?.date,
                 ).expectedQuantity,
                 referenceDate: valid?.date ?? null,
+                expectedByLocation: Object.fromEntries(
+                  branchLocations.map((location) => [
+                    location.id,
+                    compareCount(
+                      {
+                        itemId,
+                        quantity: "0.000000",
+                        unitCost: null,
+                        movementTotals:
+                          totals.get(itemId + ":" + location.id) ?? {},
+                      },
+                      valid?.entry.locationCounts?.find(
+                        (entry) => entry.locationId === location.id,
+                      ),
+                    ).expectedQuantity,
+                  ]),
+                ),
               }
             : {}),
         };
@@ -491,17 +539,28 @@ async function movementTotals(db: AppDb | Tx, branchId: string) {
   const movements = await db
     .select({
       itemId: stockMovements.itemId,
+      locationId: stockMovements.locationId,
       action: stockMovements.action,
       total: sql<string>`sum(${stockMovements.quantity})::text`,
     })
     .from(stockMovements)
     .where(eq(stockMovements.branchId, branchId))
-    .groupBy(stockMovements.itemId, stockMovements.action);
+    .groupBy(
+      stockMovements.itemId,
+      stockMovements.locationId,
+      stockMovements.action,
+    );
   const totals = new Map<string, Record<string, string>>();
   for (const movement of movements) {
     const values = totals.get(movement.itemId) ?? {};
-    values[movement.action] = movement.total;
+    values[movement.action] = six(
+      integer(values[movement.action] ?? "0.000000") + integer(movement.total),
+    );
     totals.set(movement.itemId, values);
+    const key = movement.itemId + ":" + movement.locationId;
+    const local = totals.get(key) ?? {};
+    local[movement.action] = movement.total;
+    totals.set(key, local);
   }
   return totals;
 }
@@ -612,7 +671,11 @@ export async function getDailyCount(
 ): Promise<CountDetail | null> {
   requireCountAccess(actor);
   const [header] = await db
-    .select({ ...summaryFields, result: counts.result })
+    .select({
+      ...summaryFields,
+      result: counts.result,
+      replenishment: counts.replenishment,
+    })
     .from(counts)
     .innerJoin(user, eq(counts.actorId, user.id))
     .where(
@@ -629,6 +692,7 @@ export async function getDailyCount(
     return {
       summary: summary(header),
       result: header.result,
+      replenishment: header.replenishment,
       entries: [],
       review: null,
     };
@@ -644,15 +708,26 @@ export async function getDailyCount(
   return {
     summary: summary(header),
     result: header.result ?? summarizeCountResult(review),
+    replenishment: header.replenishment,
     entries:
       actor.role === "admin"
-        ? rows.map(({ itemId, name, baseUnit, quantity, measurement }) => ({
-            itemId,
-            name,
-            baseUnit,
-            quantity,
-            measurement,
-          }))
+        ? rows.map(
+            ({
+              itemId,
+              name,
+              baseUnit,
+              quantity,
+              measurement,
+              locationCounts,
+            }) => ({
+              itemId,
+              name,
+              baseUnit,
+              quantity,
+              measurement,
+              locationCounts,
+            }),
+          )
         : [],
     review: actor.role === "admin" ? review : null,
   };
@@ -749,6 +824,11 @@ export async function submitDailyCount(
   const branchId = actor.branchId!;
   await db.transaction(
     async (tx) => {
+      await tx
+        .select({ id: branches.id })
+        .from(branches)
+        .where(eq(branches.id, branchId))
+        .for("share");
       const [existing] = await tx
         .select()
         .from(counts)
@@ -772,6 +852,7 @@ export async function submitDailyCount(
             baseUnit: entries.baseUnit,
             quantity: entries.quantity,
             measurement: entries.measurement,
+            locationCounts: entries.locationCounts,
           })
           .from(entries)
           .where(eq(entries.countId, existing.id));
@@ -786,6 +867,24 @@ export async function submitDailyCount(
               isDeepStrictEqual(
                 drafts.get(row.itemId) ?? null,
                 row.measurement?.draft ?? null,
+              ) &&
+              isDeepStrictEqual(
+                input.quantities
+                  .find((entry) => entry.itemId === row.itemId)
+                  ?.locations?.map((location) => ({
+                    locationId: location.locationId,
+                    measurement: location.measurement,
+                  }))
+                  .sort((a, b) => a.locationId.localeCompare(b.locationId)) ??
+                  null,
+                row.locationCounts
+                  ?.filter((location) => location.measurement !== null)
+                  .map((location) => ({
+                    locationId: location.locationId,
+                    measurement: location.measurement!.draft,
+                  }))
+                  .sort((a, b) => a.locationId.localeCompare(b.locationId)) ??
+                  null,
               ),
           )
         )
@@ -851,7 +950,19 @@ export async function submitDailyCount(
           "Completá todos los insumos previstos para hoy. Si cambió el catálogo, actualizá la página.",
           409,
         );
-      const presentations = await presentationOptions(tx, scope);
+      const [presentations, branchLocations] = await Promise.all([
+        presentationOptions(tx, scope),
+        activeLocations(tx, branchId),
+      ]);
+      const submittedByItem = new Map(
+        input.quantities.map((row) => [row.itemId, row]),
+      );
+      if (!branchLocations.length)
+        throw new AppError(
+          "COUNT_SCOPE_CHANGED",
+          "No hay ubicaciones activas para contar.",
+          409,
+        );
       const normalized = scope.map((item) => {
         try {
           const draft = drafts.get(item.itemId);
@@ -870,6 +981,65 @@ export async function submitDailyCount(
             quantities.get(item.itemId)!,
             item.baseUnit,
           );
+          const submitted = submittedByItem.get(item.itemId)!;
+          const measureConfig = {
+            ...config,
+            baseUnit: item.baseUnit,
+            presentations: packs,
+          };
+          let locationCounts: CountLocationEntry[] | null = null;
+          if (submitted.locations) {
+            const byLocation = new Map(
+              submitted.locations.map((location) => [
+                location.locationId,
+                location.measurement,
+              ]),
+            );
+            if (
+              draft ||
+              byLocation.size !== submitted.locations.length ||
+              byLocation.size !== branchLocations.length ||
+              branchLocations.some((location) => !byLocation.has(location.id))
+            )
+              throw new AppError(
+                "COUNT_SCOPE_CHANGED",
+                "Completá todas las ubicaciones activas. Actualizá el control si cambiaron.",
+                409,
+              );
+            locationCounts = branchLocations.map((location) => {
+              const localDraft = byLocation.get(location.id)!;
+              return {
+                locationId: location.id,
+                locationName: location.name,
+                quantity: measuredQuantity(measureConfig, localDraft),
+                measurement: {
+                  draft: localDraft,
+                  config,
+                  presentations: packs,
+                },
+                movementTotals: {},
+              };
+            });
+            if (
+              safeQuantity(
+                locationCounts.reduce(
+                  (sum, location) => sum + integer(location.quantity),
+                  0n,
+                ),
+              ) !== quantity
+            )
+              throw new AppError(
+                "VALIDATION",
+                "El total no coincide con las cantidades por ubicación.",
+                409,
+              );
+          } else if (branchLocations.length !== 1) {
+            throw new AppError(
+              "COUNT_SCOPE_CHANGED",
+              "Registrá el stock de cada ubicación.",
+              409,
+            );
+          }
           if (
             draft &&
             measuredQuantity(
@@ -882,7 +1052,7 @@ export async function submitDailyCount(
               "Las cantidades o la configuración cambiaron. Revisá el conteo.",
               409,
             );
-          if (!draft && method !== "standard")
+          if (!draft && !locationCounts && method !== "standard")
             throw new AppError(
               "VALIDATION",
               "Completá los datos del método de conteo.",
@@ -896,6 +1066,7 @@ export async function submitDailyCount(
             thresholds: item.thresholds,
             quantity,
             measurement: draft ? { draft, config, presentations: packs } : null,
+            locationCounts,
           };
         } catch (error) {
           if (error instanceof AppError)
@@ -951,6 +1122,12 @@ export async function submitDailyCount(
         ...item,
         countId: inserted.id,
         movementTotals: totals.get(item.itemId) ?? {},
+        locationCounts:
+          item.locationCounts?.map((location) => ({
+            ...location,
+            movementTotals:
+              totals.get(item.itemId + ":" + location.locationId) ?? {},
+          })) ?? null,
         unitCost: costByItem.get(item.itemId) ?? null,
       }));
       await tx.insert(entries).values(recorded);
@@ -969,10 +1146,61 @@ export async function submitDailyCount(
           name: names.get(row.itemId)!,
           deviationPercent: row.deviationPercent,
         }));
+      // Derive a dated replenishment list from this physical count; do not change book stock.
+      const physical = new Map(
+        recorded.flatMap((item) =>
+          item.locationCounts
+            ? [
+                [
+                  item.itemId,
+                  new Map(
+                    item.locationCounts.map((location) => [
+                      location.locationId,
+                      location.quantity,
+                    ]),
+                  ),
+                ] as const,
+              ]
+            : [],
+        ),
+      );
+      const replenishment: CountReplenishment[] = physical.size
+        ? (
+            await readReplenishmentSnapshot(
+              tx,
+              {
+                actorId: actor.id,
+                branchId,
+                role: actor.role,
+                timeZone: actor.timeZone!,
+              },
+              now,
+              physical,
+              branchLocations.find((location) =>
+                ["Depósito", "Depósito principal"].includes(location.name),
+              )?.id,
+            )
+          ).alerts.map((alert) => ({
+            itemId: alert.itemId,
+            itemName: alert.itemName,
+            baseUnit: alert.baseUnit,
+            locationName: alert.locationName,
+            kind: alert.kind,
+            reviewSource: alert.unverifiedSourceStock,
+            quantity: alert.suggestedQuantity,
+            sources: alert.sources.map((source) => source.locationName),
+            remainingQuantity: six(
+              integer(alert.targetQuantity) -
+                integer(alert.availableQuantity) -
+                integer(alert.suggestedQuantity),
+            ),
+          }))
+        : [];
       await tx
         .update(counts)
         .set({
           result,
+          replenishment,
           criticalItems: criticalItems.length ? criticalItems : null,
         })
         .where(eq(counts.id, inserted.id));

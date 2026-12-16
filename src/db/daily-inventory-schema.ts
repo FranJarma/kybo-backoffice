@@ -20,6 +20,8 @@ import type {
   CountThresholds,
   CountResult,
   CountCriticalItem,
+  CountLocationEntry,
+  CountReplenishment,
 } from "@/modules/daily-inventory/types";
 
 export const dailyInventoryCounts = pgTable(
@@ -39,6 +41,7 @@ export const dailyInventoryCounts = pgTable(
     submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
     result: jsonb("result").$type<CountResult>(),
     criticalItems: jsonb("critical_items").$type<CountCriticalItem[]>(),
+    replenishment: jsonb("replenishment").$type<CountReplenishment[]>(),
   },
   (t) => [
     index("daily_inventory_critical_alerts")
@@ -72,6 +75,7 @@ export const dailyInventoryEntries = pgTable(
       .$type<Record<string, string>>()
       .notNull(),
     measurement: jsonb("measurement").$type<CountMeasurement>(),
+    locationCounts: jsonb("location_counts").$type<CountLocationEntry[]>(),
     unitCost: numeric("unit_cost", { precision: 18, scale: 6 }),
     thresholds: jsonb("thresholds").$type<CountThresholds>(),
     tolerance: numeric("tolerance", { precision: 18, scale: 6 })

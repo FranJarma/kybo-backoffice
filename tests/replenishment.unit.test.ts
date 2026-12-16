@@ -151,3 +151,41 @@ describe("reposición por ubicación", () => {
     ]);
   });
 });
+
+it("uses counted stock, caps real transfers and never restocks the depot from the station", () => {
+  const physical = new Map([
+    [
+      "milk",
+      new Map([
+        ["bar", "800.000000"],
+        ["deposit", "3000.000000"],
+      ]),
+    ],
+  ]);
+  const alerts = build({
+    policies: [
+      policy,
+      {
+        ...policy,
+        id: "depot-rule",
+        locationId: "deposit",
+        minimumQuantity: "4000.000000",
+        targetQuantity: "5000.000000",
+      },
+    ],
+    lots: [lot("bar", "2500.000000"), lot("deposit", "2000.000000")],
+    physical,
+    transferSourceLocationId: "deposit",
+  });
+  expect(alerts.find((row) => row.locationId === "bar")).toMatchObject({
+    availableQuantity: "800.000000",
+    kind: "transfer",
+    suggestedQuantity: "2000.000000",
+    unverifiedSourceStock: true,
+  });
+  expect(alerts.find((row) => row.locationId === "deposit")).toMatchObject({
+    kind: "purchase",
+    suggestedQuantity: "2000.000000",
+    sources: [],
+  });
+});

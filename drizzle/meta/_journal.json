@@ -295,6 +295,13 @@
       "when": 1797292803000,
       "tag": "0041_daily_inventory_deviations",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797292804000,
+      "tag": "0042_daily_inventory_locations",
+      "breakpoints": true
     }
   ]
 }

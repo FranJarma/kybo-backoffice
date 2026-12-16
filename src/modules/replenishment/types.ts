@@ -26,6 +26,7 @@ export type ReplenishmentAlert = Omit<
     locationName: string;
     availableQuantity: string;
   }[];
+  unverifiedSourceStock?: boolean;
   activeProduction: {
     id: string;
     plannedQuantity: string;

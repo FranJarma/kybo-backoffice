@@ -30,6 +30,7 @@ import {
   parseCountQuantity,
 } from "../src/modules/daily-inventory/service";
 import { postMovement } from "../src/modules/inventory/ledger";
+import { consolidateWorkLocations } from "../src/modules/branches/consolidate-work-locations";
 import type { Actor } from "../src/lib/access";
 
 let fixture: Awaited<ReturnType<typeof createDataModelTestContext>>;
@@ -50,6 +51,9 @@ beforeAll(async () => {
   );
   await fixture.client.exec(
     await readFile("drizzle/0041_daily_inventory_deviations.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0042_daily_inventory_locations.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -382,13 +386,11 @@ it("records complete counts, preserves stock, compares actual movements and rest
     ),
   ).rejects.toMatchObject({ status: 404 });
   const otherAdmin = { ...admin, id: randomUUID() };
-  await db
-    .insert(schema.user)
-    .values({
-      id: otherAdmin.id,
-      name: "Otro administrador",
-      email: `${otherAdmin.id}@example.invalid`,
-    });
+  await db.insert(schema.user).values({
+    id: otherAdmin.id,
+    name: "Otro administrador",
+    email: `${otherAdmin.id}@example.invalid`,
+  });
   expect(await readCountAlert(db, admin, closed!.summary.id)).toEqual({
     total: 0,
     alerts: [],
@@ -793,3 +795,204 @@ it("applies exact percentage and absolute limits, prioritizes overnight deviatio
     deviationPercent: null,
   });
 });
+
+it("consolidates work locations with a real stock transfer, then validates blind counts in both locations", async () => {
+  const { db, itemId } = fixture;
+  const branchId = admin.branchId!;
+  const kitchenId = fixture.mapping.initialLocation.id;
+  await db
+    .insert(schema.operationalUsers)
+    .values({ userId: admin.id, role: "admin" });
+  await db
+    .update(schema.locations)
+    .set({ name: "Cocina" })
+    .where(eq(schema.locations.id, kitchenId));
+  const [bar, depot] = await db
+    .insert(schema.locations)
+    .values([
+      { branchId, code: "BAR", name: "Barra" },
+      { branchId, code: "DEP", name: "Depósito principal" },
+    ])
+    .returning();
+  const [station] = await db
+    .insert(schema.preparationStations)
+    .values({ branchId, name: "Cocina", consumptionLocationId: kitchenId })
+    .returning();
+  await db.insert(schema.replenishmentPolicies).values({
+    branchId,
+    itemId,
+    locationId: kitchenId,
+    minimumQuantity: "2.000000",
+    targetQuantity: "5.000000",
+    updatedBy: admin.id,
+  });
+  const [suggestion] = await db
+    .insert(schema.dailyOperationTasks)
+    .values({
+      branchId,
+      kind: "transfer",
+      state: "pending",
+      title: "Reposición sugerida",
+      locationId: kitchenId,
+      originLocationId: depot.id,
+      itemId,
+      needKey: "test:transfer",
+    })
+    .returning();
+  const before = await db.select().from(schema.inventoryValuations);
+  const stock = (await db.select().from(schema.locationStockBalances)).find(
+    (row) => row.itemId === itemId && row.locationId === kitchenId,
+  )!;
+  expect(Number(stock.quantity)).toBeGreaterThan(0);
+  await expect(
+    consolidateWorkLocations(db, manager, { requestId: randomUUID() }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const requestId = randomUUID();
+  await consolidateWorkLocations(db, admin, { requestId });
+  expect(
+    (await consolidateWorkLocations(db, admin, { requestId })).replayed,
+  ).toBe(true);
+  expect(
+    (
+      await db
+        .select()
+        .from(schema.dailyOperationTasks)
+        .where(eq(schema.dailyOperationTasks.id, suggestion.id))
+    )[0].state,
+  ).toBe("superseded");
+  expect(await db.select().from(schema.inventoryValuations)).toEqual(before);
+  expect(
+    (await db.select().from(schema.locationStockBalances)).find(
+      (row) => row.itemId === itemId && row.locationId === bar.id,
+    )?.quantity,
+  ).toBe(stock.quantity);
+  expect(
+    (
+      await db
+        .select()
+        .from(schema.preparationStations)
+        .where(eq(schema.preparationStations.id, station.id))
+    )[0].consumptionLocationId,
+  ).toBe(bar.id);
+  expect(
+    (
+      await db
+        .select()
+        .from(schema.replenishmentPolicies)
+        .where(eq(schema.replenishmentPolicies.itemId, itemId))
+    )[0].locationId,
+  ).toBe(bar.id);
+  const transfers = await db.select().from(schema.stockTransfers);
+  expect(
+    transfers.find(
+      (row) =>
+        row.originLocationId === kitchenId &&
+        row.destinationLocationId === bar.id,
+    )?.state,
+  ).toBe("received");
+  const now = new Date("2027-01-04T13:00:00Z");
+  await updateCountPolicies(
+    db,
+    admin,
+    [
+      {
+        itemId: secondItem,
+        frequency: "daily",
+        method: "standard",
+        tolerance: "0",
+      },
+    ],
+    now,
+  );
+  const catalog = await getCountCatalog(db, manager, "2027-01-04");
+  expect(catalog.locations.map((row) => row.name)).toEqual([
+    "Depósito",
+    "Estación de Trabajo",
+  ]);
+  expect(
+    catalog.items.every((row) => !Object.hasOwn(row, "expectedByLocation")),
+  ).toBe(true);
+  const rows = (depotQty: string, stationQty: string) => [
+    {
+      itemId,
+      quantity: "10",
+      locations: [
+        {
+          locationId: depot.id,
+          measurement: { ...emptyDraft(), loose: depotQty },
+        },
+        {
+          locationId: bar.id,
+          measurement: { ...emptyDraft(), loose: stationQty },
+        },
+      ],
+    },
+    {
+      itemId: secondItem,
+      quantity: "0",
+      locations: [
+        { locationId: depot.id, measurement: { ...emptyDraft(), loose: "0" } },
+        { locationId: bar.id, measurement: { ...emptyDraft(), loose: "0" } },
+      ],
+    },
+  ];
+  const input = {
+    actorId: manager.id,
+    requestId: randomUUID(),
+    date: "2027-01-04",
+    quantities: rows("8", "2"),
+  };
+  await expect(
+    submitDailyCount(
+      db,
+      manager,
+      {
+        ...input,
+        quantities: [
+          {
+            ...input.quantities[0],
+            locations: input.quantities[0].locations.slice(0, 1),
+          },
+          input.quantities[1],
+        ],
+      },
+      now,
+    ),
+  ).rejects.toMatchObject({ code: "COUNT_SCOPE_CHANGED" });
+  const saved = await submitDailyCount(db, manager, input, now);
+  expect(saved?.entries).toEqual([]);
+  expect(saved?.review).toBeNull();
+  expect(await submitDailyCount(db, manager, input, now)).toEqual(saved);
+  const app = await getDailyCount(db, admin, input.date);
+  expect(
+    app?.entries.find((row) => row.itemId === itemId)?.locationCounts,
+  ).toHaveLength(2);
+  await submitDailyCount(
+    db,
+    manager,
+    {
+      ...input,
+      requestId: randomUUID(),
+      phase: "closing",
+      quantities: rows("6", "4"),
+    },
+    new Date("2027-01-04T23:00:00Z"),
+  );
+  const detail = await getDailyCount(db, admin, input.date, "closing");
+  expect(
+    detail?.review?.rows.find((row) => row.itemId === itemId),
+  ).toMatchObject({
+    difference: "0.000000",
+    severity: "warning",
+    possibleTransfer: true,
+    estimatedLoss: "0.000000",
+  });
+  const history = await getCountHistory(db, admin, {
+    dateFrom: input.date,
+    dateTo: input.date,
+  });
+  expect(
+    history.find((row) => row.phase === "closing")?.comparison
+      ?.possibleTransferCount,
+  ).toBe(1);
+}, 30_000);

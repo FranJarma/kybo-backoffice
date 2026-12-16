@@ -83,6 +83,12 @@ export function CountHistoryTable({
                 </TableCell>
                 <TableCell className="whitespace-normal">
                   <ResultSummary result={row.result} />
+                  {!!comparison?.possibleTransferCount && (
+                    <p className="text-xs font-semibold text-amber-800">
+                      {comparison.possibleTransferCount} posibles traslados no
+                      registrados
+                    </p>
+                  )}
                 </TableCell>
                 {canReview && (
                   <>

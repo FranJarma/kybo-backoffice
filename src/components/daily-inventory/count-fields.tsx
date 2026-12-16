@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
@@ -45,6 +46,11 @@ export function CountFields({
     item.method === "weight_volume" &&
     item.gramsPerLiter !== null &&
     item.tareGrams !== null;
+  const untouched = !Object.entries(draft).some(([key, value]) =>
+    key === "packs"
+      ? Object.values(draft.packs).some((amount) => amount.trim())
+      : typeof value === "string" && value.trim(),
+  );
   function field(
     label: string,
     key: Exclude<keyof QuantityDraft, "packs">,
@@ -77,6 +83,29 @@ export function CountFields({
     <TableRow>
       <TableCell className="whitespace-normal font-medium">
         {item.name}
+        {untouched && (
+          <div className="mt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              aria-label={`Sin stock de ${item.name}`}
+              onClick={() =>
+                onChange({
+                  ...emptyQuantity(),
+                  ...(deli
+                    ? { pieces: "0", sealedKg: "0", openKg: "0", slicedKg: "0" }
+                    : weight
+                      ? { openContainers: "0", grossKg: "0" }
+                      : { loose: "0" }),
+                })
+              }
+            >
+              Sin stock
+            </Button>
+          </div>
+        )}
         {item.frequency === "weekly" && (
           <div className="text-xs font-normal text-muted">Semanal</div>
         )}

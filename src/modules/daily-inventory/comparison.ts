@@ -13,6 +13,7 @@ import type {
   CountThresholds,
   CountSeverity,
   CountResult,
+  CountLocationEntry,
 } from "./types";
 
 // Cumulative signed totals are taken from committed kardex rows at each submission.
@@ -25,8 +26,13 @@ export function compareCount(
     tolerance?: string;
     thresholds?: CountThresholds | null;
     movementTotals: Record<string, string>;
+    locationCounts?: CountLocationEntry[] | null;
   },
-  previous?: { quantity: string; movementTotals: Record<string, string> },
+  previous?: {
+    quantity: string;
+    movementTotals: Record<string, string>;
+    locationCounts?: CountLocationEntry[] | null;
+  },
   previousDate: string | null = null,
   phase: CountPhase = "closing",
 ): CountComparison {
@@ -91,9 +97,50 @@ export function compareCount(
   ) {
     severity = "warning";
   }
+  // A branch-wide surplus/shortage is distinct from a location mismatch.
+  // Only compare locations when both controls used the same location identities.
+  const locationsComparable =
+    current.locationCounts?.length &&
+    current.locationCounts.length === previous.locationCounts?.length &&
+    current.locationCounts.every((location) =>
+      previous.locationCounts?.some(
+        (old) => old.locationId === location.locationId,
+      ),
+    );
+  const locationDifferences = locationsComparable
+    ? current.locationCounts!.map((location) => {
+        const old = previous.locationCounts!.find(
+          (entry) => entry.locationId === location.locationId,
+        )!;
+        const comparison = compareCount(
+          { ...location, itemId: current.itemId, unitCost: null },
+          old,
+          previousDate,
+          phase,
+        );
+        return {
+          locationId: location.locationId,
+          expectedQuantity: comparison.expectedQuantity,
+          difference: comparison.difference,
+        };
+      })
+    : undefined;
+  const possibleTransfer =
+    difference === 0n &&
+    Boolean(
+      locationDifferences?.some(
+        (location) =>
+          location.difference !== null &&
+          (integer(location.difference) < -integer(tolerance) ||
+            integer(location.difference) > integer(tolerance)),
+      ),
+    );
+  if (possibleTransfer && severity === "normal") severity = "warning";
   return {
     itemId: current.itemId,
     previousDate,
+    locationDifferences,
+    possibleTransfer,
     tolerance,
     outsideTolerance: severity === "critical",
     thresholds,
@@ -123,12 +170,14 @@ export function summarizeCountReview(
     missingCostCount = 0;
   let estimatedLoss = 0n;
   let outsideToleranceCount = 0;
+  let possibleTransferCount = 0;
   for (const row of review.rows) {
     if (row.difference === null) {
       uncomparedCount++;
       continue;
     }
     const difference = integer(row.difference);
+    if (row.possibleTransfer) possibleTransferCount++;
     if (row.outsideTolerance) outsideToleranceCount++;
     if (difference < 0n) {
       missingCount++;
@@ -145,6 +194,7 @@ export function summarizeCountReview(
     estimatedLoss: six(estimatedLoss),
     missingCostCount,
     outsideToleranceCount,
+    ...(possibleTransferCount ? { possibleTransferCount } : {}),
   };
 }
 
