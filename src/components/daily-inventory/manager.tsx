@@ -29,6 +29,7 @@ import {
   historyRow,
   summarizeCountReview,
 } from "@/modules/daily-inventory/comparison";
+import { ResultSummary, SeverityBadge } from "./result";
 import { CountHistoryTable } from "./history-table";
 import {
   CountFields,
@@ -79,7 +80,12 @@ function SavedCount({
   const comparison = review ? summarizeCountReview(review) : null;
   const differentItems = new Set(
     review?.rows
-      .filter((row) => row.difference !== null && Number(row.difference) !== 0)
+      .filter(
+        (row) =>
+          row.severity === "critical" ||
+          row.severity === "warning" ||
+          (row.difference !== null && Number(row.difference) !== 0),
+      )
       .map((row) => row.itemId),
   );
   const [onlyDifferences, setOnlyDifferences] = useState(
@@ -114,6 +120,9 @@ function SavedCount({
                   ? "Compara con el último cierre registrado y los movimientos posteriores."
                   : "Compara con la apertura de esta jornada y los movimientos posteriores."}
               </p>
+              <div className="mt-3">
+                <ResultSummary result={detail.result} />
+              </div>
               <div className="mt-4 flex flex-wrap gap-8">
                 <div>
                   <p className="text-sm text-muted">Insumos con faltantes</p>
@@ -186,140 +195,191 @@ function SavedCount({
           </Button>
         </div>
       )}
-      <div className="overflow-hidden rounded-[13px] border border-line bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Insumo</TableHead>
-              <TableHead>Unidad</TableHead>
-              {review && (
-                <>
-                  <TableHead className="text-right">Anterior</TableHead>
-                  <TableHead className="text-right">Esperado</TableHead>
-                </>
-              )}
-              <TableHead className="text-right">Contado</TableHead>
-              {review && (
-                <>
-                  <TableHead className="text-right">Diferencia</TableHead>
-                  <TableHead className="text-right">Faltante ($)</TableHead>
-                  <TableHead>Movimientos</TableHead>
-                </>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {visibleEntries.map((item) => {
-              const row = rows.get(item.itemId);
-              return (
-                <TableRow key={item.itemId}>
-                  <TableCell className="whitespace-normal font-medium">
-                    {item.name}
-                    {item.measurement && (
-                      <div className="space-y-0.5 text-xs font-normal text-muted">
-                        {item.measurement.config.method === "deli" ? (
-                          <div>
-                            {item.measurement.draft.pieces} piezas cerradas ·{" "}
-                            {item.measurement.draft.sealedKg} kg cerradas ·{" "}
-                            {item.measurement.draft.openKg} kg abiertas ·{" "}
-                            {item.measurement.draft.slicedKg} kg feteados
-                          </div>
-                        ) : (
-                          <>
-                            {item.measurement.presentations
-                              .filter((pack) =>
-                                item.measurement?.draft.packs[pack.id]?.trim(),
-                              )
-                              .map((pack) => (
-                                <div key={pack.id}>
-                                  {item.measurement!.draft.packs[pack.id]} ×{" "}
-                                  {pack.name}
+      {detail.entries.length > 0 && (
+        <div className="overflow-hidden rounded-[13px] border border-line bg-white">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Insumo</TableHead>
+                <TableHead>Unidad</TableHead>
+                {review && (
+                  <>
+                    <TableHead className="text-right">Anterior</TableHead>
+                    <TableHead className="text-right">Esperado</TableHead>
+                  </>
+                )}
+                <TableHead className="text-right">Contado</TableHead>
+                {review && (
+                  <>
+                    <TableHead className="text-right">Diferencia</TableHead>
+                    <TableHead>Desviación / estado</TableHead>
+                    <TableHead className="text-right">Faltante ($)</TableHead>
+                    <TableHead>Movimientos</TableHead>
+                  </>
+                )}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleEntries.map((item) => {
+                const row = rows.get(item.itemId);
+                return (
+                  <TableRow key={item.itemId}>
+                    <TableCell className="whitespace-normal font-medium">
+                      {item.name}
+                      {item.measurement && (
+                        <div className="space-y-0.5 text-xs font-normal text-muted">
+                          {item.measurement.config.method === "deli" ? (
+                            <div>
+                              {item.measurement.draft.pieces} piezas cerradas ·{" "}
+                              {item.measurement.draft.sealedKg} kg cerradas ·{" "}
+                              {item.measurement.draft.openKg} kg abiertas ·{" "}
+                              {item.measurement.draft.slicedKg} kg feteados
+                            </div>
+                          ) : (
+                            <>
+                              {item.measurement.presentations
+                                .filter((pack) =>
+                                  item.measurement?.draft.packs[
+                                    pack.id
+                                  ]?.trim(),
+                                )
+                                .map((pack) => (
+                                  <div key={pack.id}>
+                                    {item.measurement!.draft.packs[pack.id]} ×{" "}
+                                    {pack.name}
+                                  </div>
+                                ))}
+                              {item.measurement.draft.grossKg && (
+                                <div>
+                                  {item.measurement.draft.openContainers} tachos
+                                  abiertos · {item.measurement.draft.grossKg} kg
+                                  bruto
                                 </div>
-                              ))}
-                            {item.measurement.draft.grossKg && (
-                              <div>
-                                {item.measurement.draft.openContainers} tachos
-                                abiertos · {item.measurement.draft.grossKg} kg
-                                bruto
-                              </div>
-                            )}
-                            {item.measurement.draft.loose && (
-                              <div>
-                                Suelto: {item.measurement.draft.loose}{" "}
-                                {item.baseUnit}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {transferEntryUnit(item.baseUnit)?.symbol}
-                  </TableCell>
-                  {review && (
-                    <>
-                      <TableCell className="text-right tabular-nums">
-                        {formatAmount(
-                          row?.previousQuantity ?? null,
-                          item.baseUnit,
-                        )}
-                        {row?.previousDate && (
-                          <div className="text-xs text-muted">
-                            {formatDate(row.previousDate)}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {formatAmount(
-                          row?.expectedQuantity ?? null,
-                          item.baseUnit,
-                        )}
-                      </TableCell>
-                    </>
-                  )}
-                  <TableCell className="text-right tabular-nums">
-                    {formatAmount(item.quantity, item.baseUnit)}
-                  </TableCell>
-                  {review && (
-                    <>
-                      <TableCell
-                        className={`text-right font-semibold tabular-nums ${row?.outsideTolerance && row.difference?.startsWith("-") ? "text-red-700" : differentItems.has(item.itemId) ? "text-amber-800" : ""}`}
-                      >
-                        {formatAmount(row?.difference ?? null, item.baseUnit)}
-                        {row &&
-                          differentItems.has(item.itemId) &&
-                          !row.outsideTolerance && (
-                            <div className="text-xs font-normal text-muted">
-                              Dentro de tolerancia
+                              )}
+                              {item.measurement.draft.loose && (
+                                <div>
+                                  Suelto: {item.measurement.draft.loose}{" "}
+                                  {item.baseUnit}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {transferEntryUnit(item.baseUnit)?.symbol}
+                    </TableCell>
+                    {review && (
+                      <>
+                        <TableCell className="text-right tabular-nums">
+                          {formatAmount(
+                            row?.previousQuantity ?? null,
+                            item.baseUnit,
+                          )}
+                          {row?.previousDate && (
+                            <div className="text-xs text-muted">
+                              {formatDate(row.previousDate)}
                             </div>
                           )}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {row?.difference?.startsWith("-")
-                          ? money(row.estimatedLoss)
-                          : "—"}
-                      </TableCell>
-                      <TableCell className="min-w-36 whitespace-normal text-sm text-muted">
-                        {row?.previousQuantity === null
-                          ? "Sin referencia"
-                          : Object.entries(row?.movements ?? {}).map(
-                              ([action, amount]) => (
-                                <div key={action}>
-                                  {labels[action] ?? action}:{" "}
-                                  {formatAmount(amount, item.baseUnit)}
-                                </div>
-                              ),
-                            )}
-                      </TableCell>
-                    </>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {formatAmount(
+                            row?.expectedQuantity ?? null,
+                            item.baseUnit,
+                          )}
+                        </TableCell>
+                      </>
+                    )}
+                    <TableCell className="text-right tabular-nums">
+                      {formatAmount(item.quantity, item.baseUnit)}
+                    </TableCell>
+                    {review && (
+                      <>
+                        <TableCell
+                          className={`text-right font-semibold tabular-nums ${row?.severity === "critical" ? "text-red-700" : row?.severity === "warning" ? "text-amber-800" : ""}`}
+                        >
+                          {formatAmount(row?.difference ?? null, item.baseUnit)}
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          {row && (
+                            <>
+                              <SeverityBadge severity={row.severity} />
+                              <div className="mt-1 font-semibold tabular-nums">
+                                {row.deviationPercent === null
+                                  ? row.expectedQuantity !== null &&
+                                    Number(row.expectedQuantity) <= 0
+                                    ? "Revisar stock teórico"
+                                    : "—"
+                                  : `${Number(row.deviationPercent).toLocaleString("es-AR", { maximumFractionDigits: 2 })}%`}
+                              </div>
+                              {row.thresholds && (
+                                <p className="text-xs text-muted">
+                                  {detail.summary.phase === "opening" ? (
+                                    <>
+                                      Precisión ≤{" "}
+                                      {formatAmount(
+                                        row.tolerance,
+                                        item.baseUnit,
+                                      )}{" "}
+                                      {transferEntryUnit(item.baseUnit)?.symbol}
+                                    </>
+                                  ) : (
+                                    <>
+                                      Normal ≤{" "}
+                                      {Number(
+                                        row.thresholds.normalPercent,
+                                      ).toLocaleString("es-AR")}
+                                      %
+                                    </>
+                                  )}
+                                  {" · "}Crítico &gt;{" "}
+                                  {Number(
+                                    row.thresholds.criticalPercent,
+                                  ).toLocaleString("es-AR")}
+                                  %
+                                  {row.thresholds.criticalQuantity !== null && (
+                                    <>
+                                      {" "}
+                                      o ≥{" "}
+                                      {formatAmount(
+                                        row.thresholds.criticalQuantity,
+                                        item.baseUnit,
+                                      )}{" "}
+                                      {transferEntryUnit(item.baseUnit)?.symbol}
+                                    </>
+                                  )}
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {row?.difference?.startsWith("-")
+                            ? money(row.estimatedLoss)
+                            : "—"}
+                        </TableCell>
+                        <TableCell className="min-w-36 whitespace-normal text-sm text-muted">
+                          {row?.previousQuantity === null
+                            ? "Sin referencia"
+                            : Object.entries(row?.movements ?? {}).map(
+                                ([action, amount]) => (
+                                  <div key={action}>
+                                    {labels[action] ?? action}:{" "}
+                                    {formatAmount(amount, item.baseUnit)}
+                                  </div>
+                                ),
+                              )}
+                        </TableCell>
+                      </>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
     </div>
   );
 }
@@ -440,9 +500,12 @@ export function DailyInventoryManager({
   const responsible = query.get("responsible") ?? "";
   const requestedStatus = query.get("status");
   const status =
-    initial.canReview &&
-    (requestedStatus === "different" || requestedStatus === "equal")
-      ? requestedStatus
+    ["normal", "warning", "critical", "uncompared"].includes(
+      requestedStatus ?? "",
+    ) ||
+    (initial.canReview &&
+      (requestedStatus === "different" || requestedStatus === "equal"))
+      ? (requestedStatus ?? "")
       : "";
   const tab =
     initial.canReview && query.get("tab") === "settings"
@@ -648,6 +711,8 @@ export function DailyInventoryManager({
       if (!response.ok || !data)
         throw new Error(data?.error ?? "No se pudo confirmar el guardado.");
       setCurrent(data);
+      if (initial.canReview && data.result?.criticalCount)
+        window.dispatchEvent(new Event("kybo:inventory-control-changed"));
       setRecords((previous) => [
         data,
         ...previous.filter((row) => row.summary.id !== data.summary.id),
@@ -741,6 +806,27 @@ export function DailyInventoryManager({
                 detail={current}
                 timeZone={timeZone}
               />
+              {!initial.canReview && (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    updateQuery({
+                      tab: "history",
+                      responsible: null,
+                      status: null,
+                      ...(current.summary.businessDate < range.dateFrom ||
+                      current.summary.businessDate > range.dateTo
+                        ? {
+                            dateFrom: current.summary.businessDate,
+                            dateTo: current.summary.businessDate,
+                          }
+                        : {}),
+                    })
+                  }
+                >
+                  Ver resultado del control
+                </Button>
+              )}
             </>
           ) : (
             <form
@@ -759,8 +845,7 @@ export function DailyInventoryManager({
                     {phase === "opening"
                       ? "Realizá el conteo antes de comenzar las ventas."
                       : "Realizá el conteo después de finalizar las ventas."}{" "}
-                    El stock esperado es solo una referencia. Contá el stock
-                    físico e ingresá 0 si no queda nada.
+                    Contá el stock físico e ingresá 0 si no queda nada.
                   </p>
                 </div>
                 <Input
@@ -776,7 +861,9 @@ export function DailyInventoryManager({
                   <TableHeader>
                     <TableRow>
                       <TableHead>Insumo</TableHead>
-                      <TableHead>Stock esperado</TableHead>
+                      {initial.canReview && (
+                        <TableHead>Stock esperado</TableHead>
+                      )}
                       <TableHead>Envases cerrados</TableHead>
                       <TableHead>Suelto / abierto</TableHead>
                       <TableHead className="text-right">Total</TableHead>
@@ -789,6 +876,7 @@ export function DailyInventoryManager({
                         item={item}
                         draft={draft[item.itemId] ?? emptyQuantity()}
                         disabled={saving || starting}
+                        showExpected={initial.canReview}
                         onChange={(value) => {
                           setDraft((previous) => ({
                             ...previous,
@@ -884,23 +972,29 @@ export function DailyInventoryManager({
                 ))}
               </Select>
             </label>
-            {initial.canReview && (
-              <label className="min-w-40 space-y-1 text-sm font-medium">
-                <span className="block">Estado</span>
-                <Select
-                  className="h-11 w-full rounded-[9px] border border-line bg-white px-3"
-                  value={status}
-                  onChange={(event) =>
-                    updateQuery({ status: event.target.value || null })
-                  }
-                  optionOrder="preserve"
-                >
-                  <option value="">Todos los estados</option>
-                  <option value="different">Con diferencias</option>
-                  <option value="equal">Sin diferencias</option>
-                </Select>
-              </label>
-            )}
+            <label className="min-w-40 space-y-1 text-sm font-medium">
+              <span className="block">Estado</span>
+              <Select
+                className="h-11 w-full rounded-[9px] border border-line bg-white px-3"
+                value={status}
+                onChange={(event) =>
+                  updateQuery({ status: event.target.value || null })
+                }
+                optionOrder="preserve"
+              >
+                <option value="">Todos los estados</option>
+                <option value="normal">Normal</option>
+                <option value="warning">Advertencia</option>
+                <option value="critical">Crítico</option>
+                <option value="uncompared">Sin referencia</option>
+                {initial.canReview && (
+                  <>
+                    <option value="different">Con diferencias</option>
+                    <option value="equal">Sin diferencias</option>
+                  </>
+                )}
+              </Select>
+            </label>
           </div>
           <div
             ref={listRef}

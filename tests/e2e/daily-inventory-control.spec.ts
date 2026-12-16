@@ -47,28 +47,23 @@ test("tablet count retains edits, retries a failed save and does not display pri
           actorName: "Encargada",
           submittedAt: "2026-12-15T16:00:00Z",
         },
-        entries: [
-          {
-            itemId: "cups",
-            name: "Vasos",
-            baseUnit: "unit",
-            quantity: "0.000000",
-            measurement: null,
-          },
-          {
-            itemId: "milk",
-            name: "Leche",
-            baseUnit: "ml",
-            quantity: "2500.000000",
-            measurement: null,
-          },
-        ],
+        entries: [],
+        result: {
+          normalCount: 1,
+          warningCount: 0,
+          criticalCount: 1,
+          uncomparedCount: 0,
+          severity: "critical",
+        },
         review: null,
       },
     });
   });
   await page.goto("/__daily-inventory-ui");
   await page.addScriptTag({ path: bundle });
+  await expect(
+    page.getByRole("columnheader", { name: "Stock esperado" }),
+  ).toHaveCount(0);
   await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("0");
   await page.getByRole("textbox", { name: "Buscar insumo" }).fill("Leche");
   await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("2500");
@@ -101,6 +96,11 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await expect(
     page.getByRole("row").filter({ hasText: "Encargada" }),
   ).toBeVisible();
-  await expect(page.getByLabel("Estado", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("1 críticos")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ver detalle" })).toHaveCount(
+    0,
+  );
+  await page.getByLabel("Estado", { exact: true }).selectOption("critical");
+  await expect(page.getByText("Crítico", { exact: true })).toBeVisible();
   expect(calls).toBe(2);
 });

@@ -9,6 +9,10 @@ import type {
   CountDetail,
   CountHistoryComparison,
   CountHistoryRow,
+  CountPhase,
+  CountThresholds,
+  CountSeverity,
+  CountResult,
 } from "./types";
 
 // Cumulative signed totals are taken from committed kardex rows at each submission.
@@ -19,18 +23,24 @@ export function compareCount(
     quantity: string;
     unitCost: string | null;
     tolerance?: string;
+    thresholds?: CountThresholds | null;
     movementTotals: Record<string, string>;
   },
   previous?: { quantity: string; movementTotals: Record<string, string> },
   previousDate: string | null = null,
+  phase: CountPhase = "closing",
 ): CountComparison {
   const tolerance = current.tolerance ?? "0.000000";
+  const thresholds = current.thresholds ?? null;
   if (!previous)
     return {
       itemId: current.itemId,
       previousDate: null,
       tolerance,
       outsideTolerance: false,
+      thresholds,
+      deviationPercent: null,
+      severity: "uncompared",
       previousQuantity: null,
       expectedQuantity: null,
       difference: null,
@@ -52,12 +62,43 @@ export function compareCount(
     if (delta !== 0n) movements[action] = six(delta);
   }
   const difference = integer(current.quantity) - expected;
+  const magnitude = difference < 0n ? -difference : difference;
+  const numerator = magnitude * 100n * SCALE;
+  const deviationPercent =
+    expected > 0n
+      ? six((difference < 0n ? -1n : 1n) * roundedDivision(numerator, expected))
+      : difference === 0n && expected === 0n
+        ? "0.000000"
+        : null;
+  let severity: CountSeverity = "normal";
+  if (!thresholds) {
+    // Counts recorded before percentage thresholds keep their original tolerance.
+    severity = magnitude > integer(tolerance) ? "critical" : "normal";
+  } else if (
+    expected < 0n ||
+    (expected === 0n && magnitude > 0n) ||
+    (thresholds.criticalQuantity !== null &&
+      magnitude >= integer(thresholds.criticalQuantity)) ||
+    (expected > 0n &&
+      numerator > integer(thresholds.criticalPercent) * expected)
+  ) {
+    severity = "critical";
+  } else if (
+    phase === "opening"
+      ? magnitude > integer(tolerance)
+      : expected > 0n &&
+        numerator > integer(thresholds.normalPercent) * expected
+  ) {
+    severity = "warning";
+  }
   return {
     itemId: current.itemId,
     previousDate,
     tolerance,
-    outsideTolerance:
-      (difference < 0n ? -difference : difference) > integer(tolerance),
+    outsideTolerance: severity === "critical",
+    thresholds,
+    deviationPercent,
+    severity,
     previousQuantity: previous.quantity,
     expectedQuantity: six(expected),
     difference: six(difference),
@@ -107,9 +148,31 @@ export function summarizeCountReview(
   };
 }
 
+export function summarizeCountResult(
+  review: NonNullable<CountDetail["review"]>,
+): CountResult {
+  const result: CountResult = {
+    normalCount: 0,
+    warningCount: 0,
+    criticalCount: 0,
+    uncomparedCount: 0,
+    severity: "uncompared",
+  };
+  for (const row of review.rows) result[`${row.severity}Count`]++;
+  result.severity = result.criticalCount
+    ? "critical"
+    : result.warningCount
+      ? "warning"
+      : result.uncomparedCount
+        ? "uncompared"
+        : "normal";
+  return result;
+}
+
 export function historyRow(detail: CountDetail): CountHistoryRow {
   return {
     ...detail.summary,
+    result: detail.result,
     comparison: detail.review ? summarizeCountReview(detail.review) : null,
   };
 }

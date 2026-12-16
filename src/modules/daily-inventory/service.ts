@@ -22,6 +22,7 @@ import {
   dailyInventoryCounts as counts,
   dailyInventoryEntries as entries,
   dailyInventoryPolicies as policies,
+  dailyInventoryAlertReads as alertReads,
 } from "@/db/daily-inventory-schema";
 import { stockMovements } from "@/db/stock-movement-schema";
 import { inventoryValuations } from "@/db/stock-schema";
@@ -35,9 +36,14 @@ import {
   measuredQuantity,
   countPresentations,
 } from "./quantities";
+import { recommendedThresholds } from "./thresholds";
 import { decimal } from "@/modules/inventory/decimal";
 export { parseCountQuantity } from "./quantities";
-import { compareCount, summarizeCountReview } from "./comparison";
+import {
+  compareCount,
+  summarizeCountReview,
+  summarizeCountResult,
+} from "./comparison";
 import { historyRangeFromQuery, recentHistoryRange } from "./history-filters";
 import type {
   CountDetail,
@@ -50,6 +56,8 @@ import type {
   CountHistoryRow,
   CountSummary,
   CountWorkspace,
+  CountAlerts,
+  CountThresholds,
 } from "./types";
 
 const countInput = z
@@ -97,7 +105,15 @@ function summary(row: {
   actorName: string;
   submittedAt: Date;
 }): CountSummary {
-  return { ...row, submittedAt: row.submittedAt.toISOString() };
+  const { id, businessDate, phase, actorId, actorName, submittedAt } = row;
+  return {
+    id,
+    businessDate,
+    phase,
+    actorId,
+    actorName,
+    submittedAt: submittedAt.toISOString(),
+  };
 }
 async function catalog(
   db: AppDb | Tx,
@@ -110,6 +126,7 @@ async function catalog(
       baseUnit: items.baseUnit,
       frequency: policies.frequency,
       tolerance: policies.tolerance,
+      thresholds: policies.thresholds,
       method: policies.method,
       gramsPerLiter: policies.gramsPerLiter,
       tareGrams: policies.tareGrams,
@@ -127,6 +144,7 @@ async function catalog(
     frequency: (row.frequency ?? "daily") as CountFrequency,
     method: row.method ?? "standard",
     tolerance: row.tolerance ?? "0.000000",
+    thresholds: row.thresholds ?? recommendedThresholds(row.name, row.baseUnit),
   }));
 }
 
@@ -172,12 +190,14 @@ export async function getCountCatalog(
   requireCountAccess(actor);
   const [all, references] = await Promise.all([
     catalog(db, actor.branchId!),
-    previousEntries(db, actor, date, phase),
+    phase === "closing" || actor.role === "admin"
+      ? previousEntries(db, actor, date, phase)
+      : Promise.resolve(new Map<string, Reference>()),
   ]);
   const due = await sessionItems(db, actor, date, phase, all, references);
   const [grouped, totals] = await Promise.all([
     presentationOptions(db, due),
-    references.size
+    actor.role === "admin" && references.size
       ? movementTotals(db, actor.branchId!)
       : Promise.resolve(new Map<string, Record<string, string>>()),
   ]);
@@ -211,17 +231,21 @@ export async function getCountCatalog(
             tareGrams,
             extraPackQuantity,
           }),
-          expectedQuantity: compareCount(
-            {
-              itemId,
-              quantity: "0.000000",
-              unitCost: null,
-              movementTotals: totals.get(itemId) ?? {},
-            },
-            valid?.entry,
-            valid?.date,
-          ).expectedQuantity,
-          referenceDate: valid?.date ?? null,
+          ...(actor.role === "admin"
+            ? {
+                expectedQuantity: compareCount(
+                  {
+                    itemId,
+                    quantity: "0.000000",
+                    unitCost: null,
+                    movementTotals: totals.get(itemId) ?? {},
+                  },
+                  valid?.entry,
+                  valid?.date,
+                ).expectedQuantity,
+                referenceDate: valid?.date ?? null,
+              }
+            : {}),
         };
       },
     ),
@@ -276,6 +300,9 @@ const policyInput = z
         itemId: z.uuid(),
         frequency: z.enum(["daily", "weekly", "excluded"]),
         tolerance: z.string().max(32),
+        normalPercent: z.string().max(32).optional(),
+        criticalPercent: z.string().max(32).optional(),
+        criticalQuantity: z.string().max(32).optional(),
         method: z.enum(["standard", "deli", "weight_volume"]).optional(),
         gramsPerLiter: z.string().max(32).optional(),
         tareGrams: z.string().max(32).optional(),
@@ -344,7 +371,36 @@ export async function updateCountPolicies(
           "El envase adicional debe tener una cantidad positiva.",
           400,
         );
+      const thresholds: CountThresholds = {
+        normalPercent:
+          change.normalPercent === undefined
+            ? item.thresholds.normalPercent
+            : decimal(change.normalPercent, 6)!,
+        criticalPercent:
+          change.criticalPercent === undefined
+            ? item.thresholds.criticalPercent
+            : decimal(change.criticalPercent, 6)!,
+        criticalQuantity:
+          change.criticalQuantity === undefined
+            ? item.thresholds.criticalQuantity
+            : change.criticalQuantity
+              ? parseCountQuantity(change.criticalQuantity, item.baseUnit)
+              : null,
+      };
+      if (
+        Number(thresholds.normalPercent) < 0 ||
+        Number(thresholds.criticalPercent) < Number(thresholds.normalPercent) ||
+        Number(thresholds.criticalPercent) > 100 ||
+        (thresholds.criticalQuantity !== null &&
+          Number(thresholds.criticalQuantity) <= 0)
+      )
+        throw new AppError(
+          "VALIDATION",
+          `Revisá los límites de ${item.name}. Los porcentajes deben estar entre 0 y 100 y el límite absoluto debe ser positivo.`,
+          400,
+        );
       return {
+        thresholds,
         itemId: change.itemId,
         frequency: change.frequency,
         method,
@@ -363,6 +419,7 @@ export async function updateCountPolicies(
         set: {
           frequency: sql`excluded.frequency`,
           tolerance: sql`excluded.tolerance`,
+          thresholds: sql`excluded.thresholds`,
           method: sql`excluded.method`,
           gramsPerLiter: sql`excluded.grams_per_liter`,
           tareGrams: sql`excluded.tare_grams`,
@@ -424,6 +481,10 @@ async function sessionItems(
     baseUnit: entry.baseUnit,
     frequency: byItem.get(entry.itemId)?.frequency ?? "daily",
     tolerance: entry.tolerance,
+    thresholds:
+      entry.thresholds ??
+      byItem.get(entry.itemId)?.thresholds ??
+      recommendedThresholds(entry.name, entry.baseUnit),
   })).sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
 }
 async function movementTotals(db: AppDb | Tx, branchId: string) {
@@ -447,6 +508,7 @@ async function movementTotals(db: AppDb | Tx, branchId: string) {
 function compareEntries(
   rows: (typeof entries.$inferSelect)[],
   previous: Map<string, Reference>,
+  phase: CountPhase,
 ) {
   const comparisons = rows.map((row) => {
     const reference = previous.get(row.itemId);
@@ -454,6 +516,7 @@ function compareEntries(
       row,
       reference?.entry.baseUnit === row.baseUnit ? reference.entry : undefined,
       reference?.entry.baseUnit === row.baseUnit ? reference.date : null,
+      phase,
     );
   });
 
@@ -474,7 +537,7 @@ export async function getCountHistory(
 ): Promise<CountHistoryRow[]> {
   requireCountAccess(actor);
   const headers = await db
-    .select(summaryFields)
+    .select({ ...summaryFields, result: counts.result })
     .from(counts)
     .innerJoin(user, eq(counts.actorId, user.id))
     .where(
@@ -485,8 +548,16 @@ export async function getCountHistory(
       ),
     )
     .orderBy(desc(counts.businessDate), asc(counts.phase));
-  if (actor.role !== "admin" || !headers.length)
-    return headers.map((header) => ({ ...summary(header), comparison: null }));
+  if (
+    !headers.length ||
+    (actor.role !== "admin" &&
+      headers.every((header) => header.result !== null))
+  )
+    return headers.map((header) => ({
+      ...summary(header),
+      result: header.result,
+      comparison: null,
+    }));
 
   const [previous, allEntries] = await Promise.all([
     previousEntries(db, actor, headers[headers.length - 1].businessDate),
@@ -519,10 +590,16 @@ export async function getCountHistory(
       const review = compareEntries(
         rows,
         header.phase === "opening" ? previous : openings,
+        header.phase,
       );
       const target = header.phase === "opening" ? openings : previous;
       for (const entry of rows) target.set(entry.itemId, { entry, date });
-      return { ...summary(header), comparison: summarizeCountReview(review) };
+      return {
+        ...summary(header),
+        result: header.result ?? summarizeCountResult(review),
+        comparison:
+          actor.role === "admin" ? summarizeCountReview(review) : null,
+      };
     })
     .reverse();
 }
@@ -535,7 +612,7 @@ export async function getDailyCount(
 ): Promise<CountDetail | null> {
   requireCountAccess(actor);
   const [header] = await db
-    .select(summaryFields)
+    .select({ ...summaryFields, result: counts.result })
     .from(counts)
     .innerJoin(user, eq(counts.actorId, user.id))
     .where(
@@ -546,21 +623,15 @@ export async function getDailyCount(
       ),
     );
   if (!header) return null;
-  const publicFields = {
-    itemId: entries.itemId,
-    name: entries.name,
-    baseUnit: entries.baseUnit,
-    quantity: entries.quantity,
-    measurement: entries.measurement,
-  };
-  if (actor.role !== "admin") {
-    const rows = await db
-      .select(publicFields)
-      .from(entries)
-      .where(eq(entries.countId, header.id))
-      .orderBy(nameOrderKeySql(entries.name), asc(entries.itemId));
-    return { summary: summary(header), entries: rows, review: null };
-  }
+  // A manager receives only the saved header/result, not past item quantities
+  // which would reveal the opening reference even during a blind count.
+  if (actor.role !== "admin" && header.result !== null)
+    return {
+      summary: summary(header),
+      result: header.result,
+      entries: [],
+      review: null,
+    };
   const [rows, previous] = await Promise.all([
     db
       .select()
@@ -569,16 +640,21 @@ export async function getDailyCount(
       .orderBy(nameOrderKeySql(entries.name), asc(entries.itemId)),
     previousEntries(db, actor, date, phase),
   ]);
+  const review = compareEntries(rows, previous, phase);
   return {
     summary: summary(header),
-    entries: rows.map(({ itemId, name, baseUnit, quantity, measurement }) => ({
-      itemId,
-      name,
-      baseUnit,
-      quantity,
-      measurement,
-    })),
-    review: compareEntries(rows, previous),
+    result: header.result ?? summarizeCountResult(review),
+    entries:
+      actor.role === "admin"
+        ? rows.map(({ itemId, name, baseUnit, quantity, measurement }) => ({
+            itemId,
+            name,
+            baseUnit,
+            quantity,
+            measurement,
+          }))
+        : [],
+    review: actor.role === "admin" ? review : null,
   };
 }
 export async function getDailyInventory(
@@ -817,6 +893,7 @@ export async function submitDailyCount(
             name: item.name,
             baseUnit: item.baseUnit,
             tolerance: item.tolerance,
+            thresholds: item.thresholds,
             quantity,
             measurement: draft ? { draft, config, presentations: packs } : null,
           };
@@ -870,16 +947,105 @@ export async function submitDailyCount(
       const costByItem = new Map(
         costs.map((cost) => [cost.itemId, cost.unitCost]),
       );
-      await tx.insert(entries).values(
-        normalized.map((item) => ({
-          ...item,
-          countId: inserted.id,
-          movementTotals: totals.get(item.itemId) ?? {},
-          unitCost: costByItem.get(item.itemId) ?? null,
-        })),
+      const recorded = normalized.map((item) => ({
+        ...item,
+        countId: inserted.id,
+        movementTotals: totals.get(item.itemId) ?? {},
+        unitCost: costByItem.get(item.itemId) ?? null,
+      }));
+      await tx.insert(entries).values(recorded);
+      const references = await previousEntries(
+        tx,
+        actor,
+        input.date,
+        input.phase,
       );
+      const review = compareEntries(recorded, references, input.phase);
+      const result = summarizeCountResult(review);
+      const names = new Map(recorded.map((row) => [row.itemId, row.name]));
+      const criticalItems = review.rows
+        .filter((row) => row.severity === "critical")
+        .map((row) => ({
+          name: names.get(row.itemId)!,
+          deviationPercent: row.deviationPercent,
+        }));
+      await tx
+        .update(counts)
+        .set({
+          result,
+          criticalItems: criticalItems.length ? criticalItems : null,
+        })
+        .where(eq(counts.id, inserted.id));
     },
     { isolationLevel: "repeatable read" },
   );
   return getDailyCount(db, actor, input.date, input.phase);
+}
+
+function requireAlertAccess(actor: Actor) {
+  requireCountAccess(actor);
+  if (actor.role !== "admin")
+    throw new AppError(
+      "FORBIDDEN",
+      "Solo los administradores pueden consultar alertas.",
+      403,
+    );
+}
+export async function getCountAlerts(
+  db: AppDb,
+  actor: Actor,
+): Promise<CountAlerts> {
+  requireAlertAccess(actor);
+  const rows = await db
+    .select({
+      ...summaryFields,
+      criticalItems: counts.criticalItems,
+      total: sql<number>`count(*) over()::int`,
+    })
+    .from(counts)
+    .innerJoin(user, eq(counts.actorId, user.id))
+    .leftJoin(
+      alertReads,
+      and(eq(alertReads.countId, counts.id), eq(alertReads.userId, actor.id)),
+    )
+    .where(
+      and(
+        eq(counts.branchId, actor.branchId!),
+        sql`${counts.criticalItems} is not null`,
+        isNull(alertReads.countId),
+      ),
+    )
+    .orderBy(desc(counts.submittedAt))
+    .limit(20);
+  return {
+    total: rows[0]?.total ?? 0,
+    alerts: rows.map((row) => ({
+      ...summary(row),
+      criticalItems: row.criticalItems!,
+    })),
+  };
+}
+export async function readCountAlert(
+  db: AppDb,
+  actor: Actor,
+  countId: string,
+  now = new Date(),
+) {
+  requireAlertAccess(actor);
+  const [row] = await db
+    .select({ id: counts.id })
+    .from(counts)
+    .where(
+      and(
+        eq(counts.id, countId),
+        eq(counts.branchId, actor.branchId!),
+        sql`${counts.criticalItems} is not null`,
+      ),
+    );
+  if (!row) throw new AppError("NOT_FOUND", "No encontramos esta alerta.", 404);
+  await db
+    .insert(alertReads)
+    .values({ countId, userId: actor.id, readAt: now })
+    .onConflictDoNothing();
+  return getCountAlerts(db, actor);
 }

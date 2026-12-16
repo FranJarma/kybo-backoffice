@@ -288,6 +288,13 @@
       "when": 1797292802000,
       "tag": "0040_daily_inventory_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797292803000,
+      "tag": "0041_daily_inventory_deviations",
+      "breakpoints": true
     }
   ]
 }

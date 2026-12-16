@@ -32,13 +32,33 @@ export type CountCatalogItem = CountItem &
   CountMethodConfig & {
     frequency: CountFrequency;
     presentations: CountPresentation[];
-    expectedQuantity: string | null;
-    referenceDate: string | null;
+    expectedQuantity?: string | null;
+    referenceDate?: string | null;
   };
+export type CountSeverity = "normal" | "warning" | "critical" | "uncompared";
+export type CountThresholds = {
+  normalPercent: string;
+  criticalPercent: string;
+  criticalQuantity: string | null;
+};
+export type CountResult = {
+  normalCount: number;
+  warningCount: number;
+  criticalCount: number;
+  uncomparedCount: number;
+  severity: CountSeverity;
+};
+export type CountCriticalItem = {
+  name: string;
+  deviationPercent: string | null;
+};
+export type CountAlert = CountSummary & { criticalItems: CountCriticalItem[] };
+export type CountAlerts = { total: number; alerts: CountAlert[] };
 export type CountPolicy = CountItem &
   CountMethodConfig & {
     frequency: CountFrequency;
     tolerance: string;
+    thresholds: CountThresholds;
   };
 export type CountCatalog = {
   items: CountCatalogItem[];
@@ -61,6 +81,9 @@ export type CountComparison = {
   previousDate: string | null;
   tolerance: string;
   outsideTolerance: boolean;
+  thresholds: CountThresholds | null;
+  deviationPercent: string | null;
+  severity: CountSeverity;
   previousQuantity: string | null;
   expectedQuantity: string | null;
   difference: string | null;
@@ -69,6 +92,7 @@ export type CountComparison = {
 };
 export type CountDetail = {
   summary: CountSummary;
+  result: CountResult | null;
   entries: CountEntry[];
   review: { previousDate: string | null; rows: CountComparison[] } | null;
 };
@@ -84,6 +108,7 @@ export type CountHistoryComparison = {
 };
 export type CountHistoryRow = CountSummary & {
   comparison: CountHistoryComparison | null;
+  result: CountResult | null;
 };
 export type CountHistoryRange = { dateFrom: string; dateTo: string };
 export type CountWorkspace = CountCatalog & {

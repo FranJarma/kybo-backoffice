@@ -3,6 +3,7 @@ import {
   check,
   date,
   jsonb,
+  index,
   numeric,
   pgTable,
   primaryKey,
@@ -14,7 +15,12 @@ import {
 import { user } from "./auth-schema";
 import { branches } from "./branch-schema";
 import { items } from "./item-schema";
-import type { CountMeasurement } from "@/modules/daily-inventory/types";
+import type {
+  CountMeasurement,
+  CountThresholds,
+  CountResult,
+  CountCriticalItem,
+} from "@/modules/daily-inventory/types";
 
 export const dailyInventoryCounts = pgTable(
   "daily_inventory_counts",
@@ -31,8 +37,13 @@ export const dailyInventoryCounts = pgTable(
       .notNull()
       .references(() => user.id),
     submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull(),
+    result: jsonb("result").$type<CountResult>(),
+    criticalItems: jsonb("critical_items").$type<CountCriticalItem[]>(),
   },
   (t) => [
+    index("daily_inventory_critical_alerts")
+      .on(t.branchId, t.submittedAt.desc())
+      .where(sql`${t.criticalItems} is not null`),
     uniqueIndex("daily_inventory_branch_date_phase").on(
       t.branchId,
       t.businessDate,
@@ -62,6 +73,7 @@ export const dailyInventoryEntries = pgTable(
       .notNull(),
     measurement: jsonb("measurement").$type<CountMeasurement>(),
     unitCost: numeric("unit_cost", { precision: 18, scale: 6 }),
+    thresholds: jsonb("thresholds").$type<CountThresholds>(),
     tolerance: numeric("tolerance", { precision: 18, scale: 6 })
       .notNull()
       .default("0"),
@@ -97,6 +109,7 @@ export const dailyInventoryPolicies = pgTable(
       precision: 18,
       scale: 6,
     }),
+    thresholds: jsonb("thresholds").$type<CountThresholds>(),
     tolerance: numeric("tolerance", { precision: 18, scale: 6 })
       .notNull()
       .default("0"),
@@ -116,4 +129,18 @@ export const dailyInventoryPolicies = pgTable(
       sql`${t.tolerance} >= 0`,
     ),
   ],
+);
+
+export const dailyInventoryAlertReads = pgTable(
+  "daily_inventory_alert_reads",
+  {
+    countId: uuid("count_id")
+      .notNull()
+      .references(() => dailyInventoryCounts.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.countId, t.userId] })],
 );

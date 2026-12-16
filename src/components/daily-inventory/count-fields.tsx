@@ -29,11 +29,13 @@ export function CountFields({
   item,
   draft,
   disabled,
+  showExpected,
   onChange,
 }: {
   item: CountCatalogItem;
   draft: QuantityDraft;
   disabled: boolean;
+  showExpected: boolean;
   onChange: (draft: QuantityDraft) => void;
 }) {
   const unit = transferEntryUnit(item.baseUnit)?.symbol;
@@ -79,16 +81,18 @@ export function CountFields({
           <div className="text-xs font-normal text-muted">Semanal</div>
         )}
       </TableCell>
-      <TableCell className="text-muted tabular-nums">
-        {item.expectedQuantity === null
-          ? "Sin referencia"
-          : `${formatTransferAmount(item.expectedQuantity, item.baseUnit)} ${unit}`}
-        {item.referenceDate && (
-          <div className="text-xs">
-            {item.referenceDate.split("-").reverse().join("/")}
-          </div>
-        )}
-      </TableCell>
+      {showExpected && (
+        <TableCell className="text-muted tabular-nums">
+          {item.expectedQuantity == null
+            ? "Sin referencia"
+            : `${formatTransferAmount(item.expectedQuantity, item.baseUnit)} ${unit}`}
+          {item.referenceDate && (
+            <div className="text-xs">
+              {item.referenceDate.split("-").reverse().join("/")}
+            </div>
+          )}
+        </TableCell>
+      )}
       <TableCell className="min-w-44">
         {deli ? (
           <div className="space-y-2">

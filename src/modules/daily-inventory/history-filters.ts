@@ -37,6 +37,8 @@ export function historyRowsMatching(
 ) {
   return rows.filter((row) => {
     if (actorId && row.actorId !== actorId) return false;
+    if (["normal", "warning", "critical", "uncompared"].includes(status))
+      return row.result?.severity === status;
     if (!canReview) return true;
     const c = row.comparison;
     if (status === "different")

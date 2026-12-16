@@ -26,6 +26,9 @@ type Change = {
   itemId: string;
   frequency: CountFrequency;
   tolerance: string;
+  normalPercent: string;
+  criticalPercent: string;
+  criticalQuantity: string;
   method: CountMethod;
   gramsPerLiter: string;
   tareGrams: string;
@@ -51,6 +54,21 @@ export function CountPolicies({
         itemId: item.itemId,
         frequency: item.frequency,
         tolerance: formatTransferAmount(item.tolerance, item.baseUnit),
+        normalPercent: formatTransferAmount(
+          item.thresholds.normalPercent,
+          "unit",
+        ),
+        criticalPercent: formatTransferAmount(
+          item.thresholds.criticalPercent,
+          "unit",
+        ),
+        criticalQuantity:
+          item.thresholds.criticalQuantity === null
+            ? ""
+            : formatTransferAmount(
+                item.thresholds.criticalQuantity,
+                item.baseUnit,
+              ),
         method: item.method,
         gramsPerLiter:
           item.gramsPerLiter === null
@@ -120,8 +138,10 @@ export function CountPolicies({
           <p className="text-sm text-muted">
             Semanal: cada siete días desde el último conteo. Para medir helado
             por peso, calibrá los gramos netos por litro y la tara del tacho
-            vacío. Tolerancia 0: cualquier diferencia genera una alerta. Los
-            controles ya registrados no cambian.
+            vacío. El límite crítico absoluto se aplica además del porcentaje.
+            En apertura, una diferencia por encima de la precisión de medición
+            genera una advertencia como mínimo. Los controles ya registrados no
+            cambian.
           </p>
         </div>
         <Input
@@ -140,7 +160,10 @@ export function CountPolicies({
               <TableHead>Frecuencia</TableHead>
               <TableHead>Método de conteo</TableHead>
               <TableHead>Envase adicional (opcional)</TableHead>
-              <TableHead>Tolerancia</TableHead>
+              <TableHead>Normal (%)</TableHead>
+              <TableHead>Crítico (&gt; %)</TableHead>
+              <TableHead>Límite crítico absoluto</TableHead>
+              <TableHead>Precisión apertura</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -249,12 +272,42 @@ export function CountPolicies({
                       </div>
                     )}
                   </TableCell>
+                  {(
+                    [
+                      "normalPercent",
+                      "criticalPercent",
+                      "criticalQuantity",
+                    ] as const
+                  ).map((key) => (
+                    <TableCell key={key}>
+                      <div className="flex items-center gap-1">
+                        <Input
+                          className="h-11 w-24 text-right"
+                          inputMode="decimal"
+                          aria-label={`${key === "normalPercent" ? "Tolerancia normal" : key === "criticalPercent" ? "Tolerancia crítica" : "Límite absoluto"} de ${item.name}`}
+                          value={value(item)[key]}
+                          disabled={saving}
+                          placeholder={
+                            key === "criticalQuantity" ? "—" : undefined
+                          }
+                          onChange={(event) =>
+                            change(item, { [key]: event.target.value })
+                          }
+                        />
+                        <span className="text-sm text-muted">
+                          {key === "criticalQuantity"
+                            ? transferEntryUnit(item.baseUnit)?.symbol
+                            : "%"}
+                        </span>
+                      </div>
+                    </TableCell>
+                  ))}
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <Input
                         className="h-11 w-28 text-right"
                         inputMode="decimal"
-                        aria-label={`Tolerancia de ${item.name}`}
+                        aria-label={`Precisión de apertura de ${item.name}`}
                         value={value(item).tolerance}
                         onChange={(event) =>
                           change(item, { tolerance: event.target.value })

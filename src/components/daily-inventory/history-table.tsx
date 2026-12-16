@@ -7,6 +7,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ResultSummary } from "./result";
 import { money } from "@/lib/number-format";
 import type {
   CountHistoryRow,
@@ -43,45 +44,26 @@ export function CountHistoryTable({
             <TableHead>Control</TableHead>
             <TableHead>Hora</TableHead>
             <TableHead>Registrado por</TableHead>
+            <TableHead>Resultado</TableHead>
             {canReview && (
               <>
-                <TableHead>Estado</TableHead>
                 <TableHead className="text-right">Insumos faltantes</TableHead>
                 <TableHead className="text-right">Insumos sobrantes</TableHead>
                 <TableHead className="text-right">Faltante estimado</TableHead>
               </>
             )}
-            <TableHead className="text-right">Acciones</TableHead>
+            {canReview && (
+              <TableHead className="text-right">Acciones</TableHead>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
           {rows.map((row) => {
             const comparison = row.comparison;
             const comparable = !!comparison?.comparedCount;
-            const different =
-              !!comparison &&
-              comparison.missingCount + comparison.excessCount > 0;
-            const partial = !!comparison?.uncomparedCount;
             const allCostsMissing =
               !!comparison?.missingCount &&
               comparison.missingCostCount === comparison.missingCount;
-            const status = !comparison?.previousDate
-              ? "Primera referencia"
-              : !comparable
-                ? "Sin referencia"
-                : different
-                  ? comparison?.outsideToleranceCount
-                    ? "Fuera de tolerancia"
-                    : "Dentro de tolerancia"
-                  : partial
-                    ? "Comparación parcial"
-                    : "Sin diferencias";
-            const statusClass =
-              different && comparison?.outsideToleranceCount
-                ? "bg-red-50 text-red-800"
-                : comparable && !partial && !different
-                  ? "bg-emerald-50 text-emerald-800"
-                  : "bg-amber-50 text-amber-800";
             return (
               <TableRow
                 key={row.id}
@@ -99,23 +81,11 @@ export function CountHistoryTable({
                 <TableCell className="whitespace-normal">
                   {row.actorName}
                 </TableCell>
+                <TableCell className="whitespace-normal">
+                  <ResultSummary result={row.result} />
+                </TableCell>
                 {canReview && (
                   <>
-                    <TableCell className="whitespace-normal">
-                      <span
-                        className={`inline-block rounded-md px-2 py-1 text-xs font-semibold ${statusClass}`}
-                      >
-                        {status}
-                      </span>
-                      {comparison?.previousDate && (
-                        <div className="mt-1 text-xs text-muted">
-                          Última ref. {formatDate(comparison.previousDate)}
-                          {partial && comparable
-                            ? ` · ${comparison.uncomparedCount} sin referencia`
-                            : ""}
-                        </div>
-                      )}
-                    </TableCell>
                     <TableCell
                       className={`text-right tabular-nums ${comparison?.missingCount ? "font-bold text-red-700" : ""}`}
                     >
@@ -142,17 +112,19 @@ export function CountHistoryTable({
                     </TableCell>
                   </>
                 )}
-                <TableCell className="text-right">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={reading}
-                    onClick={() => onSelect(row.businessDate, row.phase)}
-                    aria-label={`Ver ${row.phase === "opening" ? "apertura" : "cierre"} del ${formatDate(row.businessDate)}`}
-                  >
-                    Ver detalle
-                  </Button>
-                </TableCell>
+                {canReview && (
+                  <TableCell className="text-right">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={reading}
+                      onClick={() => onSelect(row.businessDate, row.phase)}
+                      aria-label={`Ver ${row.phase === "opening" ? "apertura" : "cierre"} del ${formatDate(row.businessDate)}`}
+                    >
+                      Ver detalle
+                    </Button>
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}

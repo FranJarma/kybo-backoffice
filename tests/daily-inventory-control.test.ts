@@ -16,9 +16,12 @@ import {
   emptyDraft,
   defaultCountMethod,
 } from "../src/modules/daily-inventory/quantities";
+import { recommendedThresholds } from "../src/modules/daily-inventory/thresholds";
 import { compareCount } from "../src/modules/daily-inventory/comparison";
 import {
   getDailyInventory,
+  getCountAlerts,
+  readCountAlert,
   getCountCatalog,
   updateCountPolicies,
   getDailyCount,
@@ -44,6 +47,9 @@ beforeAll(async () => {
   );
   await fixture.client.exec(
     await readFile("drizzle/0040_daily_inventory_sessions.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0041_daily_inventory_deviations.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -112,6 +118,20 @@ it("compares recorded sales and receipts without counting a later bookkeeping ad
 
 it("records complete counts, preserves stock, compares actual movements and restricts private data", async () => {
   const { db, itemId, lotId } = fixture;
+  await updateCountPolicies(
+    db,
+    admin,
+    [
+      {
+        itemId,
+        frequency: "daily",
+        tolerance: "0",
+        normalPercent: "2",
+        criticalPercent: "5",
+      },
+    ],
+    dayOne,
+  );
   const first = await getDailyInventory(db, manager, dayOne);
   expect(first.items.map((item) => item.name)).toEqual([
     "Agua",
@@ -208,11 +228,20 @@ it("records complete counts, preserves stock, compares actual movements and rest
   const closingDate = new Date("2026-12-16T03:05:00Z"); // after local midnight
   const pending = await getDailyInventory(db, manager, closingDate);
   expect(pending.previousClosingDate).toBe(input.date);
-  const expected = await getCountCatalog(db, manager, input.date, "closing");
+  const blind = await getCountCatalog(db, manager, input.date, "closing");
+  expect(
+    blind.items.every(
+      (row) =>
+        !("expectedQuantity" in row) &&
+        !("referenceDate" in row) &&
+        !("thresholds" in row),
+    ),
+  ).toBe(true);
+  const expected = await getCountCatalog(db, admin, input.date, "closing");
   expect(
     expected.items.find((row) => row.itemId === itemId)?.expectedQuantity,
   ).toBe("10.000000");
-  expect(expected.policies).toBeNull();
+  expect(blind.policies).toBeNull();
   expect(
     expected.items.every(
       (row) => !("tolerance" in row) && !("difference" in row),
@@ -233,6 +262,14 @@ it("records complete counts, preserves stock, compares actual movements and rest
     phase: "closing",
   });
   expect(closed?.review).toBeNull();
+  expect(closed?.entries).toEqual([]);
+  expect(closed?.result).toMatchObject({
+    criticalCount: 2,
+    severity: "critical",
+  });
+  expect(
+    await submitDailyCount(db, manager, closingInput, closingDate),
+  ).toEqual(closed);
   const review = await getDailyCount(db, admin, input.date, "closing");
   expect(
     review?.review?.rows.find((row) => row.itemId === itemId),
@@ -247,7 +284,9 @@ it("records complete counts, preserves stock, compares actual movements and rest
   expect(newDay.previousClosingDate).toBeNull();
   expect(newDay.phase).toBe("opening");
   expect(
-    newDay.items.find((row) => row.itemId === itemId)?.expectedQuantity,
+    (await getCountCatalog(db, admin, newDay.today, "opening")).items.find(
+      (row) => row.itemId === itemId,
+    )?.expectedQuantity,
   ).toBe("9.000000");
   const nextInput = {
     ...input,
@@ -257,13 +296,8 @@ it("records complete counts, preserves stock, compares actual movements and rest
   };
   const next = await submitDailyCount(db, manager, nextInput, dayTwo);
   expect(next?.review).toBeNull();
-  expect(
-    next?.entries.every(
-      (row) =>
-        Object.keys(row).sort().join() ===
-        "baseUnit,itemId,measurement,name,quantity",
-    ),
-  ).toBe(true);
+  expect(next?.entries).toEqual([]);
+  expect(next?.result).toMatchObject({ normalCount: 2, severity: "normal" });
   expect(
     (await getDailyCount(db, admin, nextInput.date))?.review?.rows.every(
       (row) => row.difference === "0.000000",
@@ -318,6 +352,52 @@ it("records complete counts, preserves stock, compares actual movements and rest
   expect(managerHistory).toEqual(
     history.map((row) => ({ ...row, comparison: null })),
   );
+  expect(
+    historyRowsMatching(managerHistory, manager.id, "critical", false),
+  ).toEqual([managerHistory[2]]);
+  await expect(getCountAlerts(db, manager)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    readCountAlert(db, manager, closed!.summary.id),
+  ).rejects.toMatchObject({ status: 403 });
+  const alerts = await getCountAlerts(db, admin);
+  expect(alerts).toMatchObject({
+    total: 1,
+    alerts: [
+      {
+        id: closed!.summary.id,
+        criticalItems: [expect.any(Object), expect.any(Object)],
+      },
+    ],
+  });
+  expect(
+    await getCountAlerts(db, { ...admin, branchId: randomUUID() }),
+  ).toEqual({ total: 0, alerts: [] });
+  await expect(
+    readCountAlert(
+      db,
+      { ...admin, branchId: randomUUID() },
+      closed!.summary.id,
+    ),
+  ).rejects.toMatchObject({ status: 404 });
+  const otherAdmin = { ...admin, id: randomUUID() };
+  await db
+    .insert(schema.user)
+    .values({
+      id: otherAdmin.id,
+      name: "Otro administrador",
+      email: `${otherAdmin.id}@example.invalid`,
+    });
+  expect(await readCountAlert(db, admin, closed!.summary.id)).toEqual({
+    total: 0,
+    alerts: [],
+  });
+  expect(await readCountAlert(db, admin, closed!.summary.id)).toEqual({
+    total: 0,
+    alerts: [],
+  });
+  expect((await getCountAlerts(db, otherAdmin)).total).toBe(1);
   expect(
     historyRowsMatching(managerHistory, manager.id, "different", false),
   ).toEqual(managerHistory);
@@ -497,7 +577,15 @@ it("schedules weekly counts, uses earlier item reference and keeps tolerance pri
   await updateCountPolicies(
     db,
     admin,
-    [{ itemId: secondItem, frequency: "excluded", tolerance: "0" }],
+    [
+      {
+        itemId: secondItem,
+        frequency: "excluded",
+        tolerance: "0",
+        normalPercent: "0",
+        criticalPercent: "0",
+      },
+    ],
     countDate,
   );
   expect(await getDailyCount(db, admin, raw.date)).toEqual(detail);
@@ -618,7 +706,9 @@ it("recomputes and snapshots physical measurements server-side", async () => {
   input.quantities[1].quantity = "2";
   const recorded = await submitDailyCount(db, manager, input, now);
   expect(
-    recorded?.entries.find((row) => row.itemId === secondItem),
+    (await getDailyCount(db, admin, workspace.today))?.entries.find(
+      (row) => row.itemId === secondItem,
+    ),
   ).toMatchObject({
     quantity: "2000.000000",
     measurement: {
@@ -627,4 +717,79 @@ it("recomputes and snapshots physical measurements server-side", async () => {
     },
   });
   expect(await submitDailyCount(db, manager, input, now)).toEqual(recorded);
+});
+
+it("applies exact percentage and absolute limits, prioritizes overnight deviations and handles zero or missing references", () => {
+  const evaluate = (
+    name: string,
+    baseUnit: string,
+    expected: string | null,
+    real: string,
+    phase: "opening" | "closing" = "closing",
+  ) =>
+    compareCount(
+      {
+        itemId: "x",
+        quantity: real,
+        unitCost: null,
+        movementTotals: {},
+        thresholds: recommendedThresholds(name, baseUnit),
+      },
+      expected === null
+        ? undefined
+        : { quantity: expected, movementTotals: {} },
+      "2026-12-15",
+      phase,
+    );
+  expect(
+    evaluate("Perlas explosivas de mango", "g", "3000.000000", "2880.000000"),
+  ).toMatchObject({ deviationPercent: "-4.000000", severity: "critical" });
+  expect(
+    evaluate("Jamon cocido", "g", "3000.000000", "2900.000000"),
+  ).toMatchObject({ severity: "warning", deviationPercent: "-3.333333" });
+  expect(evaluate("Leche", "ml", "10000.000000", "9000.000000")).toMatchObject({
+    severity: "warning",
+  });
+  expect(evaluate("Leche", "ml", "10000.000000", "8500.000000")).toMatchObject({
+    severity: "warning",
+  });
+  expect(evaluate("Leche", "ml", "10000.000000", "8499.000000")).toMatchObject({
+    severity: "critical",
+  });
+  expect(
+    evaluate(
+      "Vaso descartable de 500ml con tapa",
+      "unit",
+      "300.000000",
+      "297.000000",
+    ),
+  ).toMatchObject({ severity: "critical" });
+  expect(
+    evaluate("Matcha en polvo verde", "g", "150.000000", "149.000000"),
+  ).toMatchObject({ severity: "normal" });
+  expect(
+    evaluate(
+      "Matcha en polvo verde",
+      "g",
+      "150.000000",
+      "149.000000",
+      "opening",
+    ),
+  ).toMatchObject({ severity: "warning" });
+  expect(evaluate("Leche", "ml", null, "9000.000000")).toMatchObject({
+    severity: "uncompared",
+    deviationPercent: null,
+  });
+  expect(evaluate("Leche", "ml", "0.000000", "0.000000")).toMatchObject({
+    severity: "normal",
+    deviationPercent: "0.000000",
+  });
+  expect(evaluate("Leche", "ml", "0.000000", "1.000000")).toMatchObject({
+    severity: "critical",
+    deviationPercent: null,
+  });
+  expect(evaluate("Leche", "ml", "-1.000000", "1.000000")).toMatchObject({
+    severity: "critical",
+    deviationPercent: null,
+  });
 });
