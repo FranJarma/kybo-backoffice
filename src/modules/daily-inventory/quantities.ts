@@ -104,6 +104,26 @@ export function countPresentations(
     },
   ];
 }
+export function isCountDepot(locationName?: string) {
+  return (
+    locationName
+      ?.normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLowerCase()
+      .startsWith("deposito") ?? false
+  );
+}
+
+export function countClosedFirst(
+  item: Pick<CountCatalogItem, "method" | "presentations">,
+  locationName?: string,
+) {
+  return (
+    isCountDepot(locationName) &&
+    (item.method === "deli" || item.presentations.length > 0)
+  );
+}
+
 // Use the same presentation list in the UI and on the server.
 export function locationPresentations(
   packs: CountPresentation[],
@@ -111,11 +131,7 @@ export function locationPresentations(
   locationName: string,
 ) {
   const mode = config.presentationMode ?? "station";
-  const isDepot = locationName
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .startsWith("deposito");
+  const isDepot = isCountDepot(locationName);
   if (mode === "both") return packs;
   if (isDepot)
     return mode === "groups_station"
@@ -148,7 +164,9 @@ export function measuredQuantity(
   > &
     Partial<Pick<CountCatalogItem, "extraPackQuantity">>,
   draft: QuantityDraft,
+  locationName?: string,
 ) {
+  const closedFirst = countClosedFirst(item, locationName);
   if (
     draft.openFraction?.trim() &&
     (item.method !== "volume_fraction" || draft.loose.trim())
@@ -181,8 +199,18 @@ export function measuredQuantity(
   if (item.method === "deli") {
     const pieces = whole(draft.pieces);
     const sealed = integer(parseCountQuantity(draft.sealedKg, "g"));
-    const opened = integer(parseCountQuantity(draft.openKg, "g"));
-    const sliced = integer(parseCountQuantity(draft.slicedKg, "g"));
+    const opened = integer(
+      parseCountQuantity(
+        closedFirst && !draft.openKg.trim() ? "0" : draft.openKg,
+        "g",
+      ),
+    );
+    const sliced = integer(
+      parseCountQuantity(
+        closedFirst && !draft.slicedKg.trim() ? "0" : draft.slicedKg,
+        "g",
+      ),
+    );
     if ((pieces === 0n) !== (sealed === 0n))
       throw new AppError(
         "VALIDATION",
@@ -210,6 +238,14 @@ export function measuredQuantity(
     item.gramsPerLiter &&
     item.tareGrams !== null
   ) {
+    // A completed count of sealed packages doesn't require measuring absent open containers.
+    if (
+      closedFirst &&
+      entered &&
+      !draft.openContainers.trim() &&
+      !draft.grossKg.trim()
+    )
+      return safeQuantity(total);
     const containers = whole(draft.openContainers);
     const gross = integer(parseCountQuantity(draft.grossKg, "g"));
     const net = gross - containers * integer(item.tareGrams);

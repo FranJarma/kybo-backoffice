@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CountFields } from "@/components/daily-inventory/count-fields";
 import { readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import * as schema from "../src/db/schema";
@@ -1247,4 +1250,124 @@ it("validates and persists the fractional count method per location", async () =
       }),
     ]),
   });
+});
+
+it("accepts closed-only depot counts for every applicable method and keeps open exceptions additive", () => {
+  const deli = {
+    ...defaultCountMethod,
+    method: "deli" as const,
+    baseUnit: "g",
+    presentations: [],
+  };
+  const closedDeli = { ...emptyDraft(), pieces: "2", sealedKg: "5,8" };
+  expect(measuredQuantity(deli, closedDeli, "Depósito")).toBe("5800.000000");
+  expect(
+    measuredQuantity(deli, { ...closedDeli, openKg: "0,2" }, "Depósito"),
+  ).toBe("6000.000000");
+  expect(() =>
+    measuredQuantity(deli, closedDeli, "Estación de Trabajo"),
+  ).toThrow();
+  const ice = {
+    ...defaultCountMethod,
+    method: "weight_volume" as const,
+    baseUnit: "ml",
+    gramsPerLiter: "470.000000",
+    tareGrams: "300.000000",
+    presentations: [{ id: "tub", name: "Tacho", baseQuantity: "10000.000000" }],
+  };
+  const closedIce = { ...emptyDraft(), packs: { tub: "2" } };
+  expect(measuredQuantity(ice, closedIce, "Depósito")).toBe("20000.000000");
+  expect(
+    measuredQuantity(
+      ice,
+      { ...closedIce, openContainers: "1", grossKg: "0,77" },
+      "Depósito",
+    ),
+  ).toBe("21000.000000");
+  expect(() =>
+    measuredQuantity(ice, { ...closedIce, openContainers: "1" }, "Depósito"),
+  ).toThrow();
+  expect(() =>
+    measuredQuantity(ice, closedIce, "Estación de Trabajo"),
+  ).toThrow();
+  const milk = {
+    ...defaultCountMethod,
+    method: "volume_fraction" as const,
+    baseUnit: "ml",
+    extraPackQuantity: "1000.000000",
+    presentations: [
+      { id: "sachet", name: "Sachet", baseQuantity: "1000.000000" },
+    ],
+  };
+  expect(
+    measuredQuantity(
+      milk,
+      { ...emptyDraft(), packs: { sachet: "6" } },
+      "Depósito",
+    ),
+  ).toBe("6000.000000");
+  expect(
+    measuredQuantity(
+      milk,
+      { ...emptyDraft(), packs: { sachet: "6" }, openFraction: "0,5" },
+      "Depósito",
+    ),
+  ).toBe("6500.000000");
+  expect(
+    measuredQuantity(
+      { ...defaultCountMethod, baseUnit: "unit", presentations: [] },
+      { ...emptyDraft(), loose: "7" },
+      "Depósito",
+    ),
+  ).toBe("7.000000");
+  expect(() => measuredQuantity(milk, emptyDraft(), "Depósito")).toThrow();
+});
+
+it("shows only master packages by default in the depot without losing a recorded exception", () => {
+  const item = {
+    ...defaultCountMethod,
+    itemId: "cups",
+    name: "Vasos",
+    baseUnit: "unit",
+    frequency: "daily" as const,
+    presentationMode: "groups_station" as const,
+    extraPackQuantity: "100.000000",
+    presentations: [
+      { id: "case", name: "Bulto", baseQuantity: "1000.000000" },
+      { id: "extra", name: "Grupo", baseQuantity: "100.000000" },
+    ],
+  };
+  const markup = (locationName: string, draft = emptyDraft()) =>
+    renderToStaticMarkup(
+      createElement(CountFields, {
+        item: {
+          ...item,
+          presentations: locationPresentations(
+            item.presentations,
+            item,
+            locationName,
+          ),
+        },
+        locationName,
+        draft,
+        disabled: false,
+        showExpected: false,
+        onChange: () => {},
+      }),
+    );
+  const depot = markup("Depósito");
+  expect(depot).toContain("Envases cerrados de Vasos — Bulto");
+  expect(depot).toContain("Registrar abierto / suelto de Vasos");
+  expect(depot).not.toContain("Envases cerrados de Vasos — Grupo");
+  expect(depot).not.toContain("Cantidad de Vasos");
+  const exception = markup("Depósito", {
+    ...emptyDraft(),
+    packs: { case: "1", extra: "2" },
+  });
+  expect(exception).toContain("Envases cerrados de Vasos — Grupo");
+  expect(exception).toContain("Cantidad de Vasos");
+  const station = markup("Estación de Trabajo");
+  expect(station).not.toContain("Envases cerrados de Vasos — Bulto");
+  expect(station).toContain("Envases cerrados de Vasos — Grupo");
+  expect(station).toContain("Cantidad de Vasos");
 });

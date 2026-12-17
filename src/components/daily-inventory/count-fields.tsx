@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -8,9 +9,12 @@ import {
 import {
   emptyDraft,
   measuredQuantity,
+  countClosedFirst,
+  isCountDepot,
 } from "@/modules/daily-inventory/quantities";
 import type {
   CountCatalogItem,
+  CountPresentation,
   QuantityDraft,
 } from "@/modules/daily-inventory/types";
 export type { QuantityDraft } from "@/modules/daily-inventory/types";
@@ -18,29 +22,62 @@ export type { QuantityDraft } from "@/modules/daily-inventory/types";
 export function emptyQuantity(): QuantityDraft {
   return emptyDraft();
 }
-export function totalAmount(item: CountCatalogItem, draft?: QuantityDraft) {
+export function totalAmount(
+  item: CountCatalogItem,
+  draft?: QuantityDraft,
+  locationName?: string,
+) {
   if (!draft) return null;
   try {
-    return formatTransferAmount(measuredQuantity(item, draft), item.baseUnit);
+    return formatTransferAmount(
+      measuredQuantity(item, draft, locationName),
+      item.baseUnit,
+    );
   } catch {
     return null;
   }
 }
 export function CountFields({
   item,
+  locationName,
   draft,
   disabled,
   showExpected,
   onChange,
 }: {
   item: CountCatalogItem;
+  locationName: string;
   draft: QuantityDraft;
   disabled: boolean;
   showExpected: boolean;
   onChange: (draft: QuantityDraft) => void;
 }) {
   const unit = transferEntryUnit(item.baseUnit)?.symbol;
-  const total = totalAmount(item, draft);
+  const total = totalAmount(item, draft, locationName);
+  const closedFirst = countClosedFirst(item, locationName);
+  const directDepot = isCountDepot(locationName) && !closedFirst;
+  const exceptionPacks =
+    closedFirst &&
+    item.presentationMode === "groups_station" &&
+    item.presentations.some((pack) => pack.id !== "extra")
+      ? item.presentations.filter((pack) => pack.id === "extra")
+      : [];
+  const primaryPacks = item.presentations.filter(
+    (pack) => !exceptionPacks.includes(pack),
+  );
+  const [openExpanded, setOpenExpanded] = useState(false);
+  const hasOpen =
+    [
+      draft.loose,
+      draft.looseKg,
+      draft.openFraction,
+      draft.openKg,
+      draft.slicedKg,
+      draft.openContainers,
+      draft.grossKg,
+    ].some((value) => value?.trim()) ||
+    exceptionPacks.some((pack) => draft.packs[pack.id]?.trim());
+  const showOpen = !closedFirst || openExpanded || hasOpen;
   const deli = item.method === "deli";
   const fraction = item.method === "volume_fraction";
   const weight =
@@ -85,6 +122,91 @@ export function CountFields({
       </label>
     );
   }
+  function packField(pack: CountPresentation) {
+    return (
+      <label key={pack.id} className="block space-y-1 text-sm text-muted">
+        {pack.name} · {formatTransferAmount(pack.baseQuantity, item.baseUnit)}{" "}
+        {unit}
+        <Input
+          inputMode="numeric"
+          autoComplete="off"
+          disabled={disabled}
+          className="h-11 text-right text-brand tabular-nums"
+          aria-label={`Envases cerrados de ${item.name} — ${pack.name}`}
+          placeholder="—"
+          maxLength={12}
+          value={draft.packs[pack.id] ?? ""}
+          onChange={(event) =>
+            onChange({
+              ...draft,
+              packs: { ...draft.packs, [pack.id]: event.target.value },
+            })
+          }
+        />
+      </label>
+    );
+  }
+  const openFields = deli ? (
+    <div className="space-y-2">
+      {field("Piezas abiertas (neto)", "openKg", "kg")}
+      {field("Feteado (neto)", "slicedKg", "kg")}
+    </div>
+  ) : weight ? (
+    <div className="space-y-2">
+      {field("Envases abiertos", "openContainers", "unid.", true)}
+      {field("Peso bruto total", "grossKg", "kg")}
+    </div>
+  ) : fraction ? (
+    <div className="space-y-2">
+      {field("Envases abiertos (estimado)", "openFraction", "unid.")}
+      <div className="flex flex-wrap gap-1">
+        {[
+          ["¼", "0,25"],
+          ["½", "0,5"],
+          ["¾", "0,75"],
+          ["1", "1"],
+        ].map(([label, value]) => (
+          <Button
+            key={value}
+            type="button"
+            size="sm"
+            variant={draft.openFraction === value ? "default" : "outline"}
+            disabled={disabled}
+            aria-label={`${label} de envase de ${item.name}`}
+            aria-pressed={draft.openFraction === value}
+            onClick={() =>
+              onChange({ ...draft, openFraction: value, loose: "" })
+            }
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      <p className="text-xs text-muted">
+        Cada envase:{" "}
+        {item.extraPackQuantity &&
+          formatTransferAmount(item.extraPackQuantity, item.baseUnit)}{" "}
+        {unit}. Sumá fracciones si hay varios abiertos.
+      </p>
+      {field("O medir el volumen restante", "loose", "ml")}
+    </div>
+  ) : (
+    <div className="space-y-1">
+      {item.baseUnit === "g"
+        ? field("Peso neto", "looseKg", "kg")
+        : field(
+            "Cantidad",
+            "loose",
+            item.baseUnit === "unit" ? "unid." : item.baseUnit,
+            item.baseUnit === "unit",
+          )}
+      {item.method === "weight_volume" && (
+        <p className="text-xs text-muted">
+          Medí en ml hasta calibrar el peso del insumo.
+        </p>
+      )}
+    </div>
+  );
   return (
     <TableRow>
       <TableCell className="whitespace-normal font-medium">
@@ -101,12 +223,25 @@ export function CountFields({
                 onChange({
                   ...emptyQuantity(),
                   ...(deli
-                    ? { pieces: "0", sealedKg: "0", openKg: "0", slicedKg: "0" }
-                    : weight
-                      ? { openContainers: "0", grossKg: "0" }
-                      : item.baseUnit === "g"
-                        ? { looseKg: "0" }
-                        : { loose: "0" }),
+                    ? {
+                        pieces: "0",
+                        sealedKg: "0",
+                        ...(closedFirst ? {} : { openKg: "0", slicedKg: "0" }),
+                      }
+                    : closedFirst
+                      ? {
+                          packs: Object.fromEntries(
+                            (primaryPacks.length
+                              ? primaryPacks
+                              : item.presentations
+                            ).map((pack) => [pack.id, "0"]),
+                          ),
+                        }
+                      : weight
+                        ? { openContainers: "0", grossKg: "0" }
+                        : item.baseUnit === "g"
+                          ? { looseKg: "0" }
+                          : { loose: "0" }),
                 })
               }
             >
@@ -137,101 +272,32 @@ export function CountFields({
             {field("Peso neto de piezas cerradas", "sealedKg", "kg")}
           </div>
         ) : item.presentations.length ? (
-          <div className="space-y-2">
-            {item.presentations.map((pack) => (
-              <label
-                key={pack.id}
-                className="block space-y-1 text-sm text-muted"
-              >
-                {pack.name} ·{" "}
-                {formatTransferAmount(pack.baseQuantity, item.baseUnit)} {unit}
-                <Input
-                  inputMode="numeric"
-                  autoComplete="off"
-                  disabled={disabled}
-                  className="h-11 text-right text-brand tabular-nums"
-                  aria-label={`Envases cerrados de ${item.name} — ${pack.name}`}
-                  placeholder="—"
-                  maxLength={12}
-                  value={draft.packs[pack.id] ?? ""}
-                  onChange={(event) =>
-                    onChange({
-                      ...draft,
-                      packs: { ...draft.packs, [pack.id]: event.target.value },
-                    })
-                  }
-                />
-              </label>
-            ))}
-          </div>
+          <div className="space-y-2">{primaryPacks.map(packField)}</div>
+        ) : directDepot ? (
+          openFields
         ) : (
           <span className="text-muted">—</span>
         )}
       </TableCell>
       <TableCell className="min-w-36">
-        {deli ? (
+        {directDepot ? (
+          <span className="text-muted">—</span>
+        ) : showOpen ? (
           <div className="space-y-2">
-            {field("Piezas abiertas (neto)", "openKg", "kg")}
-            {field("Feteado (neto)", "slicedKg", "kg")}
-          </div>
-        ) : weight ? (
-          <div className="space-y-2">
-            {field("Envases abiertos", "openContainers", "unid.", true)}
-            {field("Peso bruto total", "grossKg", "kg")}
-          </div>
-        ) : fraction ? (
-          <div className="space-y-2">
-            {field("Envases abiertos (estimado)", "openFraction", "unid.")}
-            <div className="flex flex-wrap gap-1">
-              {[
-                ["¼", "0,25"],
-                ["½", "0,5"],
-                ["¾", "0,75"],
-                ["1", "1"],
-              ].map(([label, value]) => (
-                <Button
-                  key={value}
-                  type="button"
-                  size="sm"
-                  variant={draft.openFraction === value ? "default" : "outline"}
-                  disabled={disabled}
-                  aria-label={`${label} de envase de ${item.name}`}
-                  aria-pressed={draft.openFraction === value}
-                  onClick={() =>
-                    onChange({ ...draft, openFraction: value, loose: "" })
-                  }
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-            <p className="text-xs text-muted">
-              Cada envase:{" "}
-              {item.extraPackQuantity &&
-                formatTransferAmount(
-                  item.extraPackQuantity,
-                  item.baseUnit,
-                )}{" "}
-              {unit}. Sumá fracciones si hay varios abiertos.
-            </p>
-            {field("O medir el volumen restante", "loose", "ml")}
+            {exceptionPacks.map(packField)}
+            {openFields}
           </div>
         ) : (
-          <div className="space-y-1">
-            {item.baseUnit === "g"
-              ? field("Peso neto", "looseKg", "kg")
-              : field(
-                  "Cantidad",
-                  "loose",
-                  item.baseUnit === "unit" ? "unid." : item.baseUnit,
-                  item.baseUnit === "unit",
-                )}
-            {item.method === "weight_volume" && (
-              <p className="text-xs text-muted">
-                Medí en ml hasta calibrar el peso del insumo.
-              </p>
-            )}
-          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="link"
+            disabled={disabled}
+            aria-label={`Registrar abierto / suelto de ${item.name}`}
+            onClick={() => setOpenExpanded(true)}
+          >
+            Registrar abierto / suelto
+          </Button>
         )}
       </TableCell>
       <TableCell className="text-right font-semibold tabular-nums">

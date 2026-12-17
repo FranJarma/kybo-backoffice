@@ -26,6 +26,7 @@ import { integer, safeQuantity } from "@/modules/inventory/decimal";
 import {
   measuredQuantity,
   forCountLocation,
+  isCountDepot,
 } from "@/modules/daily-inventory/quantities";
 import {
   formatTransferAmount,
@@ -797,7 +798,11 @@ export function DailyInventoryManager({
           const value = draft[draftKey(location.id, item.itemId)];
           if (!value) throw new Error("Uncounted");
           sum += integer(
-            measuredQuantity(forCountLocation(item, location.name), value),
+            measuredQuantity(
+              forCountLocation(item, location.name),
+              value,
+              location.name,
+            ),
           );
           countedByLocation.set(
             location.id,
@@ -1095,8 +1100,16 @@ export function DailyInventoryManager({
                             {initial.canReview && (
                               <TableHead>Stock esperado</TableHead>
                             )}
-                            <TableHead>Envases cerrados</TableHead>
-                            <TableHead>Suelto / abierto</TableHead>
+                            <TableHead>
+                              {isCountDepot(location.name)
+                                ? "Bultos / cantidad"
+                                : "Envases cerrados"}
+                            </TableHead>
+                            <TableHead>
+                              {isCountDepot(location.name)
+                                ? "Abierto / suelto (excepción)"
+                                : "Suelto / abierto"}
+                            </TableHead>
                             <TableHead className="text-right">Total</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -1113,6 +1126,7 @@ export function DailyInventoryManager({
                                 draft[draftKey(location.id, item.itemId)] ??
                                 emptyQuantity()
                               }
+                              locationName={location.name}
                               disabled={saving || starting}
                               showExpected={initial.canReview}
                               onChange={(value) => {

@@ -1047,6 +1047,7 @@ export async function submitDailyCount(
                 quantity: measuredQuantity(
                   { ...measureConfig, presentations: localPacks },
                   localDraft,
+                  location.name,
                 ),
                 measurement: {
                   draft: localDraft,
@@ -1089,6 +1090,7 @@ export async function submitDailyCount(
                 ),
               },
               draft,
+              branchLocations[0].name,
             ) !== quantity
           )
             throw new AppError(

@@ -66,7 +66,25 @@ test("tablet count retains edits, retries a failed save and does not display pri
   ).toHaveCount(0);
   await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("0");
   await page.getByRole("textbox", { name: "Buscar insumo" }).fill("Leche");
-  await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("2500");
+  await expect(
+    page.getByRole("textbox", { name: "Envases abiertos (estimado) de Leche" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("textbox", { name: "Envases cerrados de Leche — Sachet" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("textbox", { name: "Envases cerrados de Leche — Caja" })
+    .fill("1");
+  await page
+    .getByRole("button", { name: "Registrar abierto / suelto de Leche" })
+    .click();
+  await page
+    .getByRole("textbox", { name: "Envases cerrados de Leche — Sachet" })
+    .fill("2");
+  await page.getByRole("button", { name: "½ de envase de Leche" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Envases abiertos (estimado) de Leche" }),
+  ).toHaveValue("0,5");
   await page.getByRole("textbox", { name: "Buscar insumo" }).clear();
   await expect(
     page.getByRole("textbox", { name: "Cantidad de Vasos" }),
@@ -76,7 +94,12 @@ test("tablet count retains edits, retries a failed save and does not display pri
   ).toBeDisabled();
   await page.getByRole("tab", { name: /Estación de Trabajo/ }).click();
   await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("5");
-  await page.getByRole("textbox", { name: "Cantidad de Leche" }).fill("1000");
+  await expect(
+    page.getByRole("textbox", { name: "Envases abiertos (estimado) de Leche" }),
+  ).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Envases cerrados de Leche — Sachet" })
+    .fill("1");
   await page.getByRole("tab", { name: /Depósito/ }).click();
   await expect(
     page.getByRole("textbox", { name: "Cantidad de Vasos" }),
@@ -85,8 +108,8 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await page.getByRole("button", { name: "Guardar control" }).click();
   await expect(page.getByRole("alert")).toContainText("No pudimos guardar");
   await expect(
-    page.getByRole("textbox", { name: "Cantidad de Leche" }),
-  ).toHaveValue("2500");
+    page.getByRole("textbox", { name: "Envases abiertos (estimado) de Leche" }),
+  ).toHaveValue("0,5");
   await page.getByRole("button", { name: "Guardar control" }).click();
   await expect(page.getByText("Control registrado")).toBeVisible();
   await expect(page.getByText("Diferencias de inventario")).toHaveCount(0);
