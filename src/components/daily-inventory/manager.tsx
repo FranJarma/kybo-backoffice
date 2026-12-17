@@ -23,7 +23,10 @@ import {
 import { money } from "@/lib/number-format";
 import Link from "next/link";
 import { integer, safeQuantity } from "@/modules/inventory/decimal";
-import { measuredQuantity } from "@/modules/daily-inventory/quantities";
+import {
+  measuredQuantity,
+  forCountLocation,
+} from "@/modules/daily-inventory/quantities";
 import {
   formatTransferAmount,
   transferEntryUnit,
@@ -762,7 +765,9 @@ export function DailyInventoryManager({
         try {
           const value = draft[draftKey(location.id, item.itemId)];
           if (!value) throw new Error("Uncounted");
-          sum += integer(measuredQuantity(item, value));
+          sum += integer(
+            measuredQuantity(forCountLocation(item, location.name), value),
+          );
           countedByLocation.set(
             location.id,
             (countedByLocation.get(location.id) ?? 0) + 1,
@@ -1069,7 +1074,7 @@ export function DailyInventoryManager({
                             <CountFields
                               key={location.id + ":" + item.itemId}
                               item={{
-                                ...item,
+                                ...forCountLocation(item, location.name),
                                 expectedQuantity:
                                   item.expectedByLocation?.[location.id],
                               }}

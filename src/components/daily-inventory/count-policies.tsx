@@ -21,6 +21,7 @@ import type {
   CountFrequency,
   CountMethod,
   CountPolicy,
+  CountPresentationMode,
 } from "@/modules/daily-inventory/types";
 
 type Change = {
@@ -34,6 +35,7 @@ type Change = {
   kgPerLiter: string;
   tareKg: string;
   extraPackQuantity: string;
+  presentationMode: CountPresentationMode;
 };
 export function CountPolicies({
   policies,
@@ -79,6 +81,7 @@ export function CountPolicies({
           item.tareGrams === null
             ? ""
             : formatTransferAmount(item.tareGrams, "g"),
+        presentationMode: item.presentationMode ?? "station",
         extraPackQuantity:
           item.extraPackQuantity === null
             ? ""
@@ -173,7 +176,7 @@ export function CountPolicies({
               <TableHead>Insumo</TableHead>
               <TableHead>Frecuencia</TableHead>
               <TableHead>Método de conteo</TableHead>
-              <TableHead>Envase adicional (opcional)</TableHead>
+              <TableHead>Presentación interna (opcional)</TableHead>
               <TableHead>Normal (%)</TableHead>
               <TableHead>Crítico (&gt; %)</TableHead>
               <TableHead>Límite crítico absoluto</TableHead>
@@ -266,23 +269,50 @@ export function CountPolicies({
                   </TableCell>
                   <TableCell>
                     {value(item).method !== "deli" && (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          className="h-11 w-28 text-right"
-                          inputMode="decimal"
-                          aria-label={`Envase adicional de ${item.name}`}
-                          value={value(item).extraPackQuantity}
-                          placeholder="—"
+                      <div className="space-y-2">
+                        <Select
+                          aria-label={`Presentaciones por ubicación de ${item.name}`}
+                          value={value(item).presentationMode}
                           disabled={saving}
+                          optionOrder="preserve"
                           onChange={(event) =>
                             change(item, {
-                              extraPackQuantity: event.target.value,
+                              presentationMode: event.target
+                                .value as CountPresentationMode,
                             })
                           }
-                        />
-                        <span className="text-sm text-muted">
-                          {transferEntryUnit(item.baseUnit)?.symbol}
-                        </span>
+                        >
+                          <option value="station">
+                            Interna solo en estación
+                          </option>
+                          <option value="both">
+                            Interna en ambas ubicaciones
+                          </option>
+                          <option value="loose_station">
+                            Solo suelto en estación
+                          </option>
+                          <option value="groups_station">
+                            Grupos en ambas; solo grupos en estación
+                          </option>
+                        </Select>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            className="h-11 w-28 text-right"
+                            inputMode="decimal"
+                            aria-label={`Presentación interna de ${item.name}`}
+                            value={value(item).extraPackQuantity}
+                            placeholder="—"
+                            disabled={saving}
+                            onChange={(event) =>
+                              change(item, {
+                                extraPackQuantity: event.target.value,
+                              })
+                            }
+                          />
+                          <span className="text-sm text-muted">
+                            {transferEntryUnit(item.baseUnit)?.symbol}
+                          </span>
+                        </div>
                       </div>
                     )}
                   </TableCell>

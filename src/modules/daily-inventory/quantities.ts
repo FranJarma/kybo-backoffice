@@ -91,10 +91,52 @@ export function countPresentations(
     ...packs,
     {
       id: "extra",
-      name: "Envase adicional",
+      name:
+        config.presentationMode === "both"
+          ? "Envase cerrado"
+          : config.presentationMode === "groups_station"
+            ? "Grupo completo"
+            : "Presentación interna",
       baseQuantity: config.extraPackQuantity,
     },
   ];
+}
+// Use the same presentation list in the UI and on the server.
+export function locationPresentations(
+  packs: CountPresentation[],
+  config: CountMethodConfig,
+  locationName: string,
+) {
+  const mode = config.presentationMode ?? "station";
+  const isDepot = locationName
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .startsWith("deposito");
+  if (mode === "both") return packs;
+  if (isDepot)
+    return mode === "groups_station"
+      ? packs
+      : packs.filter((pack) => pack.id !== "extra");
+  if (mode === "loose_station") return [];
+  if (mode === "groups_station" && config.extraPackQuantity)
+    return packs.filter(
+      (pack) => pack.baseQuantity === config.extraPackQuantity,
+    );
+  return packs;
+}
+export function forCountLocation(
+  item: CountCatalogItem,
+  locationName: string,
+): CountCatalogItem {
+  return {
+    ...item,
+    presentations: locationPresentations(
+      item.presentations,
+      item,
+      locationName,
+    ),
+  };
 }
 export function measuredQuantity(
   item: Pick<

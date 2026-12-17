@@ -109,6 +109,11 @@ export const dailyInventoryPolicies = pgTable(
       .default("standard"),
     gramsPerLiter: numeric("grams_per_liter", { precision: 18, scale: 6 }),
     tareGrams: numeric("tare_grams", { precision: 18, scale: 6 }),
+    presentationMode: text("presentation_mode", {
+      enum: ["station", "both", "loose_station", "groups_station"],
+    })
+      .notNull()
+      .default("station"),
     extraPackQuantity: numeric("extra_pack_quantity", {
       precision: 18,
       scale: 6,
@@ -123,6 +128,10 @@ export const dailyInventoryPolicies = pgTable(
     check(
       "daily_inventory_frequency_valid",
       sql`${t.frequency} in ('daily','weekly','excluded')`,
+    ),
+    check(
+      "daily_inventory_presentation_mode_valid",
+      sql`${t.presentationMode} in ('station','both','loose_station','groups_station')`,
     ),
     check(
       "daily_inventory_method_valid",

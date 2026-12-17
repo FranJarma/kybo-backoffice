@@ -7,7 +7,10 @@ export type CountPresentation = {
   baseQuantity: string;
 };
 export type CountMethod = "standard" | "deli" | "weight_volume";
+export type CountPresentationMode =
+  "station" | "both" | "loose_station" | "groups_station";
 export type CountMethodConfig = {
+  presentationMode?: CountPresentationMode;
   method: CountMethod;
   gramsPerLiter: string | null;
   tareGrams: string | null;

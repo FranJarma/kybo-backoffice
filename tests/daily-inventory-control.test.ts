@@ -15,6 +15,8 @@ import {
   measuredQuantity,
   emptyDraft,
   defaultCountMethod,
+  countPresentations,
+  locationPresentations,
 } from "../src/modules/daily-inventory/quantities";
 import { recommendedThresholds } from "../src/modules/daily-inventory/thresholds";
 import { compareCount } from "../src/modules/daily-inventory/comparison";
@@ -54,6 +56,9 @@ beforeAll(async () => {
   );
   await fixture.client.exec(
     await readFile("drizzle/0042_daily_inventory_locations.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0043_daily_inventory_presentations.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -1026,3 +1031,72 @@ it("consolidates work locations with a real stock transfer, then validates blind
       ?.possibleTransferCount,
   ).toBe(1);
 }, 30_000);
+
+it("counts packages by location and rejects hidden packages", () => {
+  const coffee = [
+    { id: "coffee", name: "Paquete", baseQuantity: "1000.000000" },
+  ];
+  const loose = {
+    ...defaultCountMethod,
+    presentationMode: "loose_station" as const,
+  };
+  expect(locationPresentations(coffee, loose, "Depósito")).toEqual(coffee);
+  expect(locationPresentations(coffee, loose, "Estación de Trabajo")).toEqual(
+    [],
+  );
+  expect(() =>
+    measuredQuantity(
+      { ...loose, baseUnit: "g", presentations: [] },
+      { ...emptyDraft(), packs: { coffee: "1" } },
+    ),
+  ).toThrow();
+  expect(
+    measuredQuantity(
+      { ...loose, baseUnit: "g", presentations: [] },
+      { ...emptyDraft(), looseKg: "0,350" },
+    ),
+  ).toBe("350.000000");
+  const cups = {
+    ...defaultCountMethod,
+    presentationMode: "groups_station" as const,
+    extraPackQuantity: "100.000000",
+  };
+  const packs = countPresentations(
+    [{ id: "case", name: "Bulto", baseQuantity: "1000.000000" }],
+    cups,
+  );
+  expect(
+    locationPresentations(packs, cups, "Depósito").map((p) => p.baseQuantity),
+  ).toEqual(["1000.000000", "100.000000"]);
+  expect(
+    locationPresentations(packs, cups, "Estación de Trabajo").map(
+      (p) => p.baseQuantity,
+    ),
+  ).toEqual(["100.000000"]);
+  const pearls = {
+    ...defaultCountMethod,
+    presentationMode: "both" as const,
+    extraPackQuantity: "4000.000000",
+  };
+  expect(
+    locationPresentations(countPresentations([], pearls), pearls, "Depósito")[0]
+      .baseQuantity,
+  ).toBe("4000.000000");
+  expect(
+    locationPresentations(
+      countPresentations([], pearls),
+      pearls,
+      "Estación de Trabajo",
+    )[0].baseQuantity,
+  ).toBe("4000.000000");
+  expect(
+    locationPresentations(
+      countPresentations([], {
+        ...defaultCountMethod,
+        extraPackQuantity: "400.000000",
+      }),
+      defaultCountMethod,
+      "Depósito",
+    ),
+  ).toEqual([]);
+});

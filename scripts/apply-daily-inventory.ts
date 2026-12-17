@@ -31,7 +31,9 @@ const legacyReceipts: Record<number, [string, string]> = {
 };
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-export function dailyInventoryMigration(target: 38 | 39 | 40 | 41 | 42 = 38) {
+export function dailyInventoryMigration(
+  target: 38 | 39 | 40 | 41 | 42 | 43 = 38,
+) {
   const journal = JSON.parse(
     readFileSync("drizzle/meta/_journal.json", "utf8"),
   ) as { entries: { idx: number; tag: string; when: number }[] };
@@ -49,7 +51,8 @@ export function dailyInventoryMigration(target: 38 | 39 | 40 | 41 | 42 = 38) {
     (target >= 39 && files[39].tag !== "0039_daily_inventory_policies") ||
     (target >= 40 && files[40].tag !== "0040_daily_inventory_sessions") ||
     (target >= 41 && files[41].tag !== "0041_daily_inventory_deviations") ||
-    (target === 42 && files[42].tag !== "0042_daily_inventory_locations")
+    (target >= 42 && files[42].tag !== "0042_daily_inventory_locations") ||
+    (target === 43 && files[43].tag !== "0043_daily_inventory_presentations")
   )
     throw new Error("Unexpected migration target");
   const profile = (legacy: boolean) =>
@@ -76,7 +79,9 @@ export function dailyInventoryMigration(target: 38 | 39 | 40 | 41 | 42 = 38) {
             ? "IF to_regclass('public.daily_inventory_policies') IS NULL OR to_regclass('public.daily_inventory_branch_date') IS NULL OR to_regclass('public.daily_inventory_branch_date_phase') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_counts' AND column_name='phase') THEN RAISE EXCEPTION 'Unexpected daily inventory session schema'; END IF;"
             : target === 41
               ? "IF to_regclass('public.daily_inventory_branch_date_phase') IS NULL OR to_regclass('public.daily_inventory_alert_reads') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_counts' AND column_name IN ('result','critical_items')) OR (table_name IN ('daily_inventory_entries','daily_inventory_policies') AND column_name='thresholds'))) THEN RAISE EXCEPTION 'Unexpected daily inventory deviation schema'; END IF;"
-              : "IF to_regclass('public.daily_inventory_alert_reads') IS NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_entries' AND column_name='location_counts') OR (table_name='daily_inventory_counts' AND column_name='replenishment'))) THEN RAISE EXCEPTION 'Unexpected daily inventory location schema'; END IF;"
+              : target === 42
+                ? "IF to_regclass('public.daily_inventory_alert_reads') IS NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_entries' AND column_name='location_counts') OR (table_name='daily_inventory_counts' AND column_name='replenishment'))) THEN RAISE EXCEPTION 'Unexpected daily inventory location schema'; END IF;"
+                : "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='location_counts') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') THEN RAISE EXCEPTION 'Unexpected daily inventory presentation schema'; END IF;"
     }
 
   END $migration$`;
@@ -120,12 +125,11 @@ async function main() {
         next !== 39 &&
         next !== 40 &&
         next !== 41 &&
-        next !== 42
+        next !== 42 &&
+        next !== 43
       )
-        throw new Error(
-          "Se requiere el historial revisado en 0037, 0038, 0039, 0040 o 0041.",
-        );
-      const targets = ([38, 39, 40, 41, 42] as const).filter(
+        throw new Error("Se requiere el historial revisado en 0037 a 0042.");
+      const targets = ([38, 39, 40, 41, 42, 43] as const).filter(
         (target) => target >= next,
       );
       for (const target of targets) {

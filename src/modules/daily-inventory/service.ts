@@ -37,6 +37,7 @@ import {
   defaultCountMethod,
   measuredQuantity,
   countPresentations,
+  locationPresentations,
 } from "./quantities";
 import { recommendedThresholds } from "./thresholds";
 import {
@@ -152,6 +153,7 @@ async function catalog(
       gramsPerLiter: policies.gramsPerLiter,
       tareGrams: policies.tareGrams,
       extraPackQuantity: policies.extraPackQuantity,
+      presentationMode: policies.presentationMode,
     })
     .from(items)
     .leftJoin(
@@ -164,6 +166,7 @@ async function catalog(
     ...row,
     frequency: (row.frequency ?? "daily") as CountFrequency,
     method: row.method ?? "standard",
+    presentationMode: row.presentationMode ?? "station",
     tolerance: row.tolerance ?? "0.000000",
     thresholds: row.thresholds ?? recommendedThresholds(row.name, row.baseUnit),
   }));
@@ -243,6 +246,7 @@ export async function getCountCatalog(
         gramsPerLiter,
         tareGrams,
         extraPackQuantity,
+        presentationMode,
       }) => {
         const reference = references.get(itemId);
         const valid =
@@ -256,11 +260,13 @@ export async function getCountCatalog(
           gramsPerLiter,
           tareGrams,
           extraPackQuantity,
+          presentationMode,
           presentations: countPresentations(grouped.get(itemId) ?? [], {
             method,
             gramsPerLiter,
             tareGrams,
             extraPackQuantity,
+            presentationMode,
           }),
           ...(actor.role === "admin"
             ? {
@@ -355,6 +361,9 @@ const policyInput = z
         gramsPerLiter: z.string().max(32).optional(),
         tareGrams: z.string().max(32).optional(),
         extraPackQuantity: z.string().max(32).optional(),
+        presentationMode: z
+          .enum(["station", "both", "loose_station", "groups_station"])
+          .optional(),
       })
       .strict(),
   )
@@ -455,6 +464,8 @@ export async function updateCountPolicies(
         gramsPerLiter,
         tareGrams,
         extraPackQuantity,
+        presentationMode:
+          change.presentationMode ?? item.presentationMode ?? "station",
         branchId: actor.branchId!,
         tolerance: parseCountQuantity(change.tolerance || "0", item.baseUnit),
       };
@@ -472,6 +483,7 @@ export async function updateCountPolicies(
           gramsPerLiter: sql`excluded.grams_per_liter`,
           tareGrams: sql`excluded.tare_grams`,
           extraPackQuantity: sql`excluded.extra_pack_quantity`,
+          presentationMode: sql`excluded.presentation_mode`,
         },
       });
   });
@@ -966,12 +978,19 @@ export async function submitDailyCount(
       const normalized = scope.map((item) => {
         try {
           const draft = drafts.get(item.itemId);
-          const { method, gramsPerLiter, tareGrams, extraPackQuantity } = item;
+          const {
+            method,
+            gramsPerLiter,
+            tareGrams,
+            extraPackQuantity,
+            presentationMode,
+          } = item;
           const config = {
             method,
             gramsPerLiter,
             tareGrams,
             extraPackQuantity,
+            presentationMode,
           };
           const packs = countPresentations(
             presentations.get(item.itemId) ?? [],
@@ -1008,14 +1027,22 @@ export async function submitDailyCount(
               );
             locationCounts = branchLocations.map((location) => {
               const localDraft = byLocation.get(location.id)!;
+              const localPacks = locationPresentations(
+                packs,
+                config,
+                location.name,
+              );
               return {
                 locationId: location.id,
                 locationName: location.name,
-                quantity: measuredQuantity(measureConfig, localDraft),
+                quantity: measuredQuantity(
+                  { ...measureConfig, presentations: localPacks },
+                  localDraft,
+                ),
                 measurement: {
                   draft: localDraft,
                   config,
-                  presentations: packs,
+                  presentations: localPacks,
                 },
                 movementTotals: {},
               };
@@ -1043,7 +1070,15 @@ export async function submitDailyCount(
           if (
             draft &&
             measuredQuantity(
-              { ...config, baseUnit: item.baseUnit, presentations: packs },
+              {
+                ...config,
+                baseUnit: item.baseUnit,
+                presentations: locationPresentations(
+                  packs,
+                  config,
+                  branchLocations[0].name,
+                ),
+              },
               draft,
             ) !== quantity
           )
