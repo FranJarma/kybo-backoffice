@@ -188,7 +188,8 @@ export function CountFields({
           formatTransferAmount(item.extraPackQuantity, item.baseUnit)}{" "}
         {unit}. Sumá fracciones si hay varios abiertos.
       </p>
-      {field("O medir el volumen restante", "loose", "ml")}
+      {item.baseUnit === "ml" &&
+        field("O medir el volumen restante", "loose", "ml")}
     </div>
   ) : (
     <div className="space-y-1">
@@ -239,9 +240,11 @@ export function CountFields({
                         }
                       : weight
                         ? { openContainers: "0", grossKg: "0" }
-                        : item.baseUnit === "g"
-                          ? { looseKg: "0" }
-                          : { loose: "0" }),
+                        : fraction
+                          ? { openFraction: "0" }
+                          : item.baseUnit === "g"
+                            ? { looseKg: "0" }
+                            : { loose: "0" }),
                 })
               }
             >

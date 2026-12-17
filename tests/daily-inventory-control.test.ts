@@ -1371,3 +1371,77 @@ it("shows only master packages by default in the depot without losing a recorded
   expect(station).toContain("Envases cerrados de Vasos — Grupo");
   expect(station).toContain("Cantidad de Vasos");
 });
+
+it("counts sauce containers by units and fractions, preserving recipe grams", async () => {
+  const { db } = fixture;
+  const [sauce] = await db
+    .insert(schema.items)
+    .values({
+      name: "Salsa de chocolate",
+      code: "COUNT-SAUCE",
+      baseUnit: "g",
+      class: "food",
+      recipeUsable: true,
+      purchasable: true,
+    })
+    .returning();
+  await updateCountPolicies(db, admin, [
+    {
+      itemId: sauce.id,
+      frequency: "daily",
+      tolerance: "0",
+      method: "volume_fraction",
+      presentationMode: "both",
+      extraPackQuantity: "0,9",
+    },
+  ]);
+  const catalog = await getCountCatalog(db, manager, "2027-01-06");
+  const item = catalog.items.find((row) => row.itemId === sauce.id)!;
+  expect(item).toMatchObject({
+    method: "volume_fraction",
+    extraPackQuantity: "900.000000",
+  });
+  const station = {
+    ...item,
+    presentations: locationPresentations(
+      item.presentations,
+      item,
+      "Estación de Trabajo",
+    ),
+  };
+  expect(
+    measuredQuantity(
+      station,
+      {
+        ...emptyDraft(),
+        packs: { extra: "2" },
+        openFraction: "0,5",
+      },
+      "Estación de Trabajo",
+    ),
+  ).toBe("2250.000000");
+  expect(
+    measuredQuantity(station, { ...emptyDraft(), openFraction: "0" }),
+  ).toBe("0.000000");
+  expect(() =>
+    measuredQuantity(station, {
+      ...emptyDraft(),
+      openFraction: "0,5",
+      looseKg: "0,2",
+    }),
+  ).toThrow();
+  const html = renderToStaticMarkup(
+    createElement(CountFields, {
+      item: station,
+      locationName: "Estación de Trabajo",
+      draft: emptyDraft(),
+      disabled: false,
+      showExpected: false,
+      onChange: () => {},
+    }),
+  );
+  expect(html).toContain("Envases cerrados de Salsa de chocolate");
+  expect(html).toContain("Envases abiertos (estimado) de Salsa de chocolate");
+  expect(html).not.toContain("Peso neto de Salsa de chocolate");
+  expect(html).not.toContain("O medir el volumen restante");
+});

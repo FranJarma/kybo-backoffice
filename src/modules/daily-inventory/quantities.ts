@@ -173,12 +173,12 @@ export function measuredQuantity(
   )
     throw new AppError(
       "VALIDATION",
-      "Ingresá una fracción estimada o el volumen medido, no ambos.",
+      "Ingresá una fracción estimada o la cantidad medida, no ambas.",
       400,
     );
   if (
     item.method === "volume_fraction" &&
-    (item.baseUnit !== "ml" ||
+    (!["g", "ml"].includes(item.baseUnit) ||
       !item.extraPackQuantity ||
       integer(item.extraPackQuantity) <= 0n)
   )

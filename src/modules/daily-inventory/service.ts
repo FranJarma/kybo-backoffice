@@ -399,8 +399,8 @@ export async function updateCountPolicies(
       const method = change.method ?? item.method;
       if (
         (method === "deli" && item.baseUnit !== "g") ||
-        ((method === "weight_volume" || method === "volume_fraction") &&
-          item.baseUnit !== "ml")
+        (method === "weight_volume" && item.baseUnit !== "ml") ||
+        (method === "volume_fraction" && !["g", "ml"].includes(item.baseUnit))
       )
         throw new AppError(
           "VALIDATION",

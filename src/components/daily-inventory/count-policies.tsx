@@ -232,15 +232,13 @@ export function CountPolicies({
                       {item.baseUnit === "g" && (
                         <option value="deli">Piezas y feteado</option>
                       )}
+                      {(item.baseUnit === "g" || item.baseUnit === "ml") && (
+                        <option value="volume_fraction">
+                          Envases y fracciones
+                        </option>
+                      )}
                       {item.baseUnit === "ml" && (
-                        <>
-                          <option value="volume_fraction">
-                            Envases y fracciones
-                          </option>
-                          <option value="weight_volume">
-                            Envases y pesaje
-                          </option>
-                        </>
+                        <option value="weight_volume">Envases y pesaje</option>
                       )}
                     </Select>
                     {value(item).method === "weight_volume" && (
