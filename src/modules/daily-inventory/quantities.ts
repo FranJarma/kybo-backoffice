@@ -41,6 +41,7 @@ export const draftSchema = z
   .object({
     loose: amount,
     looseKg: amount.optional(),
+    openFraction: amount.optional(),
     packs: z.record(z.string(), amount),
     pieces: amount,
     sealedKg: amount,
@@ -60,6 +61,7 @@ export function emptyDraft(): QuantityDraft {
   return {
     loose: "",
     looseKg: "",
+    openFraction: "",
     packs: {},
     pieces: "",
     sealedKg: "",
@@ -92,6 +94,7 @@ export function countPresentations(
     {
       id: "extra",
       name:
+        config.method === "volume_fraction" ||
         config.presentationMode === "both"
           ? "Envase cerrado"
           : config.presentationMode === "groups_station"
@@ -142,9 +145,30 @@ export function measuredQuantity(
   item: Pick<
     CountCatalogItem,
     "baseUnit" | "method" | "gramsPerLiter" | "tareGrams" | "presentations"
-  >,
+  > &
+    Partial<Pick<CountCatalogItem, "extraPackQuantity">>,
   draft: QuantityDraft,
 ) {
+  if (
+    draft.openFraction?.trim() &&
+    (item.method !== "volume_fraction" || draft.loose.trim())
+  )
+    throw new AppError(
+      "VALIDATION",
+      "Ingresá una fracción estimada o el volumen medido, no ambos.",
+      400,
+    );
+  if (
+    item.method === "volume_fraction" &&
+    (item.baseUnit !== "ml" ||
+      !item.extraPackQuantity ||
+      integer(item.extraPackQuantity) <= 0n)
+  )
+    throw new AppError(
+      "VALIDATION",
+      "Configurá la capacidad del envase antes de contar fracciones.",
+      400,
+    );
   if (
     draft.looseKg?.trim() &&
     (item.baseUnit !== "g" || item.method !== "standard" || draft.loose.trim())
@@ -196,6 +220,19 @@ export function measuredQuantity(
         400,
       );
     total += roundedDivision(net * 1000n * SCALE, integer(item.gramsPerLiter));
+    entered = true;
+  } else if (draft.openFraction?.trim()) {
+    const fraction = integer(decimal(draft.openFraction, 6)!);
+    if (fraction % (SCALE / 4n) !== 0n)
+      throw new AppError(
+        "VALIDATION",
+        "Usá cuartos de envase: 0,25; 0,5; 0,75 o cantidades completas.",
+        400,
+      );
+    total += roundedDivision(
+      fraction * integer(item.extraPackQuantity!),
+      SCALE,
+    );
     entered = true;
   } else if (draft.looseKg?.trim()) {
     total += integer(parseCountQuantity(draft.looseKg, "g"));

@@ -60,6 +60,9 @@ beforeAll(async () => {
   await fixture.client.exec(
     await readFile("drizzle/0043_daily_inventory_presentations.sql", "utf8"),
   );
+  await fixture.client.exec(
+    await readFile("drizzle/0044_daily_inventory_volume_fractions.sql", "utf8"),
+  );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
     id: randomUUID(),
@@ -1099,4 +1102,149 @@ it("counts packages by location and rejects hidden packages", () => {
       "Depósito",
     ),
   ).toEqual([]);
+});
+
+it("counts sealed containers and open quarter fractions without using weight or double-counting", () => {
+  const milk = {
+    ...defaultCountMethod,
+    method: "volume_fraction" as const,
+    baseUnit: "ml",
+    extraPackQuantity: "1000.000000",
+    presentations: [
+      { id: "unit", name: "Sachet", baseQuantity: "1000.000000" },
+    ],
+  };
+  expect(
+    measuredQuantity(milk, {
+      ...emptyDraft(),
+      packs: { unit: "6" },
+      openFraction: "0,5",
+    }),
+  ).toBe("6500.000000");
+  expect(
+    measuredQuantity(milk, { ...emptyDraft(), openFraction: "1,25" }),
+  ).toBe("1250.000000");
+  expect(
+    measuredQuantity(milk, {
+      ...emptyDraft(),
+      packs: { unit: "2" },
+      loose: "360",
+    }),
+  ).toBe("2360.000000");
+  expect(measuredQuantity(milk, { ...emptyDraft(), openFraction: "0" })).toBe(
+    "0.000000",
+  );
+  expect(
+    measuredQuantity(
+      { ...milk, extraPackQuantity: "5000.000000" },
+      { ...emptyDraft(), openFraction: "0,75" },
+    ),
+  ).toBe("3750.000000");
+  expect(() =>
+    measuredQuantity(milk, { ...emptyDraft(), openFraction: "0,3" }),
+  ).toThrow();
+  expect(() =>
+    measuredQuantity(milk, {
+      ...emptyDraft(),
+      openFraction: "0,5",
+      loose: "500",
+    }),
+  ).toThrow();
+  expect(() =>
+    measuredQuantity(
+      { ...milk, method: "standard" },
+      { ...emptyDraft(), openFraction: "0,5" },
+    ),
+  ).toThrow();
+});
+
+it("validates and persists the fractional count method per location", async () => {
+  const { db, itemId } = fixture;
+  const now = new Date("2027-01-05T13:00:00Z");
+  const base = {
+    itemId: secondItem,
+    frequency: "daily",
+    method: "volume_fraction",
+    tolerance: "0",
+  };
+  await expect(
+    updateCountPolicies(db, admin, [base], now),
+  ).rejects.toMatchObject({ code: "VALIDATION" });
+  await expect(
+    updateCountPolicies(
+      db,
+      admin,
+      [{ ...base, itemId, extraPackQuantity: "1" }],
+      now,
+    ),
+  ).rejects.toMatchObject({ code: "VALIDATION" });
+  await updateCountPolicies(
+    db,
+    admin,
+    [{ ...base, extraPackQuantity: "1", presentationMode: "both" }],
+    now,
+  );
+  const catalog = await getCountCatalog(db, manager, "2027-01-05");
+  const water = catalog.items.find((item) => item.itemId === secondItem)!;
+  expect(water).toMatchObject({
+    method: "volume_fraction",
+    extraPackQuantity: "1000.000000",
+  });
+  const quantities = catalog.items.map((item) => ({
+    itemId: item.itemId,
+    quantity: item.itemId === secondItem ? "6,5" : "0",
+    locations: catalog.locations.map((location) => ({
+      locationId: location.id,
+      measurement:
+        item.itemId === secondItem && location.name === "Estación de Trabajo"
+          ? {
+              ...emptyDraft(),
+              packs: {
+                [water.presentations.find(
+                  (pack) => pack.baseQuantity === "1000.000000",
+                )!.id]: "6",
+              },
+              openFraction: "0,5",
+            }
+          : { ...emptyDraft(), loose: "0" },
+    })),
+  }));
+  const key = {
+    actorId: manager.id,
+    requestId: randomUUID(),
+    date: "2027-01-05",
+  };
+  await expect(
+    submitDailyCount(
+      db,
+      manager,
+      {
+        ...key,
+        quantities: quantities.map((item) =>
+          item.itemId === secondItem ? { ...item, quantity: "7" } : item,
+        ),
+      },
+      now,
+    ),
+  ).rejects.toMatchObject({ code: "VALIDATION" });
+  await submitDailyCount(
+    db,
+    manager,
+    { ...key, requestId: randomUUID(), quantities },
+    now,
+  );
+  const result = await getDailyCount(db, admin, key.date);
+  expect(
+    result?.entries.find((item) => item.itemId === secondItem),
+  ).toMatchObject({
+    quantity: "6500.000000",
+    locationCounts: expect.arrayContaining([
+      expect.objectContaining({
+        quantity: "6500.000000",
+        measurement: expect.objectContaining({
+          draft: expect.objectContaining({ openFraction: "0,5" }),
+        }),
+      }),
+    ]),
+  });
 });

@@ -357,7 +357,9 @@ const policyInput = z
         normalPercent: z.string().max(32).optional(),
         criticalPercent: z.string().max(32).optional(),
         criticalQuantity: z.string().max(32).optional(),
-        method: z.enum(["standard", "deli", "weight_volume"]).optional(),
+        method: z
+          .enum(["standard", "deli", "weight_volume", "volume_fraction"])
+          .optional(),
         gramsPerLiter: z.string().max(32).optional(),
         tareGrams: z.string().max(32).optional(),
         extraPackQuantity: z.string().max(32).optional(),
@@ -397,7 +399,8 @@ export async function updateCountPolicies(
       const method = change.method ?? item.method;
       if (
         (method === "deli" && item.baseUnit !== "g") ||
-        (method === "weight_volume" && item.baseUnit !== "ml")
+        ((method === "weight_volume" || method === "volume_fraction") &&
+          item.baseUnit !== "ml")
       )
         throw new AppError(
           "VALIDATION",
@@ -426,6 +429,12 @@ export async function updateCountPolicies(
         throw new AppError(
           "VALIDATION",
           "El envase adicional debe tener una cantidad positiva.",
+          400,
+        );
+      if (method === "volume_fraction" && extraPackQuantity === null)
+        throw new AppError(
+          "VALIDATION",
+          `Indicá la capacidad del envase de ${item.name}.`,
           400,
         );
       const thresholds: CountThresholds = {

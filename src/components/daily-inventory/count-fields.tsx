@@ -42,6 +42,7 @@ export function CountFields({
   const unit = transferEntryUnit(item.baseUnit)?.symbol;
   const total = totalAmount(item, draft);
   const deli = item.method === "deli";
+  const fraction = item.method === "volume_fraction";
   const weight =
     item.method === "weight_volume" &&
     item.gramsPerLiter !== null &&
@@ -71,7 +72,12 @@ export function CountFields({
             maxLength={32}
             value={draft[key] ?? ""}
             onChange={(event) =>
-              onChange({ ...draft, [key]: event.target.value })
+              onChange({
+                ...draft,
+                ...(fraction && key === "openFraction" ? { loose: "" } : {}),
+                ...(fraction && key === "loose" ? { openFraction: "" } : {}),
+                [key]: event.target.value,
+              })
             }
           />
           <span className="shrink-0 text-xs">{suffix}</span>
@@ -172,6 +178,43 @@ export function CountFields({
           <div className="space-y-2">
             {field("Envases abiertos", "openContainers", "unid.", true)}
             {field("Peso bruto total", "grossKg", "kg")}
+          </div>
+        ) : fraction ? (
+          <div className="space-y-2">
+            {field("Envases abiertos (estimado)", "openFraction", "unid.")}
+            <div className="flex flex-wrap gap-1">
+              {[
+                ["¼", "0,25"],
+                ["½", "0,5"],
+                ["¾", "0,75"],
+                ["1", "1"],
+              ].map(([label, value]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={draft.openFraction === value ? "default" : "outline"}
+                  disabled={disabled}
+                  aria-label={`${label} de envase de ${item.name}`}
+                  aria-pressed={draft.openFraction === value}
+                  onClick={() =>
+                    onChange({ ...draft, openFraction: value, loose: "" })
+                  }
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted">
+              Cada envase:{" "}
+              {item.extraPackQuantity &&
+                formatTransferAmount(
+                  item.extraPackQuantity,
+                  item.baseUnit,
+                )}{" "}
+              {unit}. Sumá fracciones si hay varios abiertos.
+            </p>
+            {field("O medir el volumen restante", "loose", "ml")}
           </div>
         ) : (
           <div className="space-y-1">

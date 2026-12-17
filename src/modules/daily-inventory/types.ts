@@ -6,7 +6,8 @@ export type CountPresentation = {
   name: string;
   baseQuantity: string;
 };
-export type CountMethod = "standard" | "deli" | "weight_volume";
+export type CountMethod =
+  "standard" | "deli" | "weight_volume" | "volume_fraction";
 export type CountPresentationMode =
   "station" | "both" | "loose_station" | "groups_station";
 export type CountMethodConfig = {
@@ -20,6 +21,8 @@ export type QuantityDraft = {
   loose: string;
   /** Explicit kilogram input; older measurements retain loose in the base unit. */
   looseKg?: string;
+  /** Estimated contents in equivalent open containers, in quarter increments. */
+  openFraction?: string;
   packs: Record<string, string>;
   pieces: string;
   sealedKg: string;

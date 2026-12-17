@@ -327,6 +327,12 @@ function SavedCount({
                               item.baseUnit,
                             )}{" "}
                             {transferEntryUnit(item.baseUnit)?.symbol}
+                            {location.measurement?.draft.openFraction && (
+                              <span className="ml-1 text-xs">
+                                · {location.measurement.draft.openFraction} env.
+                                abiertos estimados
+                              </span>
+                            )}
                             {difference?.difference != null &&
                               Number(difference.difference) !== 0 && (
                                 <span className="ml-1 font-semibold text-amber-800">
@@ -375,6 +381,12 @@ function SavedCount({
                                   {item.measurement.draft.openContainers}{" "}
                                   envases abiertos ·{" "}
                                   {item.measurement.draft.grossKg} kg bruto
+                                </div>
+                              )}
+                              {item.measurement.draft.openFraction && (
+                                <div>
+                                  Envases abiertos estimados:{" "}
+                                  {item.measurement.draft.openFraction}
                                 </div>
                               )}
                               {item.measurement.draft.looseKg && (

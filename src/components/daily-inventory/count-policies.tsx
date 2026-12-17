@@ -233,7 +233,14 @@ export function CountPolicies({
                         <option value="deli">Piezas y feteado</option>
                       )}
                       {item.baseUnit === "ml" && (
-                        <option value="weight_volume">Envases y pesaje</option>
+                        <>
+                          <option value="volume_fraction">
+                            Envases y fracciones
+                          </option>
+                          <option value="weight_volume">
+                            Envases y pesaje
+                          </option>
+                        </>
                       )}
                     </Select>
                     {value(item).method === "weight_volume" && (
@@ -295,6 +302,11 @@ export function CountPolicies({
                             Grupos en ambas; solo grupos en estación
                           </option>
                         </Select>
+                        {value(item).method === "volume_fraction" && (
+                          <p className="text-xs text-muted">
+                            Capacidad de un envase abierto (obligatoria).
+                          </p>
+                        )}
                         <div className="flex items-center gap-2">
                           <Input
                             className="h-11 w-28 text-right"

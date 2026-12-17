@@ -104,7 +104,9 @@ export const dailyInventoryPolicies = pgTable(
       .notNull()
       .references(() => items.id),
     frequency: text("frequency").notNull().default("daily"),
-    method: text("method", { enum: ["standard", "deli", "weight_volume"] })
+    method: text("method", {
+      enum: ["standard", "deli", "weight_volume", "volume_fraction"],
+    })
       .notNull()
       .default("standard"),
     gramsPerLiter: numeric("grams_per_liter", { precision: 18, scale: 6 }),
@@ -135,7 +137,7 @@ export const dailyInventoryPolicies = pgTable(
     ),
     check(
       "daily_inventory_method_valid",
-      sql`${t.method} in ('standard','deli','weight_volume') and (${t.gramsPerLiter} is null or ${t.gramsPerLiter} > 0) and (${t.tareGrams} is null or ${t.tareGrams} >= 0) and (${t.extraPackQuantity} is null or ${t.extraPackQuantity} > 0)`,
+      sql`${t.method} in ('standard','deli','weight_volume','volume_fraction') and (${t.method} <> 'volume_fraction' or ${t.extraPackQuantity} is not null) and (${t.gramsPerLiter} is null or ${t.gramsPerLiter} > 0) and (${t.tareGrams} is null or ${t.tareGrams} >= 0) and (${t.extraPackQuantity} is null or ${t.extraPackQuantity} > 0)`,
     ),
     check(
       "daily_inventory_policy_tolerance_nonnegative",

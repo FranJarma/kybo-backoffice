@@ -309,6 +309,13 @@
       "when": 1797465600000,
       "tag": "0043_daily_inventory_presentations",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797465601000,
+      "tag": "0044_daily_inventory_volume_fractions",
+      "breakpoints": true
     }
   ]
 }

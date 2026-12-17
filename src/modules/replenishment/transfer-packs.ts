@@ -12,7 +12,8 @@ export function transferPackQuantity(
   >,
   purchased: string[],
 ) {
-  if (config.method !== "standard") return undefined;
+  if (config.method !== "standard" && config.method !== "volume_fraction")
+    return undefined;
   if (config.presentationMode !== "loose_station" && config.extraPackQuantity)
     return config.extraPackQuantity;
   const distinct = [...new Set(purchased)];
