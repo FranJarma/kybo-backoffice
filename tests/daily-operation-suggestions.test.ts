@@ -211,3 +211,53 @@ it("deducts physical transfers already suggested into Depot from its retention g
     "6.000000",
   );
 });
+
+it("rounds task transfers without overcommitting a depot or buying an artificial negative remainder", () => {
+  const snapshot = preparedSnapshot("250.000000");
+  const p = {
+    ...snapshot.policies[0],
+    minimumQuantity: "100.000000",
+    targetQuantity: "300.000000",
+  };
+  const alert = {
+    ...snapshot.alerts[0],
+    ...p,
+    kind: "transfer" as const,
+    availableQuantity: "75.000000",
+    suggestedQuantity: "200.000000",
+    sources: [
+      {
+        locationId: depot.id,
+        locationName: depot.name,
+        availableQuantity: "250.000000",
+        transferPackQuantity: "100.000000",
+      },
+    ],
+  };
+  const single = { ...snapshot, policies: [p], alerts: [alert] };
+  const result = buildDailySuggestions(single, new Map(), new Map(), depot);
+  expect(result).toMatchObject([
+    { kind: "transfer", quantity: "200.000000" },
+    { kind: "purchase", quantity: "25.000000" },
+  ]);
+  const ample = {
+    ...single,
+    alerts: [
+      {
+        ...alert,
+        sources: [{ ...alert.sources[0], availableQuantity: "500.000000" }],
+      },
+    ],
+  };
+  expect(
+    buildDailySuggestions(ample, new Map(), new Map(), depot),
+  ).toMatchObject([{ kind: "transfer", quantity: "300.000000" }]);
+  expect(
+    buildDailySuggestions(
+      ample,
+      new Map(),
+      new Map([["caps:bar", 200_000_000n]]),
+      depot,
+    ),
+  ).toMatchObject([{ kind: "transfer", quantity: "100.000000" }]);
+});

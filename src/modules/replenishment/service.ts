@@ -1,5 +1,5 @@
 import { nameOrderKeySql } from "@/db/name-order";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
@@ -11,7 +11,14 @@ import { lotLocationBalances } from "@/db/stock-schema";
 import { recipes, recipeVersions } from "@/db/recipe-schema";
 import { productionOrders } from "@/db/production-order-schema";
 import { user } from "@/db/auth-schema";
-import { auditEvents } from "@/db/business-schema";
+import {
+  auditEvents,
+  purchasePresentations,
+  suppliers,
+} from "@/db/business-schema";
+import { dailyInventoryPolicies } from "@/db/daily-inventory-schema";
+import type { CountMeasurement } from "@/modules/daily-inventory/types";
+import { transferPackQuantity, countedPackQuantity } from "./transfer-packs";
 import type { Actor } from "@/lib/access";
 import { AppError } from "@/lib/errors";
 import { requireOperationalContext } from "@/modules/branches/context";
@@ -189,6 +196,7 @@ export async function readReplenishmentSnapshot(
   now: Date,
   physical?: ReadonlyMap<string, ReadonlyMap<string, string>>,
   transferSourceLocationId?: string,
+  depotMeasurements?: ReadonlyMap<string, CountMeasurement>,
 ): Promise<ReplenishmentSnapshot> {
   // Explicit projections never expose item costs to staff. All stock reads share one snapshot.
   const policies = await tx
@@ -230,7 +238,7 @@ export async function readReplenishmentSnapshot(
     );
   const [branchLocations, catalog] = await Promise.all([
     tx
-      .select({ id: locations.id, name: locations.name })
+      .select({ id: locations.id, name: locations.name, code: locations.code })
       .from(locations)
       .where(
         and(eq(locations.branchId, ctx.branchId), isNull(locations.archivedAt)),
@@ -252,67 +260,83 @@ export async function readReplenishmentSnapshot(
     asOf: now.toISOString(),
   };
   if (!itemIds.length) return { ...base, alerts: [] };
-  const [lots, preparation, activeProduction] = await Promise.all([
-    tx
-      .select({
-        id: inventoryLots.id,
-        itemId: inventoryLots.itemId,
-        locationId: locations.id,
-        locationName: locations.name,
-        receivedOn: inventoryLots.receivedOn,
-        expiresOn: inventoryLots.expiresOn,
-        blocked: inventoryLots.blocked,
-        locationBlocked: lotLocationBalances.blocked,
-        quantity: lotLocationBalances.quantity,
-        reserved: lotLocationBalances.reserved,
-      })
-      .from(lotLocationBalances)
-      .innerJoin(inventoryLots, eq(inventoryLots.id, lotLocationBalances.lotId))
-      .innerJoin(
-        locations,
-        and(
-          eq(locations.id, lotLocationBalances.locationId),
-          eq(locations.branchId, lotLocationBalances.branchId),
+  const depot = branchLocations.find(
+    (location) =>
+      location.code === "DEPOSITO" ||
+      ["Depósito", "Depósito principal"].includes(location.name),
+  );
+  const station =
+    branchLocations.length === 2
+      ? branchLocations.find((location) => location.id !== depot?.id)
+      : undefined;
+  const [lots, preparation, activeProduction, packQuantities] =
+    await Promise.all([
+      tx
+        .select({
+          id: inventoryLots.id,
+          itemId: inventoryLots.itemId,
+          locationId: locations.id,
+          locationName: locations.name,
+          receivedOn: inventoryLots.receivedOn,
+          expiresOn: inventoryLots.expiresOn,
+          blocked: inventoryLots.blocked,
+          locationBlocked: lotLocationBalances.blocked,
+          quantity: lotLocationBalances.quantity,
+          reserved: lotLocationBalances.reserved,
+        })
+        .from(lotLocationBalances)
+        .innerJoin(
+          inventoryLots,
+          eq(inventoryLots.id, lotLocationBalances.lotId),
+        )
+        .innerJoin(
+          locations,
+          and(
+            eq(locations.id, lotLocationBalances.locationId),
+            eq(locations.branchId, lotLocationBalances.branchId),
+          ),
+        )
+        .where(
+          and(
+            eq(lotLocationBalances.branchId, ctx.branchId),
+            inArray(inventoryLots.itemId, itemIds),
+            isNull(locations.archivedAt),
+          ),
         ),
-      )
-      .where(
-        and(
-          eq(lotLocationBalances.branchId, ctx.branchId),
-          inArray(inventoryLots.itemId, itemIds),
-          isNull(locations.archivedAt),
+      tx
+        .selectDistinct({ itemId: recipes.outputItemId })
+        .from(recipes)
+        .innerJoin(recipeVersions, eq(recipeVersions.recipeId, recipes.id))
+        .where(
+          and(
+            eq(recipes.kind, "preparation"),
+            inArray(recipes.outputItemId, itemIds),
+          ),
         ),
-      ),
-    tx
-      .selectDistinct({ itemId: recipes.outputItemId })
-      .from(recipes)
-      .innerJoin(recipeVersions, eq(recipeVersions.recipeId, recipes.id))
-      .where(
-        and(
-          eq(recipes.kind, "preparation"),
-          inArray(recipes.outputItemId, itemIds),
-        ),
-      ),
-    tx
-      .select({
-        id: productionOrders.id,
-        itemId: productionOrders.outputItemId,
-        locationId: productionOrders.locationId,
-        plannedQuantity: productionOrders.plannedQuantity,
-        state: productionOrders.state,
-        assignedToName: user.name,
-        startedAt: productionOrders.startedAt,
-      })
-      .from(productionOrders)
-      .leftJoin(user, eq(user.id, productionOrders.assignedTo))
-      .where(
-        and(
-          eq(productionOrders.branchId, ctx.branchId),
-          inArray(productionOrders.outputItemId, itemIds),
-          inArray(productionOrders.state, ["planned", "confirmed"]),
-        ),
-      )
-      .orderBy(asc(productionOrders.createdAt)),
-  ]);
+      tx
+        .select({
+          id: productionOrders.id,
+          itemId: productionOrders.outputItemId,
+          locationId: productionOrders.locationId,
+          plannedQuantity: productionOrders.plannedQuantity,
+          state: productionOrders.state,
+          assignedToName: user.name,
+          startedAt: productionOrders.startedAt,
+        })
+        .from(productionOrders)
+        .leftJoin(user, eq(user.id, productionOrders.assignedTo))
+        .where(
+          and(
+            eq(productionOrders.branchId, ctx.branchId),
+            inArray(productionOrders.outputItemId, itemIds),
+            inArray(productionOrders.state, ["planned", "confirmed"]),
+          ),
+        )
+        .orderBy(asc(productionOrders.createdAt)),
+      depot && station
+        ? readTransferPacks(tx, ctx.branchId, itemIds, depotMeasurements)
+        : Promise.resolve(undefined),
+    ]);
   return {
     ...base,
     alerts: buildReplenishmentAlerts({
@@ -328,6 +352,76 @@ export async function readReplenishmentSnapshot(
       today: businessDate(now, ctx.timeZone),
       physical,
       transferSourceLocationId,
+      ...(depot && station && packQuantities
+        ? {
+            transferPacks: {
+              originId: depot.id,
+              destinationId: station.id,
+              quantities: packQuantities,
+            },
+          }
+        : {}),
     }),
   };
+}
+
+// Legacy schemas can still use ordinary replenishment until the count migration is installed.
+async function readTransferPacks(
+  tx: Tx,
+  branchId: string,
+  itemIds: string[],
+  depotMeasurements?: ReadonlyMap<string, CountMeasurement>,
+) {
+  const ready = await tx.execute(sql`select exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='daily_inventory_policies' and column_name='presentation_mode'
+  ) as ready`);
+  if (!ready.rows[0]?.ready) return undefined;
+  const [configs, packs] = await Promise.all([
+    tx
+      .select({
+        itemId: dailyInventoryPolicies.itemId,
+        method: dailyInventoryPolicies.method,
+        presentationMode: dailyInventoryPolicies.presentationMode,
+        extraPackQuantity: dailyInventoryPolicies.extraPackQuantity,
+      })
+      .from(dailyInventoryPolicies)
+      .where(
+        and(
+          eq(dailyInventoryPolicies.branchId, branchId),
+          inArray(dailyInventoryPolicies.itemId, itemIds),
+        ),
+      ),
+    tx
+      .selectDistinct({
+        itemId: purchasePresentations.itemId,
+        quantity: purchasePresentations.baseQuantity,
+      })
+      .from(purchasePresentations)
+      .innerJoin(suppliers, eq(suppliers.id, purchasePresentations.supplierId))
+      .where(
+        and(
+          inArray(purchasePresentations.itemId, itemIds),
+          isNull(purchasePresentations.archivedAt),
+          isNull(suppliers.archivedAt),
+        ),
+      ),
+  ]);
+  const purchased = new Map<string, string[]>();
+  for (const p of packs)
+    purchased.set(p.itemId, [...(purchased.get(p.itemId) ?? []), p.quantity]);
+  const result = new Map<string, { pack: string; counted?: string }>();
+  for (const config of configs) {
+    const pack = transferPackQuantity(
+      config,
+      purchased.get(config.itemId) ?? [],
+    );
+    if (!pack || integer(pack) <= 0n) continue;
+    const measurement = depotMeasurements?.get(config.itemId);
+    result.set(config.itemId, {
+      pack,
+      counted: measurement ? countedPackQuantity(measurement, pack) : undefined,
+    });
+  }
+  return result;
 }

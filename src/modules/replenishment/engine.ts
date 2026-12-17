@@ -1,6 +1,7 @@
 import { availableQuantity } from "@/modules/inventory/availability";
 import { integer, six } from "@/modules/inventory/decimal";
 import type { ReplenishmentAlert, ReplenishmentPolicy } from "./types";
+import { suggestedTransfer } from "./transfer-packs";
 
 export type ReplenishmentLot = {
   id: string;
@@ -29,6 +30,11 @@ export function buildReplenishmentAlerts(input: {
   today: string;
   physical?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   transferSourceLocationId?: string;
+  transferPacks?: {
+    originId: string;
+    destinationId: string;
+    quantities: ReadonlyMap<string, { pack: string; counted?: string }>;
+  };
 }): ReplenishmentAlert[] {
   const stock = new Map<
     string,
@@ -93,7 +99,7 @@ export function buildReplenishmentAlerts(input: {
       locations?.get(policy.locationId)?.quantity ??
       0n;
     if (available > integer(policy.minimumQuantity)) continue;
-    const sources = [...(locations?.entries() ?? [])]
+    const candidateSources = [...(locations?.entries() ?? [])]
       .map(([id, value]) => {
         const counted = physical?.get(id);
         const quantity = input.physical
@@ -112,23 +118,61 @@ export function buildReplenishmentAlerts(input: {
           (!input.transferSourceLocationId ||
             id === input.transferSourceLocationId),
       )
-      .map(([locationId, value]) => ({
-        locationId,
-        locationName: value.name,
-        availableQuantity: six(value.quantity),
-      }));
+      .map(([locationId, value]) => {
+        const rule = input.transferPacks;
+        const group =
+          locationId === rule?.originId &&
+          policy.locationId === rule.destinationId
+            ? rule.quantities.get(policy.itemId)
+            : undefined;
+        return {
+          locationId,
+          locationName: value.name,
+          availableQuantity: six(value.quantity),
+          ...(group
+            ? {
+                transferPackQuantity: group.pack,
+                countedPackQuantity: group.counted,
+              }
+            : {}),
+        };
+      });
     const shortfall = integer(policy.targetQuantity) - available;
-    const sourceTotal = sources.reduce(
-      (sum, source) => sum + integer(source.availableQuantity),
-      0n,
-    );
+    let remaining = shortfall;
+    let completePackUnavailable = false;
+    const sources = candidateSources.filter((source) => {
+      let available = integer(source.availableQuantity);
+      if (source.transferPackQuantity) {
+        const retained = input.policies.find(
+          (p) =>
+            p.enabled &&
+            p.itemId === policy.itemId &&
+            p.locationId === source.locationId,
+        );
+        if (retained) available -= integer(retained.targetQuantity);
+        if (source.countedPackQuantity !== undefined) {
+          const counted = integer(source.countedPackQuantity);
+          if (counted < available) available = counted;
+        }
+      }
+      const quantity = suggestedTransfer(
+        remaining,
+        available,
+        source.transferPackQuantity,
+      );
+      if (source.transferPackQuantity && quantity === 0n && remaining > 0n) {
+        completePackUnavailable = true;
+        return false;
+      }
+      remaining -= quantity;
+      return true;
+    });
     const unverifiedSourceStock =
       input.transferSourceLocationId &&
       input.transferSourceLocationId !== policy.locationId &&
       (physical?.get(input.transferSourceLocationId) ?? 0n) >
         (locations?.get(input.transferSourceLocationId)?.quantity ?? 0n);
-    const suggested =
-      sources.length && sourceTotal < shortfall ? sourceTotal : shortfall;
+    const suggested = sources.length ? shortfall - remaining : shortfall;
     alerts.push({
       id: policy.id,
       itemId: policy.itemId,
@@ -149,6 +193,7 @@ export function buildReplenishmentAlerts(input: {
       suggestedQuantity: six(suggested),
       sources,
       ...(unverifiedSourceStock ? { unverifiedSourceStock: true } : {}),
+      ...(completePackUnavailable ? { completePackUnavailable: true } : {}),
       activeProduction:
         orders.get(`${policy.itemId}:${policy.locationId}`) ?? [],
     });

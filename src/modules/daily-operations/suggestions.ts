@@ -1,5 +1,10 @@
 import { integer, safeQuantity, six } from "../inventory/decimal";
 import type { ReplenishmentSnapshot } from "../replenishment/types";
+import { suggestedTransfer } from "../replenishment/transfer-packs";
+import {
+  formatTransferAmount,
+  transferEntryUnit,
+} from "../transfers/quantities";
 import type { dailyOperationTasks } from "@/db/daily-operation-schema";
 export function buildDailySuggestions(
   snapshot: ReplenishmentSnapshot,
@@ -54,12 +59,27 @@ export function buildDailySuggestions(
     };
     for (const source of a.sources) {
       const key = `${a.itemId}:${source.locationId}`,
-        available = sourceBudget.get(key) ?? 0n,
-        q = available < remaining ? available : remaining;
+        available = sourceBudget.get(key) ?? 0n;
+      const counted =
+        source.countedPackQuantity === undefined
+          ? available
+          : integer(source.countedPackQuantity);
+      const q = suggestedTransfer(
+        remaining,
+        counted < available ? counted : available,
+        source.transferPackQuantity,
+      );
       if (q <= 0n) continue;
       result.push({
         ...common,
         kind: "transfer",
+        ...(source.transferPackQuantity
+          ? {
+              reason:
+                common.reason +
+                ` Trasladar ${q / integer(source.transferPackQuantity)} grupos de ${formatTransferAmount(source.transferPackQuantity, a.baseUnit)} ${transferEntryUnit(a.baseUnit)?.symbol ?? a.baseUnit}.`,
+            }
+          : {}),
         title: `Reponer ${a.itemName}`,
         originLocationId: source.locationId,
         quantity: six(q),
@@ -93,6 +113,9 @@ export function buildDailySuggestions(
         needKey: `${a.id}:purchase`,
         reason:
           common.reason +
+          (a.completePackUnavailable
+            ? " No hay un grupo completo disponible para trasladar desde el depósito."
+            : "") +
           " Esta etapa permite revisar y registrar recepciones; aún no calcula compras anticipadas.",
       });
     }

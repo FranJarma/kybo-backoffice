@@ -89,6 +89,8 @@ export type CountReplenishment = {
   sources: string[];
   remainingQuantity: string;
   reviewSource?: boolean;
+  completePackUnavailable?: boolean;
+  transferPackQuantity?: string;
 };
 export type CountCatalog = {
   locations: CountLocation[];

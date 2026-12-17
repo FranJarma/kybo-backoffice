@@ -19,14 +19,17 @@ export type ReplenishmentAlert = Omit<
   kind: "transfer" | "production" | "purchase";
   severity: "low" | "empty";
   availableQuantity: string;
-  /** Shortfall to target; transfers are capped by usable stock in source locations. */
+  /** Replenishment toward target, rounded to full groups for configured transfers. */
   suggestedQuantity: string;
   sources: {
     locationId: string;
     locationName: string;
     availableQuantity: string;
+    transferPackQuantity?: string;
+    countedPackQuantity?: string;
   }[];
   unverifiedSourceStock?: boolean;
+  completePackUnavailable?: boolean;
   activeProduction: {
     id: string;
     plannedQuantity: string;

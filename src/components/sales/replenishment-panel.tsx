@@ -28,6 +28,9 @@ function AlertCard({
   role: Actor["role"];
 }) {
   const manager = role !== "staff";
+  const group = alert.sources.find(
+    (source) => source.transferPackQuantity,
+  )?.transferPackQuantity;
   const action =
     alert.kind === "transfer"
       ? "Reponer"
@@ -82,6 +85,16 @@ function AlertCard({
             Coordiná con el encargado cómo completar el objetivo.
           </p>
         )}
+      {alert.kind === "transfer" && group && (
+        <p className="mt-2 text-sm text-muted">
+          Trasladar en grupos completos de {quantity(group, alert.baseUnit)}.
+        </p>
+      )}
+      {alert.completePackUnavailable && (
+        <p className="mt-2 text-sm text-amber-950">
+          No hay un grupo completo disponible para trasladar desde el depósito.
+        </p>
+      )}
       <p className="mt-2 text-xs text-muted">
         Mínimo: {quantity(alert.minimumQuantity, alert.baseUnit)} · Objetivo:{" "}
         {quantity(alert.targetQuantity, alert.baseUnit)}

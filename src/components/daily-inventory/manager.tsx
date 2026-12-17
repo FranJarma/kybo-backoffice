@@ -207,7 +207,7 @@ function SavedCount({
                   <TableCell className="whitespace-normal">
                     {row.kind === "transfer"
                       ? "Trasladar desde " + row.sources.join(", ")
-                      : row.reviewSource
+                      : row.reviewSource || row.completePackUnavailable
                         ? "Revisar stock del depósito"
                         : row.kind === "production"
                           ? "Producir"
@@ -216,6 +216,11 @@ function SavedCount({
                       <div className="text-xs font-semibold text-amber-800">
                         Revisá la diferencia de stock del depósito antes de
                         comprar o completar el traslado.
+                      </div>
+                    )}
+                    {row.completePackUnavailable && (
+                      <div className="text-xs font-semibold text-amber-800">
+                        No hay un grupo completo disponible para trasladar.
                       </div>
                     )}
                     {Number(row.remainingQuantity) > 0 && (
@@ -232,6 +237,20 @@ function SavedCount({
                   <TableCell className="text-right tabular-nums">
                     {formatTransferAmount(row.quantity, row.baseUnit)}{" "}
                     {transferEntryUnit(row.baseUnit)?.symbol}
+                    {row.transferPackQuantity && (
+                      <div className="text-xs text-muted">
+                        {(
+                          integer(row.quantity) /
+                          integer(row.transferPackQuantity)
+                        ).toString()}{" "}
+                        ×{" "}
+                        {formatTransferAmount(
+                          row.transferPackQuantity,
+                          row.baseUnit,
+                        )}{" "}
+                        {transferEntryUnit(row.baseUnit)?.symbol}
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

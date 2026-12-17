@@ -1199,6 +1199,17 @@ export async function submitDailyCount(
             : [],
         ),
       );
+      const depot = branchLocations.find((location) =>
+        ["Depósito", "Depósito principal"].includes(location.name),
+      );
+      const depotMeasurements = new Map(
+        recorded.flatMap((item) => {
+          const measurement = item.locationCounts?.find(
+            (location) => location.locationId === depot?.id,
+          )?.measurement;
+          return measurement ? [[item.itemId, measurement] as const] : [];
+        }),
+      );
       const replenishment: CountReplenishment[] = physical.size
         ? (
             await readReplenishmentSnapshot(
@@ -1211,9 +1222,8 @@ export async function submitDailyCount(
               },
               now,
               physical,
-              branchLocations.find((location) =>
-                ["Depósito", "Depósito principal"].includes(location.name),
-              )?.id,
+              depot?.id,
+              depotMeasurements,
             )
           ).alerts.map((alert) => ({
             itemId: alert.itemId,
@@ -1222,12 +1232,20 @@ export async function submitDailyCount(
             locationName: alert.locationName,
             kind: alert.kind,
             reviewSource: alert.unverifiedSourceStock,
+            completePackUnavailable: alert.completePackUnavailable,
+            transferPackQuantity: alert.sources.find(
+              (source) => source.transferPackQuantity,
+            )?.transferPackQuantity,
             quantity: alert.suggestedQuantity,
             sources: alert.sources.map((source) => source.locationName),
             remainingQuantity: six(
-              integer(alert.targetQuantity) -
-                integer(alert.availableQuantity) -
-                integer(alert.suggestedQuantity),
+              (() => {
+                const remaining =
+                  integer(alert.targetQuantity) -
+                  integer(alert.availableQuantity) -
+                  integer(alert.suggestedQuantity);
+                return remaining > 0n ? remaining : 0n;
+              })(),
             ),
           }))
         : [];
