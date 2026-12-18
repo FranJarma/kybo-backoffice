@@ -1,18 +1,29 @@
+import { eq } from "drizzle-orm";
 import { randomUUID as uid } from "node:crypto";
 import { beforeAll, afterAll, it, expect } from "vitest";
-import { createTestDb } from "./helpers/database";
+import { createDataModelTestContext } from "./helpers/data-model-database";
+import { drizzle } from "drizzle-orm/pglite";
+import * as schema from "@/db/schema";
+import type { AppDb } from "@/db/client";
 import { user, items } from "@/db/schema";
 import { createModifierService } from "@/modules/modifiers/service";
-const actor = { id: "mod-admin", role: "admin" as const };
-let ctx: Awaited<ReturnType<typeof createTestDb>>;
+const actor = { branchId: "", id: "mod-admin", role: "admin" as const };
+const staff = { branchId: "", id: "mod-staff", role: "staff" as const };
+let ctx: Awaited<ReturnType<typeof createDataModelTestContext>>;
 let itemId: string;
 const recordedQueries: string[] = [];
 beforeAll(async () => {
-  ctx = await createTestDb({
-    logQuery(query) {
-      recordedQueries.push(query);
+  ctx = await createDataModelTestContext();
+  actor.branchId = ctx.mapping.initialBranch.id;
+  ctx.db = drizzle({
+    client: ctx.client,
+    schema,
+    logger: {
+      logQuery(query) {
+        recordedQueries.push(query);
+      },
     },
-  });
+  }) as unknown as AppDb;
   await ctx.db.insert(user).values({
     id: actor.id,
     name: "Fran",
@@ -21,10 +32,23 @@ beforeAll(async () => {
     createdAt: new Date(),
     updatedAt: new Date(),
   });
+  await ctx.db
+    .insert(schema.operationalUsers)
+    .values({ userId: actor.id, role: actor.role });
+  staff.branchId = actor.branchId;
+  await ctx.db
+    .insert(user)
+    .values({ id: staff.id, name: "Personal", email: "staff@example.invalid" });
+  await ctx.db
+    .insert(schema.operationalUsers)
+    .values({ userId: staff.id, role: "staff" });
+  await ctx.db
+    .insert(schema.branchMemberships)
+    .values({ branchId: actor.branchId, userId: staff.id, role: "staff" });
   const [r] = await ctx.db
     .insert(items)
     .values({
-      code: crypto.randomUUID(),
+      code: uid().toUpperCase(),
       class: "food",
       purchasable: true,
       recipeUsable: true,
@@ -65,9 +89,7 @@ it("publishes immutable versions and rejects stale edits and staff", async () =>
   await expect(
     s.save(actor, { ...input, requestId: uid(), id: first.id, revision: 1 }),
   ).rejects.toMatchObject({ status: 409 });
-  await expect(
-    s.save({ ...actor, role: "staff" }, input),
-  ).rejects.toMatchObject({ status: 403 });
+  await expect(s.save(staff, input)).rejects.toMatchObject({ status: 403 });
 });
 it("rejects duplicate items and instruction composition without partial writes", async () => {
   const s = createModifierService(ctx.db);
@@ -92,6 +114,9 @@ it("binds modifier composition to recipe versions and costs chosen items once", 
   const { loadConfiguration } = await import("@/modules/recipes/configuration");
   const { resolveComposition } = await import("@/modules/recipes/composition");
   const [p] = await ctx.db.insert(products).values({ name: "Tea" }).returning();
+  await ctx.db
+    .insert(schema.branchProducts)
+    .values({ branchId: actor.branchId, productId: p.id, enabled: true });
   await ctx.db
     .insert(productPrices)
     .values({ productId: p.id, channel: "counter", amount: "7000" });
@@ -145,6 +170,18 @@ it("binds modifier composition to recipe versions and costs chosen items once", 
   );
   expect(result.components[0].quantity).toBe("40.000000");
   expect(recipe.cost.unitCost).toBe("80.000000");
+  const { getProductConfiguration } =
+    await import("@/modules/recipes/configuration");
+  const firstPublication = await getProductConfiguration(
+    ctx.db,
+    staff,
+    p.id,
+    "counter",
+  );
+  expect(firstPublication.groups[0].options[0]).toMatchObject({
+    name: "Perlas",
+    price: "500.00",
+  });
   await expect(
     createRecipeService(ctx.db).save(actor, {
       ...input,
@@ -180,7 +217,7 @@ it("snapshots modifiers in sale and retries safely after group changes", async (
   const { createSalesService } = await import("@/modules/sales/service");
   const [p] = await ctx.db
     .insert(products)
-    .values({ name: "Shake" })
+    .values({ name: "Shake", enabledPedidosYa: true })
     .returning();
   await ctx.db
     .insert(productPrices)
@@ -225,9 +262,45 @@ it("snapshots modifiers in sale and retries safely after group changes", async (
     ],
   });
   const c = await loadConfiguration(ctx.db, recipe.versionId);
+  const { branchId } = actor;
+  const locationId = ctx.mapping.initialLocation.id;
+  const [station] = await ctx.db
+    .insert(schema.preparationStations)
+    .values({
+      branchId,
+      name: "Estación de Trabajo",
+      consumptionLocationId: locationId,
+    })
+    .returning();
+  await ctx.db
+    .insert(schema.branchProducts)
+    .values({ branchId, productId: p.id, enabled: true });
+  await ctx.db
+    .insert(schema.preparationRoutes)
+    .values({ branchId, productId: p.id, stationId: station.id });
+  const [lot] = await ctx.db
+    .insert(schema.inventoryLots)
+    .values({
+      itemId,
+      receivedOn: "2026-01-01",
+      initialQuantity: "1000",
+      remainingQuantity: "1000",
+    })
+    .returning();
+  await ctx.db
+    .insert(schema.lotLocationBalances)
+    .values({ lotId: lot.id, branchId, locationId, quantity: "1000" });
+  await ctx.db
+    .insert(schema.locationStockBalances)
+    .values({ itemId, branchId, locationId, quantity: "1000" });
+  const [published] = await ctx.db
+    .select()
+    .from(schema.productFulfillments)
+    .where(eq(schema.productFulfillments.productId, p.id));
   const input = {
     requestId: uid(),
     externalId: "mod-sale-1",
+    locatorNumber: 1,
     origin: "delivery",
     channel: "pedidosya",
     fulfillment: "delivery",
@@ -238,6 +311,7 @@ it("snapshots modifiers in sale and retries safely after group changes", async (
         price: "7500",
         expectedPrice: "7500.00",
         expectedRecipeVersionId: recipe.versionId,
+        expectedFulfillmentVersionId: published.versionId,
         modifiers: [
           { recipeModifierOptionId: c.groups[0].options[0].id, count: 1 },
         ],
@@ -391,7 +465,7 @@ it("keeps archived item cost pending while preventing a new sale", async () => {
   const [ing] = await ctx.db
     .insert(items)
     .values({
-      code: crypto.randomUUID(),
+      code: uid().toUpperCase(),
       class: "food",
       purchasable: true,
       recipeUsable: true,
@@ -462,15 +536,11 @@ it("exposes only public options to staff and enforces cross-group option ownersh
     .select()
     .from(products)
     .where(eq(products.name, "Tea"));
-  const config = await getProductConfiguration(
-    ctx.db,
-    { ...actor, role: "staff" },
-    p.id,
-    "counter",
-  );
+  const config = await getProductConfiguration(ctx.db, staff, p.id, "counter");
+  // The second publication removed the surcharge on all three channels.
   expect(config.groups[0].options[0]).toMatchObject({
     name: "Perlas",
-    price: "500.00",
+    price: "0.00",
   });
   expect(JSON.stringify(config)).not.toMatch(
     /unitCost|components|itemId|knownSubtotal/,
@@ -521,7 +591,7 @@ it("blocks changing the unit of an item used only by a modifier", async () => {
   const [i] = await ctx.db
     .insert(items)
     .values({
-      code: crypto.randomUUID(),
+      code: uid().toUpperCase(),
       class: "food",
       purchasable: true,
       recipeUsable: true,
@@ -546,6 +616,11 @@ it("blocks changing the unit of an item used only by a modifier", async () => {
     createCatalogService(ctx.db).updateRecord(actor, "items", i.id, {
       revision: 1,
       name: i.name,
+      code: i.code,
+      class: i.class,
+      purchasable: i.purchasable,
+      recipeUsable: i.recipeUsable,
+      stockTracked: i.stockTracked,
       baseUnit: "ml",
       unitCost: "2",
     }),

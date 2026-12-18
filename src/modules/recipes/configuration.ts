@@ -44,10 +44,26 @@ export async function loadConfiguration(
   recipeVersionId: string,
   definition?: Awaited<ReturnType<typeof recipeDefinition>>,
 ): Promise<Configuration> {
-  const [v] = await db
-    .select()
+  // Published versions and their group bindings are immutable. A recipe
+  // without modifiers still needs its version and fixed ingredients.
+  const bindings = await db
+    .select({
+      version: {
+        id: recipeVersions.id,
+        version: recipeVersions.version,
+        compositionModel: recipeVersions.compositionModel,
+        yieldQuantity: recipeVersions.yieldQuantity,
+      },
+      group: recipeModifierGroups,
+    })
     .from(recipeVersions)
-    .where(eq(recipeVersions.id, recipeVersionId));
+    .leftJoin(
+      recipeModifierGroups,
+      eq(recipeModifierGroups.recipeVersionId, recipeVersions.id),
+    )
+    .where(eq(recipeVersions.id, recipeVersionId))
+    .orderBy(asc(recipeModifierGroups.position));
+  const v = bindings[0]?.version;
   if (!v) notFound();
   // Checkout only needs the fixed composition, not the recipe editor's target,
   // history and repeated version reads. Retain the supplied-definition path.
@@ -86,11 +102,7 @@ export async function loadConfiguration(
     fixed,
     groups: [],
   };
-  const rows = await db
-    .select()
-    .from(recipeModifierGroups)
-    .where(eq(recipeModifierGroups.recipeVersionId, v.id))
-    .orderBy(asc(recipeModifierGroups.position));
+  const rows = bindings.flatMap(({ group }) => (group ? [group] : []));
   const opts = rows.length
     ? await db
         .select({ binding: recipeModifierOptions, option: modifierOptions })
