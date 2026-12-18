@@ -155,10 +155,11 @@ export function CountPolicies({
           <p className="text-sm text-muted">
             Semanal: cada siete días desde el último conteo. Para medir un
             líquido por peso, calibrá los kg netos por litro y la tara del
-            envase vacío. El límite crítico absoluto se aplica además del
-            porcentaje. En apertura, una diferencia por encima de la precisión
-            de medición genera una advertencia como mínimo. Los controles ya
-            registrados no cambian.
+            envase vacío. Si la balanza ya descuenta el envase, ingresá 0 en la
+            tara. El límite crítico absoluto se aplica además del porcentaje. En
+            apertura, una diferencia por encima de la precisión de medición
+            genera una advertencia como mínimo. Los controles ya registrados no
+            cambian.
           </p>
         </div>
         <Input

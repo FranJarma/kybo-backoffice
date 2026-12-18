@@ -39,7 +39,12 @@ import {
 } from "@/modules/daily-inventory/comparison";
 import { ResultSummary, SeverityBadge } from "./result";
 import { CountHistoryTable } from "./history-table";
-import { CountFields, emptyQuantity, type QuantityDraft } from "./count-fields";
+import {
+  CountFields,
+  emptyQuantity,
+  usesTaredScale,
+  type QuantityDraft,
+} from "./count-fields";
 import { CountPolicies } from "./count-policies";
 import { canConsolidateWorkLocations } from "@/modules/daily-inventory/types";
 import type {
@@ -400,7 +405,12 @@ function SavedCount({
                                 <div>
                                   {item.measurement.draft.openContainers}{" "}
                                   envases abiertos ·{" "}
-                                  {item.measurement.draft.grossKg} kg bruto
+                                  {item.measurement.draft.grossKg} kg{" "}
+                                  {usesTaredScale(
+                                    item.measurement.config.tareGrams,
+                                  )
+                                    ? "netos"
+                                    : "brutos"}
                                 </div>
                               )}
                               {item.measurement.draft.openFraction && (
