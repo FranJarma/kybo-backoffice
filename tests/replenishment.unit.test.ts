@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { buildReplenishmentAlerts } from "@/modules/replenishment/engine";
+import {
+  transferPackQuantity,
+  countedPackQuantity,
+} from "@/modules/replenishment/transfer-packs";
+import {
+  defaultCountMethod,
+  emptyDraft,
+} from "@/modules/daily-inventory/quantities";
 import type { ReplenishmentPolicy } from "@/modules/replenishment/types";
 
 const policy: ReplenishmentPolicy = {
@@ -150,4 +158,152 @@ describe("reposición por ubicación", () => {
       { id: "started", startedAt: "2026-10-18T12:00:00.000Z" },
     ]);
   });
+});
+
+it("uses counted stock, caps real transfers and never restocks the depot from the station", () => {
+  const physical = new Map([
+    [
+      "milk",
+      new Map([
+        ["bar", "800.000000"],
+        ["deposit", "3000.000000"],
+      ]),
+    ],
+  ]);
+  const alerts = build({
+    policies: [
+      policy,
+      {
+        ...policy,
+        id: "depot-rule",
+        locationId: "deposit",
+        minimumQuantity: "4000.000000",
+        targetQuantity: "5000.000000",
+      },
+    ],
+    lots: [lot("bar", "2500.000000"), lot("deposit", "2000.000000")],
+    physical,
+    transferSourceLocationId: "deposit",
+  });
+  expect(alerts.find((row) => row.locationId === "bar")).toMatchObject({
+    availableQuantity: "800.000000",
+    kind: "transfer",
+    suggestedQuantity: "2000.000000",
+    unverifiedSourceStock: true,
+  });
+  expect(alerts.find((row) => row.locationId === "deposit")).toMatchObject({
+    kind: "purchase",
+    suggestedQuantity: "2000.000000",
+    sources: [],
+  });
+});
+
+it("rounds the transfer up to a full package, caps by whole usable packages, and never moves loose stock as a package", () => {
+  const groupPolicy = {
+    ...policy,
+    minimumQuantity: "1000.000000",
+    targetQuantity: "4000.000000",
+  };
+  const calculate = (stock: string, counted?: string) =>
+    build({
+      policies: [groupPolicy],
+      lots: [lot("bar", "800.000000"), lot("deposit", stock)],
+      transferPacks: {
+        originId: "deposit",
+        destinationId: "bar",
+        quantities: new Map([["milk", { pack: "4000.000000", counted }]]),
+      },
+    })[0];
+  expect(calculate("8000.000000")).toMatchObject({
+    kind: "transfer",
+    suggestedQuantity: "4000.000000",
+  });
+  expect(calculate("3900.000000")).toMatchObject({
+    kind: "purchase",
+    completePackUnavailable: true,
+    sources: [],
+  });
+  expect(calculate("8000.000000", "0.000000")).toMatchObject({
+    kind: "purchase",
+    completePackUnavailable: true,
+    sources: [],
+  });
+  expect(calculate("8000.000000", "4000.000000")).toMatchObject({
+    kind: "transfer",
+    suggestedQuantity: "4000.000000",
+  });
+});
+
+it("suggests only complete cup groups and keeps the remaining shortage", () => {
+  const result = build({
+    policies: [
+      {
+        ...policy,
+        minimumQuantity: "100.000000",
+        targetQuantity: "300.000000",
+      },
+    ],
+    lots: [lot("bar", "75.000000"), lot("deposit", "250.000000")],
+    transferPacks: {
+      originId: "deposit",
+      destinationId: "bar",
+      quantities: new Map([["milk", { pack: "100.000000" }]]),
+    },
+  })[0];
+  expect(result).toMatchObject({
+    kind: "transfer",
+    suggestedQuantity: "200.000000",
+  });
+});
+
+it("reuses count groups and original purchase packs without inventing a size", () => {
+  expect(
+    transferPackQuantity(
+      { ...defaultCountMethod, presentationMode: "loose_station" },
+      ["1000.000000"],
+    ),
+  ).toBe("1000.000000");
+  expect(
+    transferPackQuantity(
+      { ...defaultCountMethod, presentationMode: "loose_station" },
+      ["500.000000", "1000.000000"],
+    ),
+  ).toBeUndefined();
+  expect(
+    transferPackQuantity(
+      {
+        ...defaultCountMethod,
+        presentationMode: "both",
+        extraPackQuantity: "4000.000000",
+      },
+      [],
+    ),
+  ).toBe("4000.000000");
+  expect(
+    transferPackQuantity(
+      {
+        ...defaultCountMethod,
+        presentationMode: "groups_station",
+        extraPackQuantity: "100.000000",
+      },
+      ["1000.000000"],
+    ),
+  ).toBe("100.000000");
+  expect(
+    countedPackQuantity(
+      {
+        config: defaultCountMethod,
+        draft: {
+          ...emptyDraft(),
+          packs: { case: "1", group: "2" },
+          loose: "70",
+        },
+        presentations: [
+          { id: "case", name: "Bulto", baseQuantity: "1000.000000" },
+          { id: "group", name: "Grupo", baseQuantity: "100.000000" },
+        ],
+      },
+      "100.000000",
+    ),
+  ).toBe("1200.000000");
 });

@@ -41,6 +41,7 @@ import {
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { useSidebarPreference } from "@/lib/sidebar-preference";
 import { CashHeader } from "@/components/cash/header";
+import { InventoryAlerts } from "@/components/daily-inventory/alerts";
 import { WorkplaceDialog } from "@/components/workplace/actions";
 import { PasswordNotice } from "@/components/account/password-notice";
 const icons = {
@@ -530,12 +531,22 @@ export function AppShell({
                   branchId={selectedBranchId}
                 />
               ) : null}
-              <div className="col-start-2 row-start-1 min-w-0 sm:ml-1 sm:flex-1 sm:max-w-64 sm:border-l sm:border-line sm:pl-4">
-                <BranchSelector
-                  rows={branches}
-                  selected={selectedBranchId}
-                  readOnly={role === "staff"}
-                />
+              <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-2 sm:ml-1 sm:flex-1 sm:max-w-72 sm:border-l sm:border-line sm:pl-4">
+                {role === "admin" &&
+                  accountKind !== "store" &&
+                  selectedBranchId && (
+                    <InventoryAlerts
+                      key={`${actorId}:${selectedBranchId}`}
+                      branchId={selectedBranchId}
+                    />
+                  )}
+                <div className="min-w-0 flex-1">
+                  <BranchSelector
+                    rows={branches}
+                    selected={selectedBranchId}
+                    readOnly={role === "staff"}
+                  />
+                </div>
               </div>
             </div>
           </header>

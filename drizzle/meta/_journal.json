@@ -267,6 +267,62 @@
       "when": 1796342400000,
       "tag": "0037_category_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797292800000,
+      "tag": "0038_daily_inventory_control",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797292801000,
+      "tag": "0039_daily_inventory_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797292802000,
+      "tag": "0040_daily_inventory_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797292803000,
+      "tag": "0041_daily_inventory_deviations",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797292804000,
+      "tag": "0042_daily_inventory_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797465600000,
+      "tag": "0043_daily_inventory_presentations",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797465601000,
+      "tag": "0044_daily_inventory_volume_fractions",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797552000000,
+      "tag": "0045_daily_inventory_count_scope",
+      "breakpoints": true
     }
   ]
 }

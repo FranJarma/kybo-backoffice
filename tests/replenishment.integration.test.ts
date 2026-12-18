@@ -1,5 +1,7 @@
 import { beforeAll, afterAll, expect, it } from "vitest";
 import { randomUUID as uid } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { dailyInventoryPolicies } from "@/db/daily-inventory-schema";
 import { eq } from "drizzle-orm";
 import { createDataModelTestContext } from "./helpers/data-model-database";
 import { user, operationalUsers } from "@/db/auth-schema";
@@ -286,4 +288,37 @@ it("muestra la producción planificada y comenzada de la ubicación sin contar s
     alert.activeProduction.every((o) => o.assignedToName === staff.id),
   ).toBe(true);
   expect(await ctx.db.select().from(productionOrders)).toEqual(before);
+});
+
+it("uses an existing internal count group for suggestions after the location-aware migration", async () => {
+  for (const tag of [
+    "0038_daily_inventory_control",
+    "0039_daily_inventory_policies",
+    "0040_daily_inventory_sessions",
+    "0041_daily_inventory_deviations",
+    "0042_daily_inventory_locations",
+    "0043_daily_inventory_presentations",
+  ]) {
+    await ctx.client.exec(await readFile(`drizzle/${tag}.sql`, "utf8"));
+  }
+  await ctx.db
+    .insert(dailyInventoryPolicies)
+    .values({
+      branchId: manager.branchId!,
+      itemId: milk,
+      extraPackQuantity: "1000.000000",
+    });
+  const snapshot = await getReplenishmentSnapshot(
+    ctx.db,
+    staff,
+    new Date("2026-10-18T12:00:00Z"),
+  );
+  expect(snapshot.alerts.find((a) => a.itemId === milk)).toMatchObject({
+    kind: "transfer",
+    availableQuantity: "700.000000",
+    suggestedQuantity: "1000.000000",
+    sources: [
+      { availableQuantity: "1500.000000", transferPackQuantity: "1000.000000" },
+    ],
+  });
 });
