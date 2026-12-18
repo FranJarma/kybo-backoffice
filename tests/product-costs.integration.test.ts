@@ -1,3 +1,4 @@
+import { getReports, saveReport } from "@/modules/fudo/service";
 import { readFile } from "node:fs/promises";
 import { readCosting, saveCosting } from "@/modules/pricing/costing-service";
 import { analyzeRecipe } from "@/modules/pricing/recipe-analysis";
@@ -704,4 +705,60 @@ it("usa referencias sin stock y muestra pendiente si falta la valuación", async
     max: null,
     fixed: null,
   });
+});
+
+it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre sucursales", async () => {
+  await ctx.client.exec(
+    await readFile("drizzle/0048_fudo_reports.sql", "utf8"),
+  );
+  const entry = { day: "2026-05-01", name: "Café", units: 3, amount: 1080000 };
+  const input = {
+    report: {
+      kind: "products",
+      rows: [entry, { ...entry, day: "2026-05-02" }],
+    },
+    links: [],
+    revision: 0,
+  };
+  const saved = await saveReport(ctx.db, actor, input);
+  expect(saved.header).toMatchObject({
+    units: 6,
+    revision: 1,
+    amount: 2160000,
+  });
+  const again = await saveReport(ctx.db, actor, {
+    ...input,
+    report: { ...input.report, rows: [...input.report.rows].reverse() },
+  });
+  expect(again.header.id).toBe(saved.header.id);
+  const other = { ...actor, branchId: otherBranch };
+  expect(await getReports(ctx.db, other)).toEqual([]);
+  await expect(
+    getReports(ctx.db, other, saved.header.id),
+  ).rejects.toMatchObject({ status: 404 });
+  await expect(
+    getReports(ctx.db, { ...actor, role: "manager" }),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    saveReport(ctx.db, { ...actor, accountKind: "store" }, input),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(await getReports(ctx.db, actor)).toHaveLength(1);
+  const links = [{ name: "Café", id: productId }];
+  expect(
+    (await saveReport(ctx.db, actor, { ...input, revision: 1, links })).header
+      .revision,
+  ).toBe(2);
+  await expect(
+    saveReport(ctx.db, actor, { ...input, revision: 1 }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await getReports(ctx.db, actor, saved.header.id)).toMatchObject({
+    links,
+  });
+  await expect(
+    saveReport(ctx.db, actor, {
+      ...input,
+      revision: 2,
+      links: [{ name: "Café", id: randomUUID() }],
+    }),
+  ).rejects.toMatchObject({ status: 400 });
 });

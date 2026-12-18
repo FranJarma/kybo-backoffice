@@ -48,6 +48,12 @@ async function currentSubscription() {
 
 export function PushSettings({ branchId }: { branchId: string }) {
   const [settings, setSettings] = useState<Settings | null>(null);
+  useEffect(() => {
+    if (settings)
+      window.dispatchEvent(
+        new CustomEvent("kybo:push-activated", { detail: settings.active }),
+      );
+  }, [settings]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {

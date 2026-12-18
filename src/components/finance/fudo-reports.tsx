@@ -1,0 +1,642 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import { FileSpreadsheet } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { SearchCombobox } from "@/components/ui/search-combobox";
+import { money, quantity } from "@/lib/number-format";
+import { cents, roundedDivision } from "@/modules/inventory/decimal";
+import {
+  matchProducts,
+  salesImpact,
+  summarizeReport,
+  type Mapping,
+  type Report,
+  type ReportHeader,
+  type SavedReport,
+} from "@/modules/fudo/report";
+import type {
+  analyzeRecipe,
+  CostSnapshot,
+} from "@/modules/pricing/recipe-analysis";
+import { Stat } from "./costing-fields";
+
+const date = (iso: string) => iso.split("-").reverse().join("/");
+const pesos = (n: number) => cents(BigInt(n));
+const panel =
+  "min-w-0 space-y-3 rounded-[13px] border border-line bg-white p-4";
+const cell = "px-2 py-3 text-right tabular-nums whitespace-nowrap";
+const caption = (h: ReportHeader) =>
+  (h.kind === "products" ? "Productos" : "Ventas") +
+  " · " +
+  date(h.from) +
+  " a " +
+  date(h.to) +
+  " · " +
+  money(pesos(h.amount));
+type Props = {
+  active: boolean;
+  controls: React.ReactNode;
+  blocked: boolean;
+  snapshot: CostSnapshot;
+  results: ReturnType<typeof analyzeRecipe>[];
+  open: (id: string) => void;
+  scenario: string;
+};
+type Draft = { report: Report; links: Mapping; header?: ReportHeader };
+async function request<T>(
+  branchId: string,
+  id?: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(
+    "/api/finance/fudo" + (id ? "?id=" + encodeURIComponent(id) : ""),
+    {
+      method: body ? "POST" : "GET",
+      headers: {
+        "X-Kybo-Branch-Id": branchId,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      cache: "no-store",
+      signal,
+      body: body ? JSON.stringify(body) : undefined,
+    },
+  );
+  const result = await response.json();
+  if (!response.ok)
+    throw new Error(result.error ?? "No pudimos consultar el informe.");
+  return result;
+}
+export function FudoReports({
+  active,
+  controls,
+  blocked,
+  snapshot,
+  results,
+  open,
+  scenario,
+}: Props) {
+  const { branchId } = snapshot;
+  const [history, setHistory] = useState<ReportHeader[] | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [links, setLinks] = useState<Mapping>([]);
+  const [error, setError] = useState(""),
+    [note, setNote] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [from, setFrom] = useState(""),
+    [to, setTo] = useState("");
+  const [editing, setEditing] = useState(""),
+    [unlinked, setUnlinked] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const dirty =
+    !!draft &&
+    (!draft.header || JSON.stringify(draft.links) !== JSON.stringify(links));
+  useEffect(() => {
+    if (!active || history !== null) return;
+    const controller = new AbortController();
+    request<ReportHeader[]>(branchId, undefined, undefined, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setHistory(list);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setError("No pudimos consultar los informes guardados.");
+      });
+    return () => controller.abort();
+  }, [active, branchId, history, retry]);
+  const totals = useMemo(
+    () => (draft ? summarizeReport(draft.report, from, to) : null),
+    [draft, from, to],
+  );
+  const options = useMemo(
+    () => snapshot.products.map((p) => ({ id: p.id, name: p.name })),
+    [snapshot.products],
+  );
+  const products = draft?.report.kind === "products";
+  const matched = matchProducts(
+    active && products ? (totals?.groups ?? []) : [],
+    options,
+    links,
+  );
+  const analyzed = new Map(results.map((r) => [r.product.id, r]));
+  const impact = salesImpact(
+    matched,
+    results.map((r) => ({
+      id: r.product.id,
+      cost: r.advice.cost,
+      suggested: r.advice.suggestedFinal,
+    })),
+  );
+  const unresolved = matched.filter((m) => !m.id).length;
+  function show(data: Draft) {
+    setDraft(data);
+    setLinks(data.links);
+    setFrom("");
+    setTo("");
+    setEditing("");
+    setUnlinked(false);
+  }
+  async function load(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      await action();
+    } catch (e) {
+      setError(
+        e instanceof Error &&
+          !(e instanceof SyntaxError || e instanceof TypeError)
+          ? e.message
+          : "No pudimos leer los datos. Conservamos tu informe.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  function save() {
+    if (!draft) return;
+    void load(async () => {
+      const result = await request<SavedReport & { duplicate: boolean }>(
+        branchId,
+        undefined,
+        { report: draft.report, links, revision: draft.header?.revision ?? 0 },
+      );
+      if (!result.duplicate || !links.length) setLinks(result.links);
+      else
+        setLinks([
+          ...result.links.filter((l) => !links.some((x) => x.name === l.name)),
+          ...links,
+        ]);
+      setDraft(result);
+      setHistory((old) =>
+        old
+          ? [result.header, ...old.filter((h) => h.id !== result.header.id)]
+          : null,
+      );
+      setNote(
+        result.duplicate
+          ? "Este informe ya estaba guardado. Se conservó una sola copia. Revisá los vínculos antes de actualizarlos."
+          : "Informe guardado para los administradores de esta sucursal.",
+      );
+    });
+  }
+  function change(name: string, id: string) {
+    setLinks([...links.filter((l) => l.name !== name), { name, id }]);
+    setEditing("");
+  }
+  if (!active) return null;
+  return (
+    <fieldset disabled={busy} className="min-w-0 space-y-4">
+      <section className={panel}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold">Ventas de Fudo</h2>
+            <p className="text-sm text-muted">
+              Analizá un reporte de Productos o Ventas. Caja, ventas de Kybo y
+              stock quedan intactos.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="fudo-file"
+              type="file"
+              className="hidden"
+              accept=".xlsx"
+              aria-label="Archivo Excel de Fudo"
+              onChange={(e) => {
+                const input = e.currentTarget,
+                  file = input.files?.[0];
+                input.value = "";
+                if (file && !dirty)
+                  void load(async () => {
+                    const { readFudoFile } =
+                      await import("@/modules/fudo/workbook");
+                    const report = await readFudoFile(file);
+                    show({ report, links: [] });
+                    setNote(
+                      "Vista previa local. Guardá el informe para consultarlo desde otros dispositivos.",
+                    );
+                  });
+              }}
+            />
+            <Button
+              disabled={dirty}
+              variant={draft ? "outline" : "default"}
+              onClick={() => document.getElementById("fudo-file")?.click()}
+            >
+              <FileSpreadsheet size={18} />
+              Abrir Excel
+            </Button>
+            {dirty && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (draft?.header) setLinks(draft.links);
+                    else setDraft(null);
+                    setEditing("");
+                    setNote("");
+                    setError("");
+                  }}
+                >
+                  {draft?.header ? "Descartar vínculos" : "Descartar informe"}
+                </Button>
+                <Button onClick={save}>
+                  {draft?.header ? "Guardar vínculos" : "Guardar informe"}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+        {history?.length ? (
+          <label className="grid gap-1 text-sm font-medium">
+            Informes guardados
+            <Select
+              className="form-control w-full min-w-0"
+              disabled={dirty}
+              value={draft?.header?.id ?? ""}
+              onChange={(e) => {
+                const id = e.target.value;
+                if (id)
+                  void load(async () =>
+                    show(await request<SavedReport>(branchId, id)),
+                  );
+              }}
+            >
+              <option value="" disabled>
+                Elegí un informe
+              </option>
+              {history.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {caption(h)}
+                </option>
+              ))}
+            </Select>
+          </label>
+        ) : null}
+        <p className="text-xs leading-relaxed text-muted">
+          El Excel se lee en este dispositivo. Al guardar se conserva el detalle
+          de productos o los totales por hora de todo el archivo. Cada informe
+          se consulta por separado para evitar sumar períodos superpuestos.
+        </p>
+        {busy && (
+          <p role="status" className="text-sm">
+            Procesando informe…
+          </p>
+        )}
+        {note && (
+          <p role="status" className="text-sm font-medium text-blue">
+            {note}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-red-700">
+            {error}{" "}
+            {history === null && (
+              <button
+                className="underline"
+                onClick={() => {
+                  setError("");
+                  setRetry(retry + 1);
+                }}
+              >
+                Reintentar
+              </button>
+            )}
+          </p>
+        )}
+      </section>
+      {draft && totals && (
+        <section className={panel}>
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <h2 className="text-lg font-bold">
+              {products ? "Productos vendidos" : "Evolución de ventas"}
+            </h2>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="grid gap-1 text-sm">
+                Desde
+                <Input
+                  type="date"
+                  className="h-11"
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                Hasta
+                <Input
+                  type="date"
+                  className="h-11"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                />
+              </label>
+              {(from || to) && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setFrom("");
+                    setTo("");
+                  }}
+                >
+                  Todo el período
+                </Button>
+              )}
+            </div>
+          </div>
+          {!totals.units ? (
+            <p role="status" className="text-sm">
+              {from && to && from > to
+                ? "La fecha inicial debe ser anterior o igual a la final."
+                : "No hay ventas en ese período."}
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-muted">
+                {date(totals.from)} al {date(totals.to)} · {totals.days}{" "}
+                {totals.days === 1 ? "día con ventas" : "días con ventas"}
+              </p>
+              <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                <Stat
+                  label="Facturación informada"
+                  value={pesos(totals.amount)}
+                  highlight
+                />
+                <div className="rounded-[9px] bg-slate-50 p-3">
+                  <dt className="text-xs text-muted">
+                    {products ? "Unidades vendidas" : "Ventas"}
+                  </dt>
+                  <dd className="mt-1 text-lg font-bold">
+                    {quantity(String(totals.units))}
+                  </dd>
+                </div>
+                <Stat
+                  label={
+                    products ? "Precio medio por unidad" : "Ticket promedio"
+                  }
+                  value={cents(
+                    roundedDivision(
+                      BigInt(totals.amount),
+                      BigInt(totals.units),
+                    ),
+                  )}
+                />
+                <Stat
+                  label="Promedio por día con ventas"
+                  value={cents(
+                    roundedDivision(BigInt(totals.amount), BigInt(totals.days)),
+                  )}
+                />
+              </dl>
+              {products ? (
+                <>
+                  <div className="space-y-2 border-t border-line pt-3 text-sm">
+                    <h3 className="font-bold">
+                      Con costos y precios de hoy · {scenario}
+                    </h3>
+                    <details className="py-1">
+                      <summary className="cursor-pointer font-semibold text-blue">
+                        Ajustar canal, margen y gastos
+                      </summary>
+                      <div className="mt-2">{controls}</div>
+                    </details>
+                    {blocked && (
+                      <p role="alert">
+                        Revisá los errores del costeo antes de comparar precios.
+                      </p>
+                    )}
+                    <p>
+                      Hay costo para {impact.covered} de {totals.units}{" "}
+                      unidades. Las sugerencias cubren {impact.priced}. Se usan
+                      las recetas y opciones seleccionadas en Kybo, porque Fudo
+                      no detalla las variantes en esta hoja.
+                    </p>
+                    <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                      <Stat
+                        label="Reposición de unidades costeadas"
+                        value={impact.cost}
+                      />
+                      <Stat
+                        label="Ventas con sugerencia"
+                        value={impact.baseline}
+                      />
+                      <Stat
+                        label="A precios sugeridos"
+                        value={impact.suggested}
+                      />
+                      <Stat
+                        label="Cambio en facturación"
+                        value={impact.difference}
+                      />
+                    </dl>
+                    <p className="text-xs text-muted">
+                      La comparación mantiene la cantidad vendida y usa solo las
+                      filas con sugerencia. La diferencia es facturación bruta
+                      simulada. La ganancia histórica requiere los costos de
+                      aquel momento.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <p className="font-semibold">
+                      {matched.length - unresolved} de {matched.length}{" "}
+                      productos vinculados
+                    </p>
+                    <label className="inline-flex min-h-11 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={unlinked}
+                        onChange={(e) => setUnlinked(e.target.checked)}
+                      />
+                      Solo sin vincular ({unresolved})
+                    </label>
+                  </div>
+                  <div className="divide-y divide-line">
+                    {matched
+                      .filter((r) => !unlinked || !r.id)
+                      .map((row) => {
+                        const analysis = analyzed.get(row.id);
+                        const current = options.find((p) => p.id === row.id);
+                        const cost = analysis?.advice.cost ?? null;
+                        return (
+                          <div
+                            key={row.name}
+                            className="grid min-w-0 gap-3 py-3 text-sm lg:grid-cols-[minmax(200px,1.4fr)_2fr]"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold break-words">
+                                {row.name}
+                              </p>
+                              {editing === row.name ? (
+                                <SearchCombobox
+                                  id={"match-" + matched.indexOf(row)}
+                                  label={"Producto de Kybo para " + row.name}
+                                  value={row.id}
+                                  selectedLabel={current?.name ?? ""}
+                                  options={options}
+                                  onSearch={() => {}}
+                                  onChange={(id) => change(row.name, id)}
+                                  placeholder="Elegí el producto"
+                                />
+                              ) : (
+                                <button
+                                  className="min-h-11 text-left font-medium text-blue underline"
+                                  onClick={() => setEditing(row.name)}
+                                >
+                                  {current
+                                    ? current.name + " · Cambiar"
+                                    : "Vincular con Kybo"}
+                                </button>
+                              )}
+                              {editing === row.name && (
+                                <div className="flex gap-3">
+                                  <button
+                                    className="min-h-11 font-medium"
+                                    onClick={() => setEditing("")}
+                                  >
+                                    Cancelar
+                                  </button>
+                                  {current && (
+                                    <button
+                                      className="min-h-11 text-red-700"
+                                      onClick={() => change(row.name, "")}
+                                    >
+                                      Desvincular
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              {current && !analysis && !blocked && (
+                                <p className="text-xs text-amber-900">
+                                  No disponible en este canal.
+                                </p>
+                              )}
+                              {analysis &&
+                                analysis.recipe.references.length > 0 && (
+                                  <p className="text-xs text-amber-900">
+                                    Con costos de referencia
+                                  </p>
+                                )}
+                            </div>
+                            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                              {[
+                                [
+                                  row.units + " unid.",
+                                  money(pesos(row.amount)),
+                                ],
+                                [
+                                  "Venta media",
+                                  money(
+                                    cents(
+                                      roundedDivision(
+                                        BigInt(row.amount),
+                                        BigInt(row.units),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                ["Costo unitario", money(cost)],
+                              ].map(([label, value]) => (
+                                <div key={label}>
+                                  <dt className="text-xs text-muted">
+                                    {label}
+                                  </dt>
+                                  <dd className="mt-1 font-semibold tabular-nums">
+                                    {value}
+                                  </dd>
+                                </div>
+                              ))}
+                              <div>
+                                <dt className="text-xs text-muted">
+                                  Precio sugerido
+                                </dt>
+                                <dd>
+                                  {analysis ? (
+                                    <button
+                                      onClick={() => open(row.id)}
+                                      className="min-h-11 font-semibold text-blue underline"
+                                      aria-label={"Ver receta de " + row.name}
+                                    >
+                                      {analysis.advice.suggestedFinal
+                                        ? money(analysis.advice.suggestedFinal)
+                                        : "Revisar receta"}
+                                    </button>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm">
+                    La hora de mayor facturación fue {totals.groups[0].name} con{" "}
+                    <strong>{money(pesos(totals.groups[0].amount))}</strong>.
+                    Para analizar por receta abrí el reporte de Productos.
+                  </p>
+                  <TotalsTable
+                    title="Por hora"
+                    rows={totals.groups}
+                    units="Ventas"
+                  />
+                </>
+              )}
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  Detalle por día
+                </summary>
+                <TotalsTable
+                  title="Fecha"
+                  rows={totals.daily.map((row) => ({
+                    ...row,
+                    name: date(row.name),
+                  }))}
+                  units={products ? "Unidades" : "Ventas"}
+                />
+              </details>
+            </>
+          )}
+        </section>
+      )}
+    </fieldset>
+  );
+}
+function TotalsTable({
+  title,
+  rows,
+  units,
+}: {
+  title: string;
+  rows: ReturnType<typeof summarizeReport>["groups"];
+  units: string;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr>
+            <th className="p-2 text-left">{title}</th>
+            <th className={cell}>{units}</th>
+            <th className={cell}>Facturación</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.name} className="border-t border-line">
+              <td className="p-2">{r.name}</td>
+              <td className={cell}>{r.units}</td>
+              <td className={cell}>{money(pesos(r.amount))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

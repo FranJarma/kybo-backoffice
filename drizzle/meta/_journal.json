@@ -337,6 +337,13 @@
       "when": 1797609600000,
       "tag": "0047_costing_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797624000000,
+      "tag": "0048_fudo_reports",
+      "breakpoints": true
     }
   ]
 }

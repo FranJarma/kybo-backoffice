@@ -17,6 +17,7 @@ import {
   type quoteShipments,
 } from "@/modules/pricing/shipments";
 import type { SaleChannel } from "@/modules/sales/types";
+import { FudoReports } from "./fudo-reports";
 import { CostField, Stat } from "./costing-fields";
 
 const channels = {
@@ -49,6 +50,7 @@ const source: Record<string, string> = {
 const field = "form-control min-w-0 w-full";
 const panel = "rounded-[13px] border border-line bg-white p-4";
 type Props = {
+  fudo: boolean;
   snapshot: CostSnapshot;
   settings: CostSettings;
   change: (patch: Partial<CostSettings>) => void;
@@ -57,7 +59,13 @@ type Props = {
 function local(value: string | null | undefined) {
   return value?.replace(".", ",") ?? "";
 }
-export function CostRecipes({ snapshot, settings, change, quote }: Props) {
+export function CostRecipes({
+  snapshot,
+  settings,
+  change,
+  quote,
+  fudo,
+}: Props) {
   const { query, updateQuery } = useUrlQuery();
   const [channel, setChannel] = useState<SaleChannel>("counter");
   const [method, setMethod] = useState(
@@ -139,111 +147,135 @@ export function CostRecipes({ snapshot, settings, change, quote }: Props) {
     budget !== local(saved.budgetTotal) ||
     expected !== (saved.expectedUnits?.toString() ?? "") ||
     iibb !== local(saved.iibbRate);
-  return (
-    <div className="space-y-4">
-      <section className={panel + " space-y-3"}>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+  const controls = (
+    <section className={panel + " space-y-3"}>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1 text-sm font-medium">
+          Canal de venta
+          <Select
+            className={field}
+            value={channel}
+            onChange={(e) => setChannel(e.target.value as SaleChannel)}
+          >
+            {Object.entries(channels).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        </label>
+        {channel === "counter" ? (
           <label className="grid gap-1 text-sm font-medium">
-            Canal de venta
+            Medio de pago
             <Select
               className={field}
-              value={channel}
-              onChange={(e) => setChannel(e.target.value as SaleChannel)}
+              value={method}
+              onChange={(e) => setMethod(e.target.value)}
             >
-              {Object.entries(channels).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
+              {snapshot.methods.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ·{" "}
+                  {m.percent === null
+                    ? "Pendiente"
+                    : quantity(m.percent) + " %"}
                 </option>
               ))}
             </Select>
           </label>
-          {channel === "counter" ? (
-            <label className="grid gap-1 text-sm font-medium">
-              Medio de pago
-              <Select
-                className={field}
-                value={method}
-                onChange={(e) => setMethod(e.target.value)}
-              >
-                {snapshot.methods.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ·{" "}
-                    {m.percent === null
-                      ? "Pendiente"
-                      : quantity(m.percent) + " %"}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          ) : (
-            <CostField
-              label={"Comisión total de " + channels[channel] + " (%)"}
-              value={settings[channel]}
-              onChange={(v) => change({ [channel]: v })}
-              placeholder="Incluí el cobro y la plataforma"
-            />
-          )}
+        ) : (
           <CostField
-            label="Margen de ganancia objetivo (%)"
-            value={settings.target}
-            onChange={(target) => change({ target })}
-            placeholder="Ej. 20"
+            label={"Comisión total de " + channels[channel] + " (%)"}
+            value={settings[channel]}
+            onChange={(v) => change({ [channel]: v })}
+            placeholder="Incluí el cobro y la plataforma"
           />
+        )}
+        <CostField
+          label="Margen de ganancia objetivo (%)"
+          value={settings.target}
+          onChange={(target) => change({ target })}
+          placeholder="Ej. 20"
+        />
+      </div>
+      <p className="text-xs text-muted">
+        El margen se calcula sobre la venta sin IVA, después de insumos,
+        envases, comisión, IIBB y gastos asignados. Por ejemplo, con un margen
+        del 20 % quedan $20 por cada $100 de venta sin IVA.{" "}
+        {channel !== "counter"
+          ? "La comisión total reemplaza a la del medio de pago."
+          : ""}
+      </p>
+      <details
+        className="border-t border-line pt-3"
+        open={
+          saved.budgetTotal === null ||
+          !saved.expectedUnits ||
+          saved.iibbRate == null
+        }
+      >
+        <summary className="cursor-pointer text-sm font-semibold">
+          Gastos de {saved.month.split("-").reverse().join("/")} ·{" "}
+          {unknown
+            ? "Faltan datos"
+            : draft
+              ? "Simulación local"
+              : "Presupuesto guardado"}
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <CostField
+            label="Gastos del mes ($)"
+            value={budget}
+            onChange={setBudget}
+          />
+          <CostField
+            label="Unidades previstas"
+            integer
+            value={expected}
+            onChange={setExpected}
+          />
+          <CostField label="IIBB (%)" value={iibb} onChange={setIibb} />
         </div>
-        <p className="text-xs text-muted">
-          El margen se calcula sobre la venta sin IVA, después de insumos,
-          envases, comisión, IIBB y gastos asignados. Por ejemplo, con un margen
-          del 20 % quedan $20 por cada $100 de venta sin IVA.{" "}
-          {channel !== "counter"
-            ? "La comisión total reemplaza a la del medio de pago."
-            : ""}
+        <p className="mt-2 text-sm text-muted">
+          Estos tres campos sirven para probar escenarios. Para conservarlos,
+          completá{" "}
+          <Link
+            className="font-semibold text-blue underline"
+            target="_blank"
+            rel="noopener"
+            href={"/finance/expenses?month=" + saved.month}
+          >
+            Gastos del negocio
+          </Link>
+          .
         </p>
-        <details
-          className="border-t border-line pt-3"
-          open={
-            saved.budgetTotal === null ||
-            !saved.expectedUnits ||
-            saved.iibbRate == null
-          }
-        >
-          <summary className="cursor-pointer text-sm font-semibold">
-            Gastos de {saved.month.split("-").reverse().join("/")} ·{" "}
-            {unknown
-              ? "Faltan datos"
-              : draft
-                ? "Simulación local"
-                : "Presupuesto guardado"}
-          </summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <CostField
-              label="Gastos del mes ($)"
-              value={budget}
-              onChange={setBudget}
-            />
-            <CostField
-              label="Unidades previstas"
-              integer
-              value={expected}
-              onChange={setExpected}
-            />
-            <CostField label="IIBB (%)" value={iibb} onChange={setIibb} />
-          </div>
-          <p className="mt-2 text-sm text-muted">
-            Estos tres campos sirven para probar escenarios. Para conservarlos,
-            completá{" "}
-            <Link
-              className="font-semibold text-blue underline"
-              target="_blank"
-              rel="noopener"
-              href={"/finance/expenses?month=" + saved.month}
-            >
-              Gastos del negocio
-            </Link>
-            .
-          </p>
-        </details>
-      </section>
-      {quote.errors.length ? (
+      </details>
+    </section>
+  );
+  return (
+    <div className="space-y-4">
+      <FudoReports
+        active={fudo}
+        controls={controls}
+        blocked={quote.errors.length > 0}
+        snapshot={snapshot}
+        results={quote.errors.length ? [] : results}
+        scenario={
+          channels[channel] +
+          (channel === "counter"
+            ? " · " +
+              (snapshot.methods.find((m) => m.id === method)?.name ??
+                "Sin medio de pago")
+            : "")
+        }
+        open={(id) => {
+          setFilter("all");
+          setSearch("");
+          updateQuery({ view: null, product: id }, "replace");
+          window.scrollTo({ top: 0 });
+        }}
+      />
+      {!fudo && controls}
+      {fudo ? null : quote.errors.length ? (
         <p className="text-sm text-muted">
           Corregí los datos indicados para volver a calcular los precios.
         </p>

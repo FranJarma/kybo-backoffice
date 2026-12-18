@@ -39,6 +39,8 @@ export function InventoryAlerts({ branchId }: { branchId: string }) {
             setError("No pudimos consultar las alertas.");
         });
     }
+    const openBell = () => setOpen(true);
+    window.addEventListener("kybo:open-inventory-bell", openBell);
     load();
     const timer = window.setInterval(load, 60_000);
     window.addEventListener("focus", load);
@@ -46,6 +48,7 @@ export function InventoryAlerts({ branchId }: { branchId: string }) {
     document.addEventListener("visibilitychange", load);
     return () => {
       request.current?.abort();
+      window.removeEventListener("kybo:open-inventory-bell", openBell);
       window.clearInterval(timer);
       window.removeEventListener("focus", load);
       window.removeEventListener("kybo:inventory-control-changed", load);

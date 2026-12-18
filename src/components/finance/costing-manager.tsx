@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useUrlQuery } from "@/components/ui/use-query-state";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
 import { CostField } from "./costing-fields";
@@ -12,6 +13,7 @@ import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 
 const views = [
   ["recipes", "Recetas y precios"],
+  ["fudo", "Ventas de Fudo"],
   ["local", "Costos locales"],
   ["imports", "Pedidos de Bolivia"],
   ["frequency", "Frecuencia de compra"],
@@ -19,7 +21,11 @@ const views = [
 export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
   const [saved, setSaved] = useState(snapshot);
   const [settings, setSettings] = useState<CostSettings>(snapshot.settings);
-  const [view, setView] = useState("recipes");
+  const { query, updateQuery } = useUrlQuery();
+  const view = views.find(([id]) => id === query.get("view"))?.[0] ?? "recipes";
+  const setView = (value: string) =>
+    updateQuery({ view: value === "recipes" ? null : value }, "replace");
+  const analyze = view === "recipes" || view === "fudo";
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [success, setSuccess] = useState("");
@@ -96,51 +102,55 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           </Button>
         </div>
       </header>
-      <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
-        <details className="text-muted">
-          <summary className="cursor-pointer font-medium">
-            Cotización guardada ·{" "}
-            {saved.settings.rate
-              ? "$" + saved.settings.rate + " por Bs"
-              : "Pendiente"}{" "}
-            · Historial
-          </summary>
-          <ul className="mt-2 max-h-44 overflow-auto">
-            {saved.history.map((h) => (
-              <li key={h.revision}>
-                {new Date(h.updatedAt).toLocaleString("es-AR", {
-                  timeZone: "America/Argentina/Buenos_Aires",
-                  dateStyle: "short",
-                  timeStyle: "short",
-                })}{" "}
-                · {h.rate ? "$" + h.rate + " por Bs" : "Sin cambio definido"} ·
-                Versión {h.revision}
-              </li>
-            ))}
-          </ul>
-        </details>
-        {dirty && (
-          <div className="text-amber-800">
-            Simulación sin guardar ·{" "}
-            <button
-              className="underline"
-              disabled={busy}
-              onClick={() => {
-                setSettings(saved.settings);
-                setSuccess("");
-                setError("");
-              }}
-            >
-              Descartar cambios
-            </button>
-          </div>
-        )}
-      </div>
-      <p className="text-sm text-muted">
-        Guardar comparte la cotización, los importes de reposición, las
-        comisiones de plataformas y el objetivo con los administradores. Los
-        precios publicados se mantienen.
-      </p>
+      {(view !== "fudo" || dirty) && (
+        <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
+          <details className="text-muted">
+            <summary className="cursor-pointer font-medium">
+              Cotización guardada ·{" "}
+              {saved.settings.rate
+                ? "$" + saved.settings.rate + " por Bs"
+                : "Pendiente"}{" "}
+              · Historial
+            </summary>
+            <ul className="mt-2 max-h-44 overflow-auto">
+              {saved.history.map((h) => (
+                <li key={h.revision}>
+                  {new Date(h.updatedAt).toLocaleString("es-AR", {
+                    timeZone: "America/Argentina/Buenos_Aires",
+                    dateStyle: "short",
+                    timeStyle: "short",
+                  })}{" "}
+                  · {h.rate ? "$" + h.rate + " por Bs" : "Sin cambio definido"}{" "}
+                  · Versión {h.revision}
+                </li>
+              ))}
+            </ul>
+          </details>
+          {dirty && (
+            <div className="text-amber-800">
+              Simulación sin guardar ·{" "}
+              <button
+                className="underline"
+                disabled={busy}
+                onClick={() => {
+                  setSettings(saved.settings);
+                  setSuccess("");
+                  setError("");
+                }}
+              >
+                Descartar cambios
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {view !== "fudo" && (
+        <p className="text-sm text-muted">
+          Guardar costeo comparte la cotización, los importes de reposición, las
+          comisiones de plataformas y el objetivo con los administradores. Los
+          precios publicados se mantienen.
+        </p>
+      )}
       {quote.errors.length > 0 && (
         <p
           role="alert"
@@ -168,7 +178,7 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       <Tabs.Root value={view} onValueChange={setView}>
         <Tabs.List
           aria-label="Costeo y precios"
-          className="max-w-full overflow-x-auto"
+          className="max-w-full flex-wrap gap-x-4 gap-y-0 lg:gap-x-6"
         >
           {views.map(([id, label]) => (
             <Tabs.Trigger key={id} value={id}>
@@ -178,12 +188,13 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
         </Tabs.List>
         <fieldset disabled={busy} className="min-w-0 pt-4">
           <Tabs.Content
-            value="recipes"
+            value={view === "fudo" ? "fudo" : "recipes"}
             forceMount
-            hidden={view !== "recipes"}
-            className={view !== "recipes" ? "hidden" : ""}
+            hidden={!analyze}
+            className={!analyze ? "hidden" : ""}
           >
             <CostRecipes
+              fudo={view === "fudo"}
               snapshot={snapshot}
               settings={settings}
               change={change}

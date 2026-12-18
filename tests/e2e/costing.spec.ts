@@ -1,3 +1,4 @@
+import { strToU8, zipSync } from "fflate";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
@@ -104,6 +105,7 @@ test("admin simulates BOB, local costs and selling price before a single version
     define: { "process.env": JSON.stringify({ NODE_ENV: "production" }) },
   });
   const writes: unknown[] = [];
+  const reports: unknown[] = [];
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.route("**/*", (route) => {
     const req = route.request(),
@@ -116,6 +118,25 @@ test("admin simulates BOB, local costs and selling price before a single version
           JSON.stringify(snapshot) +
           "</script></body></html>",
       });
+    if (url.pathname === "/api/finance/fudo") {
+      if (req.method() === "GET") return route.fulfill({ json: [] });
+      const data = req.postDataJSON();
+      reports.push(data);
+      return route.fulfill({
+        json: {
+          ...data,
+          header: {
+            kind: "products",
+            from: "2026-05-01",
+            to: "2026-05-02",
+            units: 3,
+            amount: 1200000,
+            id: "saved",
+            revision: 1,
+          },
+        },
+      });
+    }
     if (url.pathname !== "/api/finance/costing" || req.method() !== "PUT")
       return route.abort();
     writes.push(req.postDataJSON());
@@ -159,4 +180,73 @@ test("admin simulates BOB, local costs and selling price before a single version
       shipments: [{ purchaseRate: "168" }],
     },
   });
+
+  await page.getByRole("tab", { name: "Ventas de Fudo" }).click();
+  const cells = [
+    ["Fecha", "Producto", "Cantidades vendidas", "Monto total"],
+    ["46143", "Latte", "2", "8000"],
+    ["46144", "Café de prueba", "1", "4000"],
+  ];
+  const excel = zipSync({
+    "xl/workbook.xml": strToU8(
+      '<workbook xmlns:r="http://example.org/"><sheets><sheet name="Detalle" r:id="rId1"/></sheets></workbook>',
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      "<worksheet>" +
+        cells
+          .map(
+            (row, i) =>
+              "<row>" +
+              row
+                .map(
+                  (item, j) =>
+                    '<c r="' +
+                    String.fromCharCode(65 + j) +
+                    (i + 1) +
+                    '"><v>' +
+                    item +
+                    "</v></c>",
+                )
+                .join("") +
+              "</row>",
+          )
+          .join("") +
+        "</worksheet>",
+    ),
+  });
+  await page.locator("#fudo-file").setInputFiles({
+    name: "reporte.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(excel),
+  });
+  await expect(page.getByText(/Hay costo para 2 de 3/)).toBeVisible();
+  expect(reports).toHaveLength(0);
+  await page.getByRole("button", { name: "Vincular con Kybo" }).click();
+  const match = page.getByRole("combobox", {
+    name: "Producto de Kybo para Café de prueba",
+  });
+  await match.fill("Latte");
+  await match.press("ArrowDown");
+  await match.press("Enter");
+  await expect(page.getByText(/Hay costo para 3 de 3/)).toBeVisible();
+  await page.getByLabel("Desde", { exact: true }).fill("2026-05-02");
+  await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
+  await page.getByRole("button", { name: "Guardar informe" }).click();
+  await expect(page.getByText(/Informe guardado para/)).toBeVisible();
+  expect(reports).toMatchObject([
+    {
+      links: [{ name: "Café de prueba", id: "latte" }],
+      report: { rows: [{ name: "Latte" }, { name: "Café de prueba" }] },
+    },
+  ]);
+  await page
+    .getByRole("button", { name: "Ver receta de Café de prueba" })
+    .click();
+  await expect(detail).toContainText("1.083,74");
+  await page.getByRole("tab", { name: "Ventas de Fudo" }).click();
+  await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
 });

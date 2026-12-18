@@ -1,3 +1,7 @@
+import {
+  getOwnerOverview,
+  nextActions,
+} from "@/modules/operations/owner-overview";
 import { randomUUID, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -61,7 +65,7 @@ beforeAll(async () => {
   const journal = JSON.parse(
     await readFile("drizzle/meta/_journal.json", "utf8"),
   );
-  for (const row of journal.entries.slice(38, 47))
+  for (const row of journal.entries.slice(38, 48))
     await fx.client.exec(await readFile("drizzle/" + row.tag + ".sql", "utf8"));
   const branchId = fx.mapping.initialBranch.id;
   owner.branchId = branchId;
@@ -195,6 +199,28 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => {
   await fx?.close();
+});
+it("muestra pendientes privados de la sucursal y distingue una caja anterior", async () => {
+  const overview = await getOwnerOverview(fx.db, owner, now);
+  expect(overview).toMatchObject({
+    approved: false,
+    phase: "opening",
+    subscribed: true,
+    dated: "2026-12-18",
+    hasBudget: false,
+  });
+  const actual = nextActions({ ...overview!, cash: "2026-11-26" });
+  expect(actual[0].title).toContain("26/11/2026");
+  expect(actual.some((a) => a.title.includes("stock inicial"))).toBe(true);
+  expect(
+    await getOwnerOverview(fx.db, { ...owner, role: "manager" }, now),
+  ).toBeNull();
+  expect(
+    await getOwnerOverview(fx.db, { ...owner, accountKind: "store" }, now),
+  ).toBeNull();
+  expect(
+    await getOwnerOverview(fx.db, { ...owner, id: randomUUID() }, now),
+  ).toBeNull();
 });
 it("enables only personal administrators and accepts verified browser endpoints", async () => {
   const { db } = fx;
@@ -347,6 +373,7 @@ it("reviews by location and refuses managers, stale reviews and double applicati
   expect(await db.select().from(s.inventoryInitializations)).toHaveLength(0);
   await fx.client.exec("DROP TRIGGER test_failure ON recipe_versions");
   const receipt = await approveInitialStock(db, owner, input, now);
+  expect((await getOwnerOverview(db, owner, now))?.approved).toBe(true);
   expect((await getCountAlerts(db, owner)).total).toBe(0);
   expect(receipt).toMatchObject({ changes: 6, recipes: 1 });
   expect(await approveInitialStock(db, owner, input, now)).toEqual(receipt);

@@ -123,7 +123,9 @@ test("an owner opts in explicitly, disables this phone and approves a reviewed c
   });
   await page.goto("/__owner");
   await page.addScriptTag({ path: bundle });
-  await page.getByRole("button", { name: /Alertas de inventario/ }).click();
+  await page
+    .getByRole("button", { name: /Activar avisos en tu celular/ })
+    .click();
   const enable = page.getByRole("button", {
     name: "Activar en este dispositivo",
     exact: true,
@@ -135,6 +137,9 @@ test("an owner opts in explicitly, disables this phone and approves a reviewed c
     /dateFrom=2026-12-18&dateTo=2026-12-18$/,
   );
   await enable.click();
+  await expect(
+    page.getByRole("button", { name: /Activar avisos en tu celular/ }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Probar aviso" }).click();
   await expect(page.getByText(/Prueba enviada/)).toBeVisible();
   await page

@@ -1,0 +1,146 @@
+import { createHash } from "node:crypto";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import type { Actor } from "@/lib/access";
+import type { AppDb } from "@/db/client";
+import { fudoReports as reports } from "@/db/fudo-schema";
+import { branchProducts } from "@/db/branch-schema";
+import { AppError } from "@/lib/errors";
+import { requireCostingAdmin } from "../pricing/costing-service";
+import {
+  mappingInput,
+  reportInput,
+  summarizeReport,
+  type SavedReport,
+} from "./report";
+
+const summary = {
+  id: reports.id,
+  kind: reports.kind,
+  from: reports.from,
+  to: reports.to,
+  units: reports.units,
+  amount: reports.amount,
+  revision: reports.revision,
+};
+function asSaved(row: typeof reports.$inferSelect): SavedReport {
+  const { id, kind, from, to, units, amount, revision, rows, links } = row;
+  return {
+    header: { id, kind, from, to, units, amount, revision },
+    report: { kind, rows },
+    links,
+  };
+}
+export async function getReports(db: AppDb, actor: Actor, id?: string) {
+  const { branchId } = await requireCostingAdmin(db, actor);
+  if (id === undefined)
+    return db
+      .select(summary)
+      .from(reports)
+      .where(eq(reports.branchId, branchId))
+      .orderBy(desc(reports.updatedAt), desc(reports.id));
+  const [report] = await db
+    .select()
+    .from(reports)
+    .where(
+      and(eq(reports.branchId, branchId), eq(reports.id, z.uuid().parse(id))),
+    );
+  if (!report)
+    throw new AppError(
+      "NOT_FOUND",
+      "No se encontró el informe de esta sucursal.",
+      404,
+    );
+  return asSaved(report);
+}
+const input = z
+  .object({
+    report: reportInput,
+    links: mappingInput,
+    revision: z.number().int().nonnegative().max(2147483646),
+  })
+  .strict();
+export async function saveReport(db: AppDb, actor: Actor, raw: unknown) {
+  const { report, links, revision } = input.parse(raw);
+  const { kind, rows } = report;
+  const { from, to, units, amount, groups } = summarizeReport(report);
+  const names = new Set(groups.map((g) => g.name));
+  const ids = [...new Set(links.flatMap((l) => (l.id ? [l.id] : [])))];
+  if (
+    (kind === "sales" && links.length) ||
+    links.some((l) => !names.has(l.name)) ||
+    new Set(links.map((l) => l.name)).size !== links.length
+  )
+    throw new AppError(
+      "VALIDATION",
+      "Revisá los vínculos entre Fudo y el catálogo.",
+      400,
+    );
+  // Rows have a fixed key order after validation. Row order and Excel styling do not identify a sale.
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([kind, rows.map((r) => JSON.stringify(r)).sort()]))
+    .digest("hex");
+  return db.transaction(async (tx) => {
+    const { branchId } = await requireCostingAdmin(tx, actor);
+    const filter = and(
+      eq(reports.branchId, branchId),
+      eq(reports.fingerprint, fingerprint),
+    );
+    if (ids.length) {
+      const available = await tx
+        .select({ id: branchProducts.productId })
+        .from(branchProducts)
+        .where(
+          and(
+            eq(branchProducts.branchId, branchId),
+            eq(branchProducts.enabled, true),
+            inArray(branchProducts.productId, ids),
+          ),
+        );
+      if (available.length !== ids.length)
+        throw new AppError(
+          "VALIDATION",
+          "Hay productos que ya no están activos en la sucursal.",
+          400,
+        );
+    }
+    if (!revision) {
+      const [created] = await tx
+        .insert(reports)
+        .values({
+          branchId,
+          fingerprint,
+          kind,
+          from,
+          to,
+          units,
+          amount,
+          rows,
+          links,
+          updatedBy: actor.id,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (created) return { ...asSaved(created), duplicate: false };
+      const [existing] = await tx.select().from(reports).where(filter);
+      return { ...asSaved(existing), duplicate: true };
+    }
+    const [changed] = await tx
+      .update(reports)
+      .set({
+        links,
+        updatedBy: actor.id,
+        updatedAt: new Date(),
+        revision: revision + 1,
+      })
+      .where(and(filter, eq(reports.revision, revision)))
+      .returning();
+    if (!changed)
+      throw new AppError(
+        "CONFLICT",
+        "El informe cambió. Abrí la última versión antes de guardar.",
+        409,
+      );
+    return { ...asSaved(changed), duplicate: false };
+  });
+}
