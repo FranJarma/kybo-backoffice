@@ -28,7 +28,7 @@ import {
 } from "./shipments";
 import type { CostProduct, CostSnapshot } from "./recipe-analysis";
 
-async function owner(db: AppDb | Tx, actor: Actor) {
+export async function requireCostingAdmin(db: AppDb | Tx, actor: Actor) {
   const ctx = await requireOperationalContext(db, actor, actor.branchId ?? "");
   if (
     actor.role !== "admin" ||
@@ -65,7 +65,7 @@ async function readInputs(tx: Tx, branchId: string): Promise<Ingredient[]> {
 const empty: CostSettings = {
   rate: "",
   boxPrice: "",
-  target: "20",
+  target: "",
   pedidosya: "",
   ubereats: "",
   shipments: [],
@@ -202,7 +202,7 @@ export async function readCosting(
   actor: Actor,
   month?: string,
 ): Promise<CostSnapshot> {
-  const ctx = await owner(db, actor);
+  const ctx = await requireCostingAdmin(db, actor);
   const branchId = ctx.branchId;
   const period = expenseMonth.parse(
     month ?? businessDate(new Date(), ctx.timeZone).slice(0, 7),
@@ -319,7 +319,7 @@ const saveInput = z
 export async function saveCosting(db: AppDb, actor: Actor, raw: unknown) {
   const { settings, revision } = saveInput.parse(raw);
   return db.transaction(async (tx) => {
-    const { branchId } = await owner(tx, actor);
+    const { branchId } = await requireCostingAdmin(tx, actor);
     const { errors } = quoteShipments(settings, await readInputs(tx, branchId));
     if (errors.length) throw new AppError("VALIDATION", errors[0], 400);
     const [last] = await tx

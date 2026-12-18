@@ -1,3 +1,8 @@
+import { OwnerActions } from "@/components/owner-actions";
+import {
+  getOwnerOverview,
+  nextActions,
+} from "@/modules/operations/owner-overview";
 import { paths } from "@/lib/navigation";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -30,7 +35,7 @@ export default async function HomePage() {
   const db = await getDb();
   const catalog = createCatalogService(db);
   const inventory = createInventoryService(db);
-  const [items, products, suppliers, stock, receipts, profiles] =
+  const [items, products, suppliers, stock, receipts, profiles, overview] =
     await Promise.all([
       catalog.listRecords(actor, "items"),
       catalog.listRecords(actor, "products"),
@@ -42,6 +47,7 @@ export default async function HomePage() {
         .from(user)
         .where(eq(user.id, actor.id))
         .limit(1),
+      getOwnerOverview(db, actor),
     ]);
   const name = profiles[0]?.name?.split(" ")[0] ?? "equipo";
   const attention = stock.rows.filter(
@@ -97,6 +103,12 @@ export default async function HomePage() {
           </Link>
         </Button>
       </div>
+      {overview && (
+        <OwnerActions
+          key={actor.id + actor.branchId}
+          items={nextActions(overview)}
+        />
+      )}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 xl:gap-4">
         {metrics.map(({ label, value, hint, icon: Icon, bg }) => (
           <div

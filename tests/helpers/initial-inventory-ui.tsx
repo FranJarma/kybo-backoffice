@@ -1,3 +1,4 @@
+import { OwnerActions } from "@/components/owner-actions";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { InitialStockApproval } from "@/components/daily-inventory/initial-stock";
@@ -8,6 +9,15 @@ function Admin() {
   return (
     <>
       <InventoryAlerts branchId="branch" />
+      <OwnerActions
+        items={[
+          {
+            title: "Activar avisos en tu celular",
+            hint: "Desde el celular",
+            href: "#avisos",
+          },
+        ]}
+      />
       <InitialStockApproval
         actorId="owner"
         branchId="branch"
