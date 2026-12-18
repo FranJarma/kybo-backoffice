@@ -207,8 +207,11 @@ async function loadCostContext(
   db: ReadDb,
   branchId?: string,
   currentGraph?: Awaited<ReturnType<typeof graph>>,
+  inventory?: (typeof items.$inferSelect)[],
 ) {
-  const stock = new Map((await db.select().from(items)).map((i) => [i.id, i]));
+  const stock = new Map(
+    (inventory ?? (await db.select().from(items))).map((i) => [i.id, i]),
+  );
   const valuations = new Map(
     (branchId
       ? await db
@@ -317,6 +320,42 @@ async function loadCostContext(
     return result;
   };
   return estimate;
+}
+// One inventory snapshot for the whole costing screen, including intermediate recipes.
+export async function costingInputs(db: ReadDb, branchId: string) {
+  const inventory = await db.select().from(items);
+  const prepared = await graph(db, true);
+  const recipesByItem = new Map(
+    prepared.map((row) => [row.recipe.outputItemId!, row]),
+  );
+  const estimate = await loadCostContext(db, branchId, prepared, inventory);
+  return inventory
+    .filter((i) => !i.archivedAt)
+    .map((item) => {
+      const cost = estimate(item.id);
+      const prep = recipesByItem.get(item.id);
+      return {
+        id: item.id,
+        name: item.name,
+        unit: item.baseUnit,
+        code: item.code,
+        source: cost.source,
+        cost: cost.value === null ? null : six(cost.value),
+        ...(prep
+          ? {
+              preparation: {
+                yieldQuantity: prep.version.yieldQuantity,
+                parts: prep.options
+                  .filter((o) => o.position === 0)
+                  .map((o) => ({
+                    itemId: o.itemId,
+                    quantity: consumptionQuantity(o.quantity, o.wastePercent),
+                  })),
+              },
+            }
+          : {}),
+      };
+    });
 }
 async function calculate(
   db: ReadDb,

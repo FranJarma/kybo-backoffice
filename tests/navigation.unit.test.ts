@@ -40,6 +40,14 @@ describe("navegación por áreas", () => {
       ),
     ).toEqual(["Inicio", "Inventario y compras", "Mínimos de reposición"]);
   });
+  it("reserva el costeo por receta para administradores", () => {
+    for (const role of ["manager", "staff", "admin"])
+      expect(
+        visibleNavigation({ role, catalogManager: true }).some(
+          (n) => n.href === "/finance/costing",
+        ),
+      ).toBe(role === "admin");
+  });
   it("reserva sucursales y ubicaciones al administrador aunque el encargado gestione catálogo", () => {
     expect(
       visibleNavigation({ role: "admin" }).some((n) => n.id === "branches"),

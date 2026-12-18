@@ -248,6 +248,14 @@ export const navigation = [
     parent: "inventory",
   },
   {
+    id: "costing",
+    area: "Finanzas",
+    label: "Costeo y precios",
+    href: "/finance/costing",
+    icon: "WalletCards",
+    access: "admin",
+  },
+  {
     id: "expenses",
     area: "Finanzas",
     label: "Gastos del negocio",

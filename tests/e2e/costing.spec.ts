@@ -1,0 +1,162 @@
+import { expect, test } from "@playwright/test";
+import { createRequire } from "node:module";
+import { mkdir } from "node:fs/promises";
+import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
+const require = createRequire(import.meta.url);
+
+test("admin simulates BOB, local costs and selling price before a single versioned save", async ({
+  page,
+}) => {
+  const snapshot: CostSnapshot = {
+    branchId: "branch",
+    branchName: "Local",
+    revision: 1,
+    history: [],
+    methods: [{ id: "cash", name: "Efectivo", percent: "0.00" }],
+    overhead: {
+      month: "2026-12",
+      budgetTotal: "1000000.00",
+      expectedUnits: 2000,
+      iibbRate: "2.00",
+    },
+    settings: {
+      rate: "168",
+      target: "20",
+      boxPrice: "150000",
+      pedidosya: "",
+      ubereats: "",
+      shipments: [
+        {
+          boxes: "5",
+          large: "2",
+          free: "1",
+          purchaseRate: "168",
+          freight: "390000",
+          totalBob: "4700",
+          lines: [
+            {
+              itemId: "cup",
+              amount: "2600",
+              currency: "BOB",
+              quantity: "1000",
+            },
+          ],
+        },
+      ],
+    },
+    items: [
+      {
+        id: "cup",
+        name: "Vaso",
+        unit: "unit",
+        cost: "390.000000",
+        pack: "cup",
+        source: "reference",
+      },
+      {
+        id: "milk",
+        name: "Leche",
+        unit: "ml",
+        cost: "1.350000",
+        source: "inventory",
+      },
+    ],
+    products: [
+      {
+        id: "latte",
+        name: "Latte",
+        vatRate: "21.00",
+        channels: [{ id: "counter", enabled: true, finalBase: "1500.00" }],
+        recipe: {
+          recipeVersionId: "v",
+          revision: 1,
+          model: "configurable",
+          groups: [],
+          yieldQuantity: "1.000000",
+          fixed: [
+            {
+              itemId: "milk",
+              name: "Leche",
+              baseUnit: "ml",
+              quantity: "200.000000",
+              archived: false,
+            },
+            {
+              itemId: "cup",
+              name: "Vaso",
+              baseUnit: "unit",
+              quantity: "1.000000",
+              archived: false,
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const file = ".next-e2e/costing-ui.js";
+  await mkdir(".next-e2e", { recursive: true });
+  await createRequire(require.resolve("tsx"))("esbuild").build({
+    entryPoints: ["tests/helpers/costing-ui.tsx"],
+    outfile: file,
+    bundle: true,
+    platform: "browser",
+    jsx: "automatic",
+    define: { "process.env": JSON.stringify({ NODE_ENV: "production" }) },
+  });
+  const writes: unknown[] = [];
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.route("**/*", (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.pathname === "/__costing")
+      return route.fulfill({
+        contentType: "text/html",
+        body:
+          '<!doctype html><html lang="es"><head><meta charset="utf-8"></head><body><div id="root"></div><script id="snapshot" type="application/json">' +
+          JSON.stringify(snapshot) +
+          "</script></body></html>",
+      });
+    if (url.pathname !== "/api/finance/costing" || req.method() !== "PUT")
+      return route.abort();
+    writes.push(req.postDataJSON());
+    return route.fulfill({
+      json: { revision: 2, rate: "180", updatedAt: "2026-12-18T12:00:00Z" },
+    });
+  });
+  await page.goto("/__costing");
+  await page.addScriptTag({ path: file });
+  const detail = page.getByRole("region", { name: "Análisis de la receta" });
+  await expect(detail).toContainText("922,54");
+  await expect(detail).toContainText("2.300,00");
+  await page.getByLabel("Pesos por 1 Bs").fill("0");
+  await expect(detail).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Guardar costeo" }),
+  ).toBeDisabled();
+  await page.getByLabel("Pesos por 1 Bs").fill("180");
+  await expect(detail).toContainText("953,74");
+  await page.getByRole("tab", { name: "Pedidos de Bolivia" }).click();
+  await expect(page.getByText(/1.179.600,00/)).toBeVisible();
+  await expect(page.getByText(/1.236.000,00/)).toBeVisible();
+  await page.getByRole("tab", { name: "Costos locales" }).click();
+  await page.getByLabel("Precio total ($)").fill("3000");
+  await page.getByLabel("Contenido (L)").fill("1,5");
+  await page.getByRole("tab", { name: "Recetas y precios" }).click();
+  await expect(detail).toContainText("1.083,74");
+  await page.getByRole("tab", { name: "Frecuencia de compra" }).click();
+  await page.getByLabel("Segundo flete ($)").fill("240000");
+  await page.getByLabel("Un solo flete semanal ($)").fill("480000");
+  await expect(page.getByText(/600.000,00/)).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await page.getByRole("button", { name: "Guardar costeo" }).click();
+  await expect(page.getByText(/Costeo guardado/)).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    revision: 1,
+    settings: {
+      rate: "180",
+      local: [{ itemId: "milk", amount: "3000", quantity: "1,5" }],
+      shipments: [{ purchaseRate: "168" }],
+    },
+  });
+});
