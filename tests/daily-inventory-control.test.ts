@@ -70,6 +70,9 @@ beforeAll(async () => {
   await fixture.client.exec(
     await readFile("drizzle/0045_daily_inventory_count_scope.sql", "utf8"),
   );
+  await fixture.client.exec(
+    await readFile("drizzle/0046_initial_inventory_and_push.sql", "utf8"),
+  );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
     id: randomUUID(),
@@ -322,7 +325,7 @@ it("records complete counts, preserves stock, compares actual movements and rest
       (row) => row.difference === "0.000000",
     ),
   ).toBe(true);
-  await submitDailyCount(
+  const normalClose = await submitDailyCount(
     db,
     manager,
     { ...nextInput, phase: "closing", requestId: randomUUID() },
@@ -382,14 +385,18 @@ it("records complete counts, preserves stock, compares actual movements and rest
   ).rejects.toMatchObject({ status: 403 });
   const alerts = await getCountAlerts(db, admin);
   expect(alerts).toMatchObject({
-    total: 1,
+    total: 2,
     alerts: [
+      { id: normalClose!.summary.id, criticalItems: [] },
       {
         id: closed!.summary.id,
         criticalItems: [expect.any(Object), expect.any(Object)],
       },
     ],
   });
+  expect((await readCountAlert(db, admin, normalClose!.summary.id)).total).toBe(
+    1,
+  );
   expect(
     await getCountAlerts(db, { ...admin, branchId: randomUUID() }),
   ).toEqual({ total: 0, alerts: [] });
@@ -414,7 +421,7 @@ it("records complete counts, preserves stock, compares actual movements and rest
     total: 0,
     alerts: [],
   });
-  expect((await getCountAlerts(db, otherAdmin)).total).toBe(1);
+  expect((await getCountAlerts(db, otherAdmin)).total).toBe(2);
   expect(
     historyRowsMatching(managerHistory, manager.id, "different", false),
   ).toEqual(managerHistory);

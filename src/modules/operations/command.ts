@@ -67,7 +67,8 @@ export async function executeCommand<T>(
     if (
       (!staffCommand && !cashCommand && ctx.role === "staff") ||
       (action === "cash-settings" && ctx.role !== "admin") ||
-      (action === "global-lot-recall" && ctx.role !== "admin")
+      (action === "global-lot-recall" && ctx.role !== "admin") ||
+      (action === "initialize-inventory" && ctx.role !== "admin")
     )
       throw new AppError(
         "FORBIDDEN",

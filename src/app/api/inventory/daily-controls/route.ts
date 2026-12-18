@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { drainInventoryPush } from "@/modules/daily-inventory/push";
 import { z } from "zod";
 import { consolidateWorkLocations } from "@/modules/branches/consolidate-work-locations";
 import { historyRangeSchema } from "@/modules/daily-inventory/history-filters";
@@ -15,6 +17,8 @@ import {
   submitDailyCount,
   updateCountPolicies,
 } from "@/modules/daily-inventory/service";
+
+export const maxDuration = 30;
 
 export async function GET(request: Request) {
   try {
@@ -48,13 +52,20 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await operationalActor(request);
-    return privateJson(
-      await submitDailyCount(
-        await getDb(),
-        actor,
-        await requestInput(request, 600000),
-      ),
+    const db = await getDb();
+    const result = await submitDailyCount(
+      db,
+      actor,
+      await requestInput(request, 600000),
     );
+    after(async () => {
+      try {
+        await drainInventoryPush(db);
+      } catch {
+        console.error("No se pudo procesar la cola de avisos de inventario.");
+      }
+    });
+    return privateJson(result);
   } catch (error) {
     return errorResponse(error);
   }

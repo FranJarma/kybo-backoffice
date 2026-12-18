@@ -29,6 +29,7 @@ import {
   dailyInventoryEntries as entries,
   dailyInventoryPolicies as policies,
   dailyInventoryAlertReads as alertReads,
+  inventoryInitializations,
 } from "@/db/daily-inventory-schema";
 import { stockMovements } from "@/db/stock-movement-schema";
 import { inventoryValuations } from "@/db/stock-schema";
@@ -44,6 +45,14 @@ import {
   countPresentations,
   locationPresentations,
 } from "./quantities";
+import { cupCode, lidCode } from "./packaging";
+import {
+  latestOpening,
+  notCounted,
+  notifyOwner,
+  pendingInitial,
+  queueInventoryAlerts,
+} from "./alerts";
 import { recommendedThresholds } from "./thresholds";
 import {
   decimal,
@@ -142,8 +151,6 @@ function summary(row: {
     submittedAt: submittedAt.toISOString(),
   };
 }
-const cupCode = "VASO-DESCARTABLE-DE-500ML-CON-TAPA";
-const lidCode = "TAPA-VASO-500ML";
 
 async function catalog(
   db: AppDb | Tx,
@@ -581,7 +588,7 @@ async function sessionItems(
     }))
     .sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
 }
-async function movementTotals(db: AppDb | Tx, branchId: string) {
+export async function movementTotals(db: AppDb | Tx, branchId: string) {
   const actual = db
     .select({
       itemId: stockMovements.itemId,
@@ -770,6 +777,14 @@ export async function getDailyCount(
       ...summaryFields,
       result: counts.result,
       replenishment: counts.replenishment,
+      ...(actor.role === "admin" && phase === "opening"
+        ? {
+            initializedBy: sql<
+              string | null
+            >`(SELECT count_id FROM ${inventoryInitializations} WHERE branch_id = ${counts.branchId})`,
+            latest: latestOpening,
+          }
+        : {}),
     })
     .from(counts)
     .innerJoin(user, eq(counts.actorId, user.id))
@@ -825,6 +840,13 @@ export async function getDailyCount(
           )
         : [],
     review: actor.role === "admin" ? review : null,
+    ...(actor.role === "admin" &&
+    phase === "opening" &&
+    header.initializedBy === header.id
+      ? { initialStock: "approved" as const }
+      : actor.role === "admin" && header.latest && !header.initializedBy
+        ? { initialStock: "pending" as const }
+        : {}),
   };
 }
 export async function getDailyInventory(
@@ -1367,6 +1389,7 @@ export async function submitDailyCount(
           criticalItems: criticalItems.length ? criticalItems : null,
         })
         .where(eq(counts.id, inserted.id));
+      await queueInventoryAlerts(tx, inserted.id);
     },
     { isolationLevel: "repeatable read" },
   );
@@ -1391,6 +1414,8 @@ export async function getCountAlerts(
     .select({
       ...summaryFields,
       criticalItems: counts.criticalItems,
+      pendingInitial,
+      notCounted,
       total: sql<number>`count(*) over()::int`,
     })
     .from(counts)
@@ -1402,7 +1427,7 @@ export async function getCountAlerts(
     .where(
       and(
         eq(counts.branchId, actor.branchId!),
-        sql`${counts.criticalItems} is not null`,
+        notifyOwner,
         isNull(alertReads.countId),
       ),
     )
@@ -1412,7 +1437,9 @@ export async function getCountAlerts(
     total: rows[0]?.total ?? 0,
     alerts: rows.map((row) => ({
       ...summary(row),
-      criticalItems: row.criticalItems!,
+      criticalItems: row.criticalItems ?? [],
+      pendingInitial: row.pendingInitial,
+      notCounted: row.notCounted,
     })),
   };
 }
@@ -1430,7 +1457,7 @@ export async function readCountAlert(
       and(
         eq(counts.id, countId),
         eq(counts.branchId, actor.branchId!),
-        sql`${counts.criticalItems} is not null`,
+        notifyOwner,
       ),
     );
   if (!row) throw new AppError("NOT_FOUND", "No encontramos esta alerta.", 404);

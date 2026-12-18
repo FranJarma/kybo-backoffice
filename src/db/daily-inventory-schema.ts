@@ -4,6 +4,8 @@ import {
   date,
   jsonb,
   index,
+  foreignKey,
+  integer,
   numeric,
   pgTable,
   primaryKey,
@@ -12,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { stockOperations } from "./stock-schema";
 import { user } from "./auth-schema";
 import { branches } from "./branch-schema";
 import { items } from "./item-schema";
@@ -169,4 +172,63 @@ export const dailyInventoryAlertReads = pgTable(
     readAt: timestamp("read_at", { withTimezone: true }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.countId, t.userId] })],
+);
+
+export const inventoryInitializations = pgTable(
+  "daily_inventory_initializations",
+  {
+    branchId: uuid("branch_id")
+      .primaryKey()
+      .references(() => branches.id),
+    countId: uuid("count_id")
+      .notNull()
+      .unique()
+      .references(() => dailyInventoryCounts.id),
+    operationId: uuid("operation_id").notNull().unique(),
+    approvedAt: timestamp("approved_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.operationId, t.branchId],
+      foreignColumns: [stockOperations.id, stockOperations.branchId],
+    }),
+  ],
+);
+
+export const inventoryPushDevices = pgTable("inventory_push_devices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const inventoryPushDeliveries = pgTable(
+  "inventory_push_deliveries",
+  {
+    countId: uuid("count_id")
+      .notNull()
+      .references(() => dailyInventoryCounts.id),
+    deviceId: uuid("device_id")
+      .notNull()
+      .references(() => inventoryPushDevices.id, { onDelete: "cascade" }),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.countId, t.deviceId] }),
+    index("inventory_push_pending")
+      .on(t.nextAttemptAt)
+      .where(sql`${t.sentAt} is null and ${t.attempts}<4`),
+  ],
 );
