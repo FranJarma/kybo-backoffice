@@ -21,7 +21,7 @@ import type {
 export function compareCount(
   current: {
     itemId: string;
-    quantity: string;
+    quantity: string | null;
     unitCost: string | null;
     tolerance?: string;
     thresholds?: CountThresholds | null;
@@ -29,7 +29,7 @@ export function compareCount(
     locationCounts?: CountLocationEntry[] | null;
   },
   previous?: {
-    quantity: string;
+    quantity: string | null;
     movementTotals: Record<string, string>;
     locationCounts?: CountLocationEntry[] | null;
   },
@@ -38,7 +38,7 @@ export function compareCount(
 ): CountComparison {
   const tolerance = current.tolerance ?? "0.000000";
   const thresholds = current.thresholds ?? null;
-  if (!previous)
+  if (current.quantity === null || previous?.quantity == null)
     return {
       itemId: current.itemId,
       previousDate: null,

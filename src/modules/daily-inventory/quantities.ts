@@ -39,6 +39,8 @@ import { z } from "zod";
 const amount = z.string().max(32);
 export const draftSchema = z
   .object({
+    note: z.string().max(240).optional(),
+    notCounted: z.boolean().optional(),
     loose: amount,
     looseKg: amount.optional(),
     openFraction: amount.optional(),
@@ -157,6 +159,30 @@ export function forCountLocation(
     ),
   };
 }
+export function hasQuantity(draft: QuantityDraft) {
+  return Object.entries(draft).some(([key, value]) =>
+    key === "packs"
+      ? Object.values(draft.packs).some((amount) => amount.trim())
+      : key !== "note" && typeof value === "string" && value.trim(),
+  );
+}
+
+// A skipped location is never a zero quantity or a replenishment source.
+export function locationQuantity(
+  item: Parameters<typeof measuredQuantity>[0],
+  draft: QuantityDraft,
+  locationName: string,
+) {
+  if (!draft.notCounted) return measuredQuantity(item, draft, locationName);
+  if (!draft.note?.trim() || hasQuantity(draft))
+    throw new AppError(
+      "VALIDATION",
+      "Indicá el motivo sin ingresar cantidades para un insumo no contado.",
+      400,
+    );
+  return null;
+}
+
 export function measuredQuantity(
   item: Pick<
     CountCatalogItem,
@@ -166,6 +192,12 @@ export function measuredQuantity(
   draft: QuantityDraft,
   locationName?: string,
 ) {
+  if (draft.notCounted)
+    throw new AppError(
+      "VALIDATION",
+      "Registrá el motivo en la ubicación correspondiente.",
+      400,
+    );
   const closedFirst = countClosedFirst(item, locationName);
   if (
     draft.openFraction?.trim() &&

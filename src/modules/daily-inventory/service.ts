@@ -7,10 +7,14 @@ import {
   gte,
   inArray,
   isNull,
+  isNotNull,
+  notExists,
+  or,
   lt,
   lte,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
@@ -36,6 +40,7 @@ import {
   draftSchema,
   defaultCountMethod,
   measuredQuantity,
+  locationQuantity,
   countPresentations,
   locationPresentations,
 } from "./quantities";
@@ -81,7 +86,7 @@ const countInput = z
         z
           .object({
             itemId: z.uuid(),
-            quantity: z.string().max(32),
+            quantity: z.string().max(32).nullable(),
             measurement: draftSchema.optional(),
             locations: z
               .array(
@@ -137,6 +142,9 @@ function summary(row: {
     submittedAt: submittedAt.toISOString(),
   };
 }
+const cupCode = "VASO-DESCARTABLE-DE-500ML-CON-TAPA";
+const lidCode = "TAPA-VASO-500ML";
+
 async function catalog(
   db: AppDb | Tx,
   branchId: string,
@@ -144,6 +152,7 @@ async function catalog(
   const rows = await db
     .select({
       itemId: items.id,
+      code: items.code,
       name: items.name,
       baseUnit: items.baseUnit,
       frequency: policies.frequency,
@@ -162,8 +171,13 @@ async function catalog(
     )
     .where(and(isNull(items.archivedAt), eq(items.stockTracked, true)))
     .orderBy(nameOrderKeySql(items.name), asc(items.id));
-  return rows.map((row) => ({
+  return rows.map(({ code, ...row }) => ({
     ...row,
+    ...(code === cupCode
+      ? { packaging500: "cup" as const }
+      : code === lidCode
+        ? { packaging500: "lid" as const }
+        : {}),
     frequency: (row.frequency ?? "daily") as CountFrequency,
     method: row.method ?? "standard",
     presentationMode: row.presentationMode ?? "station",
@@ -190,6 +204,7 @@ async function dueItems(
             eq(counts.branchId, actor.branchId!),
             lt(counts.businessDate, date),
             gte(counts.businessDate, before),
+            isNotNull(entries.quantity),
             inArray(
               entries.itemId,
               weekly.map((item) => item.itemId),
@@ -239,6 +254,7 @@ export async function getCountCatalog(
     items: due.map(
       ({
         itemId,
+        packaging500,
         name,
         baseUnit,
         frequency,
@@ -253,6 +269,7 @@ export async function getCountCatalog(
           reference?.entry.baseUnit === baseUnit ? reference : undefined;
         return {
           itemId,
+          packaging500,
           name,
           baseUnit,
           frequency,
@@ -524,7 +541,10 @@ async function previousEntries(
       and(
         eq(counts.branchId, actor.branchId!),
         phase === "opening"
-          ? and(eq(counts.phase, "closing"), lt(counts.businessDate, date))
+          ? and(
+              lt(counts.businessDate, date),
+              or(eq(counts.phase, "closing"), eq(entries.frequency, "weekly")),
+            )
           : and(eq(counts.phase, "opening"), eq(counts.businessDate, date)),
       ),
     )
@@ -543,21 +563,26 @@ async function sessionItems(
   const opening =
     references ?? (await previousEntries(db, actor, date, "closing"));
   const byItem = new Map(all.map((item) => [item.itemId, item]));
-  return Array.from(opening.values(), ({ entry }) => ({
-    ...(byItem.get(entry.itemId) ?? defaultCountMethod),
-    itemId: entry.itemId,
-    name: entry.name,
-    baseUnit: entry.baseUnit,
-    frequency: byItem.get(entry.itemId)?.frequency ?? "daily",
-    tolerance: entry.tolerance,
-    thresholds:
-      entry.thresholds ??
-      byItem.get(entry.itemId)?.thresholds ??
-      recommendedThresholds(entry.name, entry.baseUnit),
-  })).sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
+  // The opening snapshots the schedule. Weekly items are counted just once.
+  return Array.from(opening.values())
+    .filter(({ entry }) => entry.frequency === "daily")
+    .map(({ entry }) => ({
+      ...(byItem.get(entry.itemId) ?? defaultCountMethod),
+      packaging500: byItem.get(entry.itemId)?.packaging500,
+      itemId: entry.itemId,
+      name: entry.name,
+      baseUnit: entry.baseUnit,
+      frequency: entry.frequency,
+      tolerance: entry.tolerance,
+      thresholds:
+        entry.thresholds ??
+        byItem.get(entry.itemId)?.thresholds ??
+        recommendedThresholds(entry.name, entry.baseUnit),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
 }
 async function movementTotals(db: AppDb | Tx, branchId: string) {
-  const movements = await db
+  const actual = db
     .select({
       itemId: stockMovements.itemId,
       locationId: stockMovements.locationId,
@@ -571,6 +596,50 @@ async function movementTotals(db: AppDb | Tx, branchId: string) {
       stockMovements.locationId,
       stockMovements.action,
     );
+  // Legacy drinks consume the cup-and-lid kit. Estimate only for comparison,
+  // never post stock or add a second lid to a sale that already consumed one.
+  const lids = alias(items, "lids");
+  const booked = alias(stockMovements, "booked");
+  const estimates = db
+    .select({
+      itemId: lids.id,
+      locationId: stockMovements.locationId,
+      action: sql<string>`'estimated_lids'`,
+      total: sql<string>`sum(${stockMovements.quantity})::text`,
+    })
+    .from(stockMovements)
+    .innerJoin(items, eq(items.id, stockMovements.itemId))
+    .innerJoin(lids, and(eq(lids.code, lidCode), isNull(lids.archivedAt)))
+    .where(
+      and(
+        eq(stockMovements.branchId, branchId),
+        eq(items.code, cupCode),
+        inArray(stockMovements.action, [
+          "sale_consume",
+          "direct_dispatch",
+          "return",
+        ]),
+        notExists(
+          db
+            .select({ id: booked.id })
+            .from(booked)
+            .where(
+              and(
+                eq(booked.branchId, stockMovements.branchId),
+                eq(booked.documentId, stockMovements.documentId),
+                eq(booked.itemId, lids.id),
+                inArray(booked.action, [
+                  "sale_consume",
+                  "direct_dispatch",
+                  "return",
+                ]),
+              ),
+            ),
+        ),
+      ),
+    )
+    .groupBy(lids.id, stockMovements.locationId);
+  const movements = await actual.unionAll(estimates);
   const totals = new Map<string, Record<string, string>>();
   for (const movement of movements) {
     const values = totals.get(movement.itemId) ?? {};
@@ -672,8 +741,13 @@ export async function getCountHistory(
         header.phase === "opening" ? previous : openings,
         header.phase,
       );
-      const target = header.phase === "opening" ? openings : previous;
-      for (const entry of rows) target.set(entry.itemId, { entry, date });
+      for (const entry of rows) {
+        const target =
+          header.phase === "closing" || entry.frequency === "weekly"
+            ? previous
+            : openings;
+        target.set(entry.itemId, { entry, date });
+      }
       return {
         ...summary(header),
         result: header.result ?? summarizeCountResult(review),
@@ -883,8 +957,12 @@ export async function submitDailyCount(
           saved.every(
             (row) =>
               quantities.has(row.itemId) &&
-              parseCountQuantity(quantities.get(row.itemId)!, row.baseUnit) ===
-                row.quantity &&
+              (quantities.get(row.itemId) === null
+                ? row.quantity === null
+                : parseCountQuantity(
+                    quantities.get(row.itemId)!,
+                    row.baseUnit,
+                  ) === row.quantity) &&
               isDeepStrictEqual(
                 drafts.get(row.itemId) ?? null,
                 row.measurement?.draft ?? null,
@@ -1005,11 +1083,17 @@ export async function submitDailyCount(
             presentations.get(item.itemId) ?? [],
             config,
           );
-          const quantity = parseCountQuantity(
-            quantities.get(item.itemId)!,
-            item.baseUnit,
-          );
           const submitted = submittedByItem.get(item.itemId)!;
+          const quantity =
+            submitted.quantity === null
+              ? null
+              : parseCountQuantity(submitted.quantity, item.baseUnit);
+          if (quantity === null && !submitted.locations)
+            throw new AppError(
+              "VALIDATION",
+              "Falta la cantidad por ubicación.",
+              400,
+            );
           const measureConfig = {
             ...config,
             baseUnit: item.baseUnit,
@@ -1044,7 +1128,7 @@ export async function submitDailyCount(
               return {
                 locationId: location.id,
                 locationName: location.name,
-                quantity: measuredQuantity(
+                quantity: locationQuantity(
                   { ...measureConfig, presentations: localPacks },
                   localDraft,
                   location.name,
@@ -1057,14 +1141,17 @@ export async function submitDailyCount(
                 movementTotals: {},
               };
             });
-            if (
-              safeQuantity(
-                locationCounts.reduce(
-                  (sum, location) => sum + integer(location.quantity),
-                  0n,
-                ),
-              ) !== quantity
+            const computed = locationCounts.some(
+              (location) => location.quantity === null,
             )
+              ? null
+              : safeQuantity(
+                  locationCounts.reduce(
+                    (sum, location) => sum + integer(location.quantity!),
+                    0n,
+                  ),
+                );
+            if (computed !== quantity)
               throw new AppError(
                 "VALIDATION",
                 "El total no coincide con las cantidades por ubicación.",
@@ -1108,6 +1195,10 @@ export async function submitDailyCount(
             itemId: item.itemId,
             name: item.name,
             baseUnit: item.baseUnit,
+            frequency:
+              item.frequency === "weekly"
+                ? ("weekly" as const)
+                : ("daily" as const),
             tolerance: item.tolerance,
             thresholds: item.thresholds,
             quantity,
@@ -1124,6 +1215,12 @@ export async function submitDailyCount(
           throw error;
         }
       });
+      if (!normalized.some((item) => item.quantity !== null))
+        throw new AppError(
+          "VALIDATION",
+          "Completá el conteo de al menos un insumo.",
+          400,
+        );
       const [inserted] = await tx
         .insert(counts)
         .values({
@@ -1185,6 +1282,8 @@ export async function submitDailyCount(
       );
       const review = compareEntries(recorded, references, input.phase);
       const result = summarizeCountResult(review);
+      const skipped = recorded.filter((item) => item.quantity === null).length;
+      if (skipped) result.notCountedCount = skipped;
       const names = new Map(recorded.map((row) => [row.itemId, row.name]));
       const criticalItems = review.rows
         .filter((row) => row.severity === "critical")
@@ -1195,14 +1294,14 @@ export async function submitDailyCount(
       // Derive a dated replenishment list from this physical count; do not change book stock.
       const physical = new Map(
         recorded.flatMap((item) =>
-          item.locationCounts
+          item.locationCounts && item.quantity !== null
             ? [
                 [
                   item.itemId,
                   new Map(
                     item.locationCounts.map((location) => [
                       location.locationId,
-                      location.quantity,
+                      location.quantity!,
                     ]),
                   ),
                 ] as const,

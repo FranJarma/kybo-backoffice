@@ -8,6 +8,7 @@ import {
 } from "@/modules/transfers/quantities";
 import {
   emptyDraft,
+  hasQuantity,
   measuredQuantity,
   countClosedFirst,
   isCountDepot,
@@ -84,14 +85,12 @@ export function CountFields({
     item.method === "weight_volume" &&
     item.gramsPerLiter !== null &&
     item.tareGrams !== null;
-  const untouched = !Object.entries(draft).some(([key, value]) =>
-    key === "packs"
-      ? Object.values(draft.packs).some((amount) => amount.trim())
-      : typeof value === "string" && value.trim(),
-  );
+  const untouched = !hasQuantity(draft);
+  const [editingNote, setEditingNote] = useState(false);
+  const showNote = editingNote || draft.notCounted || !!draft.note;
   function field(
     label: string,
-    key: Exclude<keyof QuantityDraft, "packs">,
+    key: Exclude<keyof QuantityDraft, "packs" | "note" | "notCounted">,
     suffix: string,
     numeric = false,
   ) {
@@ -209,11 +208,11 @@ export function CountFields({
     </div>
   );
   return (
-    <TableRow>
-      <TableCell className="whitespace-normal font-medium">
+    <TableRow data-count-item={item.itemId}>
+      <TableCell className="min-w-44 whitespace-normal font-medium">
         {item.name}
-        {untouched && (
-          <div className="mt-2">
+        <div className="mt-1 flex flex-wrap items-center gap-x-1">
+          {untouched && !draft.notCounted && (
             <Button
               type="button"
               size="sm"
@@ -223,6 +222,7 @@ export function CountFields({
               onClick={() =>
                 onChange({
                   ...emptyQuantity(),
+                  ...(draft.note ? { note: draft.note } : {}),
                   ...(deli
                     ? {
                         pieces: "0",
@@ -250,10 +250,52 @@ export function CountFields({
             >
               Sin stock
             </Button>
+          )}
+          {!showNote && (
+            <Button
+              type="button"
+              size="sm"
+              variant="link"
+              disabled={disabled}
+              aria-label={`Observación o no contado de ${item.name}`}
+              onClick={() => setEditingNote(true)}
+            >
+              {untouched ? "Nota / NC" : "Nota"}
+            </Button>
+          )}
+        </div>
+        {showNote && (
+          <div className="space-y-1">
+            {untouched && (
+              <label className="flex min-h-11 items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-5"
+                  disabled={disabled}
+                  aria-label={`No contado de ${item.name}`}
+                  checked={!!draft.notCounted}
+                  onChange={(event) =>
+                    onChange({ ...draft, notCounted: event.target.checked })
+                  }
+                />
+                No contado
+              </label>
+            )}
+            <Input
+              className="h-11 bg-white"
+              maxLength={240}
+              disabled={disabled}
+              placeholder={
+                draft.notCounted ? "Motivo obligatorio" : "Observación"
+              }
+              aria-label={`Observación de ${item.name}`}
+              required={!!draft.notCounted}
+              value={draft.note ?? ""}
+              onChange={(event) =>
+                onChange({ ...draft, note: event.target.value })
+              }
+            />
           </div>
-        )}
-        {item.frequency === "weekly" && (
-          <div className="text-xs font-normal text-muted">Semanal</div>
         )}
       </TableCell>
       {showExpected && (
@@ -268,44 +310,54 @@ export function CountFields({
           )}
         </TableCell>
       )}
-      <TableCell className="min-w-44">
-        {deli ? (
-          <div className="space-y-2">
-            {field("Piezas cerradas", "pieces", "unid.", true)}
-            {field("Peso neto de piezas cerradas", "sealedKg", "kg")}
-          </div>
-        ) : item.presentations.length ? (
-          <div className="space-y-2">{primaryPacks.map(packField)}</div>
-        ) : directDepot ? (
-          openFields
-        ) : (
-          <span className="text-muted">—</span>
-        )}
-      </TableCell>
-      <TableCell className="min-w-36">
-        {directDepot ? (
-          <span className="text-muted">—</span>
-        ) : showOpen ? (
-          <div className="space-y-2">
-            {exceptionPacks.map(packField)}
-            {openFields}
-          </div>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="link"
-            disabled={disabled}
-            aria-label={`Registrar abierto / suelto de ${item.name}`}
-            onClick={() => setOpenExpanded(true)}
-          >
-            Registrar abierto / suelto
-          </Button>
-        )}
-      </TableCell>
-      <TableCell className="text-right font-semibold tabular-nums">
-        {total !== null ? `${total} ${unit}` : "—"}
-      </TableCell>
+      {draft.notCounted ? (
+        <TableCell colSpan={3} className="whitespace-normal text-amber-800">
+          {draft.note?.trim()
+            ? "No contado · sin comparación"
+            : "Indicá el motivo para continuar."}
+        </TableCell>
+      ) : (
+        <>
+          <TableCell className="min-w-44">
+            {deli ? (
+              <div className="space-y-2">
+                {field("Piezas cerradas", "pieces", "unid.", true)}
+                {field("Peso neto de piezas cerradas", "sealedKg", "kg")}
+              </div>
+            ) : item.presentations.length ? (
+              <div className="space-y-2">{primaryPacks.map(packField)}</div>
+            ) : directDepot ? (
+              openFields
+            ) : (
+              <span className="text-muted">—</span>
+            )}
+          </TableCell>
+          <TableCell className="min-w-36">
+            {directDepot ? (
+              <span className="text-muted">—</span>
+            ) : showOpen ? (
+              <div className="space-y-2">
+                {exceptionPacks.map(packField)}
+                {openFields}
+              </div>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="link"
+                disabled={disabled}
+                aria-label={`Registrar abierto / suelto de ${item.name}`}
+                onClick={() => setOpenExpanded(true)}
+              >
+                Registrar abierto / suelto
+              </Button>
+            )}
+          </TableCell>
+          <TableCell className="text-right font-semibold tabular-nums">
+            {total !== null ? `${total} ${unit}` : "—"}
+          </TableCell>
+        </>
+      )}
     </TableRow>
   );
 }

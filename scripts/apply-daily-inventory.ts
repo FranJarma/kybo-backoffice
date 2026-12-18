@@ -32,7 +32,7 @@ const legacyReceipts: Record<number, [string, string]> = {
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 export function dailyInventoryMigration(
-  target: 38 | 39 | 40 | 41 | 42 | 43 | 44 = 38,
+  target: 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 = 38,
 ) {
   const journal = JSON.parse(
     readFileSync("drizzle/meta/_journal.json", "utf8"),
@@ -53,7 +53,9 @@ export function dailyInventoryMigration(
     (target >= 41 && files[41].tag !== "0041_daily_inventory_deviations") ||
     (target >= 42 && files[42].tag !== "0042_daily_inventory_locations") ||
     (target >= 43 && files[43].tag !== "0043_daily_inventory_presentations") ||
-    (target === 44 && files[44].tag !== "0044_daily_inventory_volume_fractions")
+    (target >= 44 &&
+      files[44].tag !== "0044_daily_inventory_volume_fractions") ||
+    (target === 45 && files[45].tag !== "0045_daily_inventory_count_scope")
   )
     throw new Error("Unexpected migration target");
   const profile = (legacy: boolean) =>
@@ -84,7 +86,9 @@ export function dailyInventoryMigration(
                 ? "IF to_regclass('public.daily_inventory_alert_reads') IS NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_entries' AND column_name='location_counts') OR (table_name='daily_inventory_counts' AND column_name='replenishment'))) THEN RAISE EXCEPTION 'Unexpected daily inventory location schema'; END IF;"
                 : target === 43
                   ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='location_counts') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') THEN RAISE EXCEPTION 'Unexpected daily inventory presentation schema'; END IF;"
-                  : "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) NOT LIKE '%volume_fraction%') THEN RAISE EXCEPTION 'Unexpected daily inventory fraction schema'; END IF;"
+                  : target === 44
+                    ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) NOT LIKE '%volume_fraction%') THEN RAISE EXCEPTION 'Unexpected daily inventory fraction schema'; END IF;"
+                    : "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) LIKE '%volume_fraction%') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='frequency') THEN RAISE EXCEPTION 'Unexpected inventory count scope'; END IF;"
     }
 
   END $migration$`;
@@ -130,10 +134,11 @@ async function main() {
         next !== 41 &&
         next !== 42 &&
         next !== 43 &&
-        next !== 44
+        next !== 44 &&
+        next !== 45
       )
-        throw new Error("Se requiere el historial revisado en 0037 a 0043.");
-      const targets = ([38, 39, 40, 41, 42, 43, 44] as const).filter(
+        throw new Error("Se requiere el historial revisado en 0037 a 0044.");
+      const targets = ([38, 39, 40, 41, 42, 43, 44, 45] as const).filter(
         (target) => target >= next,
       );
       for (const target of targets) {

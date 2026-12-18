@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { countSections } from "@/modules/daily-inventory/sections";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
@@ -24,7 +25,7 @@ import { money } from "@/lib/number-format";
 import Link from "next/link";
 import { integer, safeQuantity } from "@/modules/inventory/decimal";
 import {
-  measuredQuantity,
+  locationQuantity,
   forCountLocation,
   isCountDepot,
 } from "@/modules/daily-inventory/quantities";
@@ -53,6 +54,7 @@ import type {
 const labels: Record<string, string> = {
   receipt: "Compras",
   sale_consume: "Ventas",
+  estimated_lids: "Tapas estimadas por ventas de vasos",
   direct_dispatch: "Despachos",
   waste: "Mermas",
   production: "Producción",
@@ -91,8 +93,10 @@ function SavedCount({
       )
       .map((row) => row.itemId),
   );
+  for (const entry of detail.entries)
+    if (entry.quantity === null) differentItems.add(entry.itemId);
   const [onlyDifferences, setOnlyDifferences] = useState(
-    differentItems.size > 0,
+    !!review && differentItems.size > 0,
   );
   const visibleEntries = onlyDifferences
     ? detail.entries.filter((item) => differentItems.has(item.itemId))
@@ -120,7 +124,7 @@ function SavedCount({
             <>
               <p className="mt-2 text-sm text-muted">
                 {detail.summary.phase === "opening"
-                  ? "Compara con el último cierre registrado y los movimientos posteriores."
+                  ? "Compara con el último cierre o conteo semanal y los movimientos posteriores."
                   : "Compara con la apertura de esta jornada y los movimientos posteriores."}
               </p>
               <div className="mt-3">
@@ -269,7 +273,7 @@ function SavedCount({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium">
             {onlyDifferences
-              ? `${differentItems.size} insumos con diferencias`
+              ? `${differentItems.size} insumos para revisar`
               : `${detail.entries.length} insumos registrados`}
           </span>
           <Button
@@ -278,7 +282,9 @@ function SavedCount({
             aria-pressed={onlyDifferences}
             onClick={() => setOnlyDifferences((previous) => !previous)}
           >
-            {onlyDifferences ? "Ver todos los insumos" : "Solo diferencias"}
+            {onlyDifferences
+              ? "Ver todos los insumos"
+              : "Diferencias y sin contar"}
           </Button>
         </div>
       )}
@@ -323,11 +329,24 @@ function SavedCount({
                             className="text-sm font-normal text-muted"
                           >
                             {location.locationName}:{" "}
-                            {formatTransferAmount(
-                              location.quantity,
-                              item.baseUnit,
-                            )}{" "}
-                            {transferEntryUnit(item.baseUnit)?.symbol}
+                            {location.quantity === null ? (
+                              <span className="font-bold text-amber-800">
+                                No contado
+                              </span>
+                            ) : (
+                              <>
+                                {formatTransferAmount(
+                                  location.quantity,
+                                  item.baseUnit,
+                                )}{" "}
+                                {transferEntryUnit(item.baseUnit)?.symbol}
+                              </>
+                            )}
+                            {location.measurement?.draft.note && (
+                              <span className="block break-words">
+                                {location.measurement.draft.note}
+                              </span>
+                            )}
                             {location.measurement?.draft.openFraction && (
                               <span className="ml-1 text-xs">
                                 · {location.measurement.draft.openFraction} env.
@@ -431,7 +450,9 @@ function SavedCount({
                       </>
                     )}
                     <TableCell className="text-right tabular-nums">
-                      {formatAmount(item.quantity, item.baseUnit)}
+                      {item.quantity === null
+                        ? "NC"
+                        : formatAmount(item.quantity, item.baseUnit)}
                     </TableCell>
                     {review && (
                       <>
@@ -789,49 +810,84 @@ export function DailyInventoryManager({
     setHistoryResult((previous) => ({ ...previous, key: "", error: "" }));
   }
   const countedByLocation = new Map<string, number>();
+  const packaging = new Map<string, { cup?: number; lid?: number }>();
+  const pending = new Map<string, string>();
   const totals = new Map(
     catalog.items.map((item) => {
       let sum = 0n;
+      let skipped = false;
       let complete = catalog.locations.length > 0;
       for (const location of catalog.locations) {
+        const value = draft[draftKey(location.id, item.itemId)];
+        if (!value) {
+          if (!pending.has(location.id)) pending.set(location.id, item.itemId);
+          complete = false;
+          continue;
+        }
         try {
-          const value = draft[draftKey(location.id, item.itemId)];
-          if (!value) throw new Error("Uncounted");
-          sum += integer(
-            measuredQuantity(
-              forCountLocation(item, location.name),
-              value,
-              location.name,
-            ),
+          const quantity = locationQuantity(
+            forCountLocation(item, location.name),
+            value,
+            location.name,
           );
+          if (quantity === null) skipped = true;
+          else sum += integer(quantity);
+          if (item.packaging500 && quantity !== null) {
+            const pair = packaging.get(location.id) ?? {};
+            pair[item.packaging500] = Number(quantity);
+            packaging.set(location.id, pair);
+          }
           countedByLocation.set(
             location.id,
             (countedByLocation.get(location.id) ?? 0) + 1,
           );
         } catch {
+          if (!pending.has(location.id)) pending.set(location.id, item.itemId);
           complete = false;
         }
       }
       try {
         return [
           item.itemId,
-          complete
-            ? formatTransferAmount(safeQuantity(sum), item.baseUnit)
-            : null,
+          !complete
+            ? undefined
+            : skipped
+              ? null
+              : formatTransferAmount(safeQuantity(sum), item.baseUnit),
         ] as const;
       } catch {
-        return [item.itemId, null] as const;
+        return [item.itemId, undefined] as const;
       }
     }),
   );
   const entered = catalog.items.filter(
-    (item) => totals.get(item.itemId) !== null,
+    (item) => totals.get(item.itemId) !== undefined,
   ).length;
-  const filtered = catalog.items.filter((item) =>
-    item.name
-      .toLocaleLowerCase("es-AR")
-      .includes(search.trim().toLocaleLowerCase("es-AR")),
+  const skipped = catalog.items.filter(
+    (item) => totals.get(item.itemId) === null,
+  ).length;
+  const sections = useMemo(
+    () => countSections(catalog.items, search),
+    [catalog.items, search],
   );
+  function goToPending() {
+    const target = pending.has(locationId)
+      ? locationId
+      : pending.keys().next().value;
+    if (!target) return;
+    const id = pending.get(target);
+    setSearch("");
+    setSelectedLocation(target);
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(
+        `[data-count-item="${id}"]`,
+      );
+      row?.scrollIntoView({ block: "center" });
+      row
+        ?.querySelector<HTMLInputElement>('input:not([type="checkbox"])')
+        ?.focus({ preventScroll: true });
+    });
+  }
   const branchHeaders = { "X-Kybo-Branch-Id": branchId };
   async function readHistory(date: string, stage: CountPhase) {
     const cached = records.find(
@@ -903,7 +959,7 @@ export function DailyInventoryManager({
     }
   }
   async function save() {
-    if (saving || entered !== catalog.items.length || !catalog.items.length)
+    if (saving || entered !== catalog.items.length || entered === skipped)
       return;
     setSaving(true);
     setError("");
@@ -1059,19 +1115,26 @@ export function DailyInventoryManager({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="font-bold">
-                    {entered} de {catalog.items.length} insumos contados
+                    {entered} de {catalog.items.length} insumos registrados
+                    {skipped > 0 && (
+                      <span className="text-amber-800">
+                        {" "}
+                        · {skipped} sin contar
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1 text-sm text-muted">
                     {phase === "opening"
                       ? "Realizá el conteo antes de comenzar las ventas."
                       : "Realizá el conteo después de finalizar las ventas."}{" "}
-                    Contá el stock físico e ingresá 0 si no queda nada.
+                    Usá 0 si no hay stock o «NC» con motivo si no pudiste
+                    contar.
                   </p>
                 </div>
                 <Input
                   className="h-11 max-w-xs bg-white"
                   aria-label="Buscar insumo"
-                  placeholder="Buscar insumo…"
+                  placeholder="Buscar insumo o rubro…"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
@@ -1090,66 +1153,105 @@ export function DailyInventoryManager({
                     No hay ubicaciones de stock activas.
                   </p>
                 )}
-                {catalog.locations.map((location) => (
-                  <Tabs.Content key={location.id} value={location.id}>
-                    <div className="overflow-hidden rounded-[13px] border border-line bg-white">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Insumo</TableHead>
-                            {initial.canReview && (
-                              <TableHead>Stock esperado</TableHead>
-                            )}
-                            <TableHead>
-                              {isCountDepot(location.name)
-                                ? "Bultos / cantidad"
-                                : "Envases cerrados"}
-                            </TableHead>
-                            <TableHead>
-                              {isCountDepot(location.name)
-                                ? "Abierto / suelto (excepción)"
-                                : "Suelto / abierto"}
-                            </TableHead>
-                            <TableHead className="text-right">Total</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {filtered.map((item) => (
-                            <CountFields
-                              key={location.id + ":" + item.itemId}
-                              item={{
-                                ...forCountLocation(item, location.name),
-                                expectedQuantity:
-                                  item.expectedByLocation?.[location.id],
-                              }}
-                              draft={
-                                draft[draftKey(location.id, item.itemId)] ??
-                                emptyQuantity()
-                              }
-                              locationName={location.name}
-                              disabled={saving || starting}
-                              showExpected={initial.canReview}
-                              onChange={(value) => {
-                                setDraft((previous) => ({
-                                  ...previous,
-                                  [draftKey(location.id, item.itemId)]: value,
-                                }));
-                                setError("");
-                              }}
-                            />
-                          ))}
-                        </TableBody>
-                      </Table>
-                      {!filtered.length && (
-                        <p className="p-5 text-sm text-muted">
-                          {catalog.items.length
-                            ? "No se encontraron insumos."
-                            : "No hay insumos previstos para contar hoy."}
-                        </p>
-                      )}
-                    </div>
-                  </Tabs.Content>
-                ))}
+                {catalog.locations.map((location) => {
+                  const { cup, lid } = packaging.get(location.id) ?? {};
+                  return (
+                    <Tabs.Content key={location.id} value={location.id}>
+                      <div className="overflow-hidden rounded-[13px] border border-line bg-white">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Insumo</TableHead>
+                              {initial.canReview && (
+                                <TableHead>Stock esperado</TableHead>
+                              )}
+                              <TableHead>
+                                {isCountDepot(location.name)
+                                  ? "Bultos / cantidad"
+                                  : "Envases cerrados"}
+                              </TableHead>
+                              <TableHead>
+                                {isCountDepot(location.name)
+                                  ? "Abierto / suelto (excepción)"
+                                  : "Suelto / abierto"}
+                              </TableHead>
+                              <TableHead className="text-right">
+                                Total
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {sections.map((section) => (
+                              <Fragment key={section.title}>
+                                <TableRow className="bg-blue-soft">
+                                  <TableHead
+                                    colSpan={initial.canReview ? 5 : 4}
+                                    className="bg-blue-soft font-bold text-brand"
+                                  >
+                                    {section.title}
+                                  </TableHead>
+                                </TableRow>
+                                {section.items.map((item) => (
+                                  <CountFields
+                                    key={location.id + ":" + item.itemId}
+                                    item={{
+                                      ...forCountLocation(item, location.name),
+                                      expectedQuantity:
+                                        item.expectedByLocation?.[location.id],
+                                    }}
+                                    draft={
+                                      draft[
+                                        draftKey(location.id, item.itemId)
+                                      ] ?? emptyQuantity()
+                                    }
+                                    locationName={location.name}
+                                    disabled={saving || starting}
+                                    showExpected={initial.canReview}
+                                    onChange={(value) => {
+                                      setDraft((previous) => ({
+                                        ...previous,
+                                        [draftKey(location.id, item.itemId)]:
+                                          value,
+                                      }));
+                                      setError("");
+                                    }}
+                                  />
+                                ))}
+                                {cup !== undefined &&
+                                  lid !== undefined &&
+                                  section.items.some(
+                                    (item) => item.packaging500,
+                                  ) && (
+                                    <TableRow>
+                                      <TableCell
+                                        colSpan={initial.canReview ? 5 : 4}
+                                        className="bg-blue-soft whitespace-normal font-medium text-brand"
+                                        aria-live="polite"
+                                      >
+                                        {Math.min(cup, lid).toLocaleString(
+                                          "es-AR",
+                                        )}{" "}
+                                        vasos con tapa disponibles
+                                        {cup !== lid &&
+                                          ` · ${Math.abs(cup - lid).toLocaleString("es-AR")} ${cup > lid ? "vasos sin tapa" : "tapas sin vaso"}`}
+                                      </TableCell>
+                                    </TableRow>
+                                  )}
+                              </Fragment>
+                            ))}
+                          </TableBody>
+                        </Table>
+                        {!sections.length && (
+                          <p className="p-5 text-sm text-muted">
+                            {catalog.items.length
+                              ? "No se encontraron insumos."
+                              : "No hay insumos previstos para contar hoy."}
+                          </p>
+                        )}
+                      </div>
+                    </Tabs.Content>
+                  );
+                })}
               </Tabs.Root>
               {error && (
                 <p
@@ -1162,9 +1264,16 @@ export function DailyInventoryManager({
               <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-[13px] border border-line bg-white p-4">
                 <span className="text-sm font-medium">
                   {entered === catalog.items.length
-                    ? "Control completo"
+                    ? skipped
+                      ? `${skipped} sin contar`
+                      : "Control completo"
                     : `Faltan ${catalog.items.length - entered} insumos`}
                 </span>
+                {pending.size > 0 && (
+                  <Button type="button" variant="outline" onClick={goToPending}>
+                    Ir al pendiente
+                  </Button>
+                )}
                 <Button
                   type="submit"
                   size="lg"
@@ -1172,7 +1281,7 @@ export function DailyInventoryManager({
                     saving ||
                     starting ||
                     entered !== catalog.items.length ||
-                    !catalog.items.length
+                    entered === skipped
                   }
                 >
                   {saving ? "Guardando…" : "Guardar control"}

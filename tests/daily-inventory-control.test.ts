@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { countSections } from "@/modules/daily-inventory/sections";
 import { CountFields } from "@/components/daily-inventory/count-fields";
 import { readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
@@ -65,6 +66,9 @@ beforeAll(async () => {
   );
   await fixture.client.exec(
     await readFile("drizzle/0044_daily_inventory_volume_fractions.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0045_daily_inventory_count_scope.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -567,6 +571,17 @@ it("schedules weekly counts, uses earlier item reference and keeps tolerance pri
   expect(
     (await submitDailyCount(db, manager, raw, countDate))?.review,
   ).toBeNull();
+  const closing = await getCountCatalog(db, manager, raw.date, "closing");
+  expect(closing.items.map((row) => row.itemId)).toEqual([itemId]);
+  const nextDay = await getCountCatalog(db, manager, "2026-12-25");
+  expect(nextDay.items.some((row) => row.itemId === secondItem)).toBe(false);
+  const nextWeek = await getCountCatalog(db, admin, "2026-12-31");
+  expect(nextWeek.items.find((row) => row.itemId === secondItem)).toMatchObject(
+    {
+      referenceDate: raw.date,
+      expectedQuantity: "900.000000",
+    },
+  );
   const detail = await getDailyCount(db, admin, raw.date);
   expect(
     detail?.review?.rows.find((row) => row.itemId === secondItem),
@@ -1444,4 +1459,253 @@ it("counts sauce containers by units and fractions, preserving recipe grams", as
   expect(html).toContain("Envases abiertos (estimado) de Salsa de chocolate");
   expect(html).not.toContain("Peso neto de Salsa de chocolate");
   expect(html).not.toContain("O medir el volumen restante");
+});
+
+it("keeps a justified NC out of losses, expected stock and replenishment, without disclosing details to a manager", async () => {
+  const { db, itemId } = fixture;
+  const date = "2027-01-12";
+  const now = new Date(date + "T13:00:00Z");
+  const catalog = await getCountCatalog(db, manager, date);
+  const quantities = catalog.items.map((item) => ({
+    itemId: item.itemId,
+    quantity: item.itemId === itemId ? null : "0",
+    locations: catalog.locations.map((location, index) => ({
+      locationId: location.id,
+      measurement:
+        item.itemId === itemId && index === 0
+          ? {
+              ...emptyDraft(),
+              notCounted: true,
+              note: "Faltó la llave del depósito",
+            }
+          : { ...emptyDraft(), loose: "0", note: "Revisado" },
+    })),
+  }));
+  const input = {
+    actorId: manager.id,
+    requestId: randomUUID(),
+    date,
+    quantities,
+  };
+  const skipped = quantities.find((row) => row.itemId === itemId)!;
+  const original = skipped.locations[0].measurement;
+  skipped.locations[0].measurement = { ...original, note: "   " };
+  await expect(submitDailyCount(db, manager, input, now)).rejects.toMatchObject(
+    { code: "VALIDATION" },
+  );
+  skipped.locations[0].measurement = { ...original, loose: "0" };
+  await expect(submitDailyCount(db, manager, input, now)).rejects.toMatchObject(
+    { code: "VALIDATION" },
+  );
+  skipped.locations[0].measurement = original;
+  const saved = await submitDailyCount(db, manager, input, now);
+  expect(saved?.result?.notCountedCount).toBe(1);
+  expect(saved?.entries).toEqual([]);
+  expect(saved?.replenishment?.some((row) => row.itemId === itemId)).toBe(
+    false,
+  );
+  expect(await submitDailyCount(db, manager, input, now)).toEqual(saved);
+  const adminView = await getDailyCount(db, admin, date);
+  expect(adminView?.entries.find((row) => row.itemId === itemId)).toMatchObject(
+    {
+      quantity: null,
+      locationCounts: expect.arrayContaining([
+        expect.objectContaining({
+          quantity: null,
+          measurement: expect.objectContaining({
+            draft: expect.objectContaining({ note: original.note }),
+          }),
+        }),
+      ]),
+    },
+  );
+  expect(
+    adminView?.review?.rows.find((row) => row.itemId === itemId),
+  ).toMatchObject({
+    difference: null,
+    estimatedLoss: null,
+    severity: "uncompared",
+  });
+  expect(
+    (await getCountCatalog(db, admin, date, "closing")).items.find(
+      (row) => row.itemId === itemId,
+    )?.expectedQuantity,
+  ).toBeNull();
+});
+
+it("groups the daily sheet ahead of weekly stock and supports accent-insensitive category searches", () => {
+  const item = {
+    ...defaultCountMethod,
+    itemId: "test",
+    baseUnit: "unit",
+    presentations: [],
+    frequency: "daily" as const,
+  };
+  const rows = [
+    { ...item, name: "Tapa para vaso de 500 ml", frequency: "weekly" as const },
+    { ...item, name: "Paso de los Toros en lata" },
+    { ...item, name: "Paso de los Toros 500 ml" },
+    { ...item, name: "Leche" },
+    { ...item, name: "Café Cabrales", frequency: "weekly" as const },
+  ];
+  expect(countSections(rows, "").map((group) => group.title)).toEqual([
+    "Leche, café y jugos",
+    "Gaseosas en lata",
+    "Gaseosas en botella",
+    "Semanal · Leche, café y jugos",
+    "Semanal · Descartables · Vasos y tapas de 500 ml",
+  ]);
+  expect(countSections(rows, "gaseosas")).toHaveLength(2);
+  expect(countSections(rows, "cafe cabrales")[0].items).toEqual([rows[4]]);
+  expect(recommendedThresholds("Paso de los Toros en lata", "unit")).toEqual(
+    recommendedThresholds("Pepsi en lata", "unit"),
+  );
+});
+
+it("estimates one 500 ml lid per sold cup until a sale records its own lids, without posting any stock", async () => {
+  const { db } = fixture;
+  const date = "2027-01-18";
+  const [cup, lid] = await db
+    .insert(schema.items)
+    .values(
+      ["VASO-DESCARTABLE-DE-500ML-CON-TAPA", "TAPA-VASO-500ML"].map((code) => ({
+        code,
+        name: code,
+        baseUnit: "unit" as const,
+        class: "packaging" as const,
+        recipeUsable: true,
+        purchasable: true,
+      })),
+    )
+    .returning();
+  await updateCountPolicies(
+    db,
+    admin,
+    [cup, lid].map(({ id }) => ({
+      itemId: id,
+      frequency: "weekly" as const,
+      tolerance: "0",
+    })),
+  );
+  const catalog = await getCountCatalog(db, manager, date);
+  expect(catalog.items.find((row) => row.itemId === lid.id)?.packaging500).toBe(
+    "lid",
+  );
+  const locationId = catalog.locations[0].id;
+  const input = {
+    actorId: manager.id,
+    requestId: randomUUID(),
+    date,
+    quantities: catalog.items.map(({ itemId }) => {
+      const quantity =
+        itemId === cup.id ? "130" : itemId === lid.id ? "110" : "0";
+      return {
+        itemId,
+        quantity,
+        locations: catalog.locations.map((location) => ({
+          locationId: location.id,
+          measurement: {
+            ...emptyDraft(),
+            loose: location.id === locationId ? quantity : "0",
+          },
+        })),
+      };
+    }),
+  };
+  await submitDailyCount(db, manager, input, new Date(date + "T13:00:00Z"));
+  const branchId = manager.branchId!;
+  const actorId = admin.id;
+  const [product] = await db
+    .insert(schema.products)
+    .values({ name: "Bebida 500 ml" })
+    .returning();
+  const [sale] = await db
+    .insert(schema.sales)
+    .values({
+      branchId,
+      origin: "counter",
+      channel: "counter",
+      fulfillment: "takeaway",
+      status: "closed",
+      totalAmount: "0",
+      paidAmount: "0",
+      businessDate: date,
+      actorId,
+    })
+    .returning();
+  const [order] = await db
+    .insert(schema.saleOrders)
+    .values({
+      branchId,
+      saleId: sale.id,
+      sequence: 1,
+      totalAmount: "0",
+      actorId,
+    })
+    .returning();
+  const [line] = await db
+    .insert(schema.saleLines)
+    .values({
+      branchId,
+      orderId: order.id,
+      position: 0,
+      productId: product.id,
+      name: product.name,
+      quantity: 3,
+      unitPrice: "0",
+      lineTotal: "0",
+    })
+    .returning();
+  const [{ id: documentId }] = await db
+    .insert(schema.stockDocuments)
+    .values({ branchId, kind: "sale", saleLineId: line.id })
+    .returning();
+  const [{ id: operationId }] = await db
+    .insert(schema.stockOperations)
+    .values({
+      requestId: randomUUID(),
+      actorId,
+      branchId,
+      action: "sale",
+      fingerprint: "test",
+    })
+    .returning();
+  const book = async (itemId: string, action: string, quantity: string) => {
+    const [lot] = await db
+      .insert(schema.inventoryLots)
+      .values({
+        itemId,
+        initialQuantity: "150",
+        remainingQuantity: "140",
+        receivedOn: date,
+      })
+      .returning();
+    await db
+      .insert(schema.lotLocationBalances)
+      .values({ branchId, locationId, lotId: lot.id });
+    await db.insert(schema.stockMovements).values({
+      operationId,
+      documentId,
+      branchId,
+      itemId,
+      lotId: lot.id,
+      locationId,
+      action,
+      quantity,
+    });
+  };
+  const readLids = async () =>
+    (await getCountCatalog(db, admin, "2027-01-25")).items.find(
+      (x) => x.itemId === lid.id,
+    );
+  await book(cup.id, "sale_consume", "-3");
+  await book(cup.id, "waste", "-1");
+  const before = await db.select().from(schema.stockMovements);
+  expect(await readLids()).toMatchObject({
+    expectedQuantity: "107.000000",
+    expectedByLocation: { [locationId]: "107.000000" },
+  });
+  expect(await db.select().from(schema.stockMovements)).toEqual(before);
+  await book(lid.id, "sale_consume", "-3");
+  expect((await readLids())?.expectedQuantity).toBe("107.000000");
 });

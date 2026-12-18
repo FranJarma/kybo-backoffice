@@ -46,7 +46,9 @@ export function recommendedThresholds(
     }
   } else if (
     baseUnit === "unit" &&
-    /^(7up|mirinda|pepsi(?: max)?) (500 ml|en lata)$/.test(key)
+    /^(7up|mirinda|paso de los toros|pepsi(?: max)?) (500 ml|en lata)$/.test(
+      key,
+    )
   ) {
     normal = 0;
     critical = 2;
@@ -54,6 +56,8 @@ export function recommendedThresholds(
   } else if (
     is(
       "vaso descartable de 500ml con tapa",
+      "vaso de 500 ml",
+      "tapa para vaso de 500 ml",
       "vaso de polipapel 8 oz con tapa",
       "vaso de polipapel 12 oz con tapa",
       "vaso para sundae",
@@ -62,7 +66,11 @@ export function recommendedThresholds(
   ) {
     normal = 1;
     critical = 3;
-    if (baseUnit === "unit" && key.startsWith("vaso")) limit = 3;
+    if (
+      baseUnit === "unit" &&
+      (key.startsWith("vaso") || key.startsWith("tapa para vaso"))
+    )
+      limit = 3;
   } else if (
     is(
       "salchicha",

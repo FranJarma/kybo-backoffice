@@ -1,4 +1,9 @@
-export type CountItem = { itemId: string; name: string; baseUnit: string };
+export type CountItem = {
+  itemId: string;
+  name: string;
+  baseUnit: string;
+  packaging500?: "cup" | "lid";
+};
 export type CountPhase = "opening" | "closing";
 export type CountFrequency = "daily" | "weekly" | "excluded";
 export type CountPresentation = {
@@ -18,6 +23,8 @@ export type CountMethodConfig = {
   extraPackQuantity: string | null;
 };
 export type QuantityDraft = {
+  note?: string;
+  notCounted?: boolean;
   loose: string;
   /** Explicit kilogram input; older measurements retain loose in the base unit. */
   looseKg?: string;
@@ -51,6 +58,7 @@ export type CountThresholds = {
   criticalQuantity: string | null;
 };
 export type CountResult = {
+  notCountedCount?: number;
   normalCount: number;
   warningCount: number;
   criticalCount: number;
@@ -73,7 +81,7 @@ export type CountLocation = { id: string; name: string };
 export type CountLocationEntry = {
   locationId: string;
   locationName: string;
-  quantity: string;
+  quantity: string | null;
   measurement: CountMeasurement | null;
   movementTotals: Record<string, string>;
 };
@@ -101,7 +109,7 @@ export type CountCatalog = {
   policies: CountPolicy[] | null;
 };
 export type CountEntry = CountItem & {
-  quantity: string;
+  quantity: string | null;
   measurement: CountMeasurement | null;
   locationCounts?: CountLocationEntry[] | null;
 };

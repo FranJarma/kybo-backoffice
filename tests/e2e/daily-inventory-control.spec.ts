@@ -14,7 +14,7 @@ test("tablet count retains edits, retries a failed save and does not display pri
     bundle: true,
     platform: "browser",
     jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env": JSON.stringify({ NODE_ENV: "production" }) },
   });
   let calls = 0;
   let firstBody: unknown;
@@ -124,7 +124,9 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await expect(page.getByLabel("Hasta", { exact: true })).toHaveValue(
     "2026-12-15",
   );
-  await page.getByLabel("Responsable", { exact: true }).selectOption("manager");
+  await page
+    .getByRole("combobox", { name: "Responsable", exact: true })
+    .selectOption("manager");
   await expect(page).toHaveURL(/[?&]responsible=manager/);
   await expect(
     page.getByRole("row").filter({ hasText: "Encargada" }),
@@ -133,7 +135,11 @@ test("tablet count retains edits, retries a failed save and does not display pri
   await expect(page.getByRole("button", { name: "Ver detalle" })).toHaveCount(
     0,
   );
-  await page.getByLabel("Estado", { exact: true }).selectOption("critical");
-  await expect(page.getByText("Crítico", { exact: true })).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Estado", exact: true })
+    .selectOption("critical");
+  await expect(
+    page.getByRole("cell").getByText("Crítico", { exact: true }),
+  ).toBeVisible();
   expect(calls).toBe(2);
 });

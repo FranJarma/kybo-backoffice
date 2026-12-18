@@ -316,6 +316,13 @@
       "when": 1797465601000,
       "tag": "0044_daily_inventory_volume_fractions",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797552000000,
+      "tag": "0045_daily_inventory_count_scope",
+      "breakpoints": true
     }
   ]
 }

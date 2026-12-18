@@ -36,9 +36,15 @@ export function ResultSummary({ result }: { result: CountResult | null }) {
           {result.warningCount} advertencias
         </span>
         <span className="text-red-800">{result.criticalCount} críticos</span>
-        {result.uncomparedCount > 0 && (
+        {!!result.notCountedCount && (
+          <span className="font-bold text-amber-800">
+            {result.notCountedCount} sin contar
+          </span>
+        )}
+        {result.uncomparedCount > (result.notCountedCount ?? 0) && (
           <span className="text-muted">
-            {result.uncomparedCount} sin referencia
+            {result.uncomparedCount - (result.notCountedCount ?? 0)} sin
+            referencia
           </span>
         )}
       </div>

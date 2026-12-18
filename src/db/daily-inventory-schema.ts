@@ -70,7 +70,10 @@ export const dailyInventoryEntries = pgTable(
       .references(() => items.id),
     name: text("name").notNull(),
     baseUnit: text("base_unit").notNull(),
-    quantity: numeric("quantity", { precision: 18, scale: 6 }).notNull(),
+    quantity: numeric("quantity", { precision: 18, scale: 6 }),
+    frequency: text("frequency", { enum: ["daily", "weekly"] })
+      .notNull()
+      .default("daily"),
     movementTotals: jsonb("movement_totals")
       .$type<Record<string, string>>()
       .notNull(),
@@ -84,6 +87,14 @@ export const dailyInventoryEntries = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.countId, t.itemId] }),
+    check(
+      "daily_inventory_entry_frequency",
+      sql`${t.frequency} in ('daily','weekly')`,
+    ),
+    check(
+      "daily_inventory_entry_incomplete",
+      sql`${t.quantity} is not null or (${t.locationCounts} is not null and jsonb_path_exists(${t.locationCounts}, '$[*] ? (@.quantity == null && @.measurement.draft.notCounted == true && @.measurement.draft.note != "")'))`,
+    ),
     check("daily_inventory_quantity_nonnegative", sql`${t.quantity} >= 0`),
     check("daily_inventory_tolerance_nonnegative", sql`${t.tolerance} >= 0`),
     check("daily_inventory_unit", sql`${t.baseUnit} in ('g','ml','unit')`),
