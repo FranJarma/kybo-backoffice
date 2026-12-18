@@ -654,6 +654,45 @@ it("counts standard weighed ingredients in kg without changing historical gram i
   ).toThrow();
 });
 
+it("counts 5.2 kg per 10 L of ice cream on a tared scale and only asks for gross weight with a nonzero tare", () => {
+  const item = {
+    ...defaultCountMethod,
+    itemId: "ice",
+    name: "Helado americana",
+    frequency: "daily" as const,
+    method: "weight_volume" as const,
+    baseUnit: "ml",
+    gramsPerLiter: "520.000000",
+    tareGrams: "0.000000",
+    presentations: [{ id: "tub", name: "Tacho", baseQuantity: "10000.000000" }],
+  };
+  const draft = { ...emptyDraft(), openContainers: "1", grossKg: "2,6" };
+  const render = (tareGrams: string | null) =>
+    renderToStaticMarkup(
+      createElement(CountFields, {
+        item: { ...item, tareGrams },
+        draft,
+        disabled: false,
+        showExpected: false,
+        locationName: "Estación de Trabajo",
+        onChange: () => {},
+      }),
+    );
+  expect(render(item.tareGrams)).toContain(
+    "Peso neto total de Helado americana",
+  );
+  expect(render(item.tareGrams)).not.toContain("Peso bruto total");
+  expect(render("300.000000")).toContain("Peso bruto total");
+  expect(render(null)).toContain("hasta calibrar");
+  expect(measuredQuantity(item, draft)).toBe("5000.000000");
+  expect(measuredQuantity(item, { ...draft, packs: { tub: "1" } })).toBe(
+    "15000.000000",
+  );
+  expect(
+    measuredQuantity(item, { ...draft, openContainers: "2", grossKg: "5,2" }),
+  ).toBe("10000.000000");
+});
+
 it("converts net opened ice cream weight, multiple packages and deli pieces without guessing density or piece weight", () => {
   const packs = [
     { id: "case", name: "Caja", baseQuantity: "12000.000000" },

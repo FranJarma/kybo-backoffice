@@ -20,6 +20,10 @@ import type {
 } from "@/modules/daily-inventory/types";
 export type { QuantityDraft } from "@/modules/daily-inventory/types";
 
+export function usesTaredScale(tareGrams: string | null) {
+  return tareGrams !== null && Number(tareGrams) === 0;
+}
+
 export function emptyQuantity(): QuantityDraft {
   return emptyDraft();
 }
@@ -153,7 +157,17 @@ export function CountFields({
   ) : weight ? (
     <div className="space-y-2">
       {field("Envases abiertos", "openContainers", "unid.", true)}
-      {field("Peso bruto total", "grossKg", "kg")}
+      {usesTaredScale(item.tareGrams) ? (
+        <>
+          {field("Peso neto total", "grossKg", "kg")}
+          <p className="text-xs text-muted">
+            Tará la balanza con un envase vacío igual. Sumá el peso neto de los
+            abiertos.
+          </p>
+        </>
+      ) : (
+        field("Peso bruto total", "grossKg", "kg")
+      )}
     </div>
   ) : fraction ? (
     <div className="space-y-2">
