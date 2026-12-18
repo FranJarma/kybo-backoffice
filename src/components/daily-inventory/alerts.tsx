@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { PushSettings } from "./push-settings";
 import { Bell } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -97,7 +98,7 @@ export function InventoryAlerts({ branchId }: { branchId: string }) {
         <Popover.Content
           align="end"
           sideOffset={8}
-          className="z-[100] w-[min(360px,calc(100vw-24px))] rounded-[13px] border border-line bg-white p-4 text-brand shadow-lg"
+          className="z-[100] max-h-[min(90dvh,var(--radix-popover-content-available-height))] overflow-y-auto w-[min(360px,calc(100vw-24px))] rounded-[13px] border border-line bg-white p-4 text-brand shadow-lg"
         >
           <h2 className="font-bold">Alertas de inventario</h2>
           {error && (
@@ -113,18 +114,36 @@ export function InventoryAlerts({ branchId }: { branchId: string }) {
             </p>
           ) : !total ? (
             <p className="mt-2 text-sm text-muted">
-              No tenés alertas críticas pendientes.
+              No tenés avisos pendientes.
             </p>
           ) : (
-            <div className="mt-3 max-h-[60vh] divide-y divide-line overflow-y-auto">
+            <div className="mt-3 max-h-[43dvh] divide-y divide-line overflow-y-auto">
               {data.alerts.map((alert) => (
                 <div key={alert.id} className="space-y-2 py-3">
-                  <div className="font-semibold text-red-800">
-                    {alert.criticalItems.length}{" "}
-                    {alert.criticalItems.length === 1
-                      ? "insumo crítico"
-                      : "insumos críticos"}
-                  </div>
+                  {alert.pendingInitial && (
+                    <p className="font-semibold">Revisar stock inicial</p>
+                  )}
+                  {alert.phase === "closing" &&
+                    !alert.criticalItems.length &&
+                    !alert.notCounted && (
+                      <p className="font-semibold">Cierre registrado</p>
+                    )}
+                  {!!alert.notCounted && (
+                    <p className="font-semibold text-amber-800">
+                      {alert.notCounted}{" "}
+                      {alert.notCounted === 1
+                        ? "insumo sin contar"
+                        : "insumos sin contar"}
+                    </p>
+                  )}
+                  {alert.criticalItems.length > 0 && (
+                    <div className="font-semibold text-red-800">
+                      {alert.criticalItems.length}{" "}
+                      {alert.criticalItems.length === 1
+                        ? "insumo crítico"
+                        : "insumos críticos"}
+                    </div>
+                  )}
                   <p className="text-sm text-muted">
                     {alert.phase === "opening" ? "Apertura" : "Cierre"} ·{" "}
                     {alert.businessDate.split("-").reverse().join("/")} ·{" "}
@@ -149,7 +168,7 @@ export function InventoryAlerts({ branchId }: { branchId: string }) {
                     <Button asChild variant="outline" size="sm">
                       <Link
                         onClick={() => setOpen(false)}
-                        href={`/operations/inventory-control?tab=history&dateFrom=${alert.businessDate}&dateTo=${alert.businessDate}&status=critical`}
+                        href={`/operations/inventory-control?tab=history&dateFrom=${alert.businessDate}&dateTo=${alert.businessDate}`}
                       >
                         Ver control
                       </Link>
@@ -174,6 +193,7 @@ export function InventoryAlerts({ branchId }: { branchId: string }) {
               )}
             </div>
           )}
+          <PushSettings branchId={branchId} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

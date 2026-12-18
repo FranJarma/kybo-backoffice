@@ -69,7 +69,11 @@ export type CountCriticalItem = {
   name: string;
   deviationPercent: string | null;
 };
-export type CountAlert = CountSummary & { criticalItems: CountCriticalItem[] };
+export type CountAlert = CountSummary & {
+  criticalItems: CountCriticalItem[];
+  pendingInitial: boolean;
+  notCounted: number;
+};
 export type CountAlerts = { total: number; alerts: CountAlert[] };
 export type CountPolicy = CountItem &
   CountMethodConfig & {
@@ -137,7 +141,28 @@ export type CountComparison = {
   locationDifferences?: CountLocationDifference[];
   possibleTransfer?: boolean;
 };
+export type InitialRow = {
+  itemId: string;
+  name: string;
+  baseUnit: string;
+  locationId: string;
+  location: string;
+  date: string;
+  current: string;
+  counted: string;
+  target: string;
+  delta: string;
+  unitCost: string | null;
+};
+export type InitialReview = {
+  countId: string;
+  fingerprint: string;
+  rows: InitialRow[];
+  itemCount: number;
+  recipes: number;
+};
 export type CountDetail = {
+  initialStock?: "pending" | "approved";
   summary: CountSummary;
   result: CountResult | null;
   entries: CountEntry[];

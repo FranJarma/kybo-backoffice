@@ -45,6 +45,7 @@ import {
   usesTaredScale,
   type QuantityDraft,
 } from "./count-fields";
+import { InitialStockApproval } from "./initial-stock";
 import { CountPolicies } from "./count-policies";
 import { canConsolidateWorkLocations } from "@/modules/daily-inventory/types";
 import type {
@@ -649,6 +650,9 @@ export function DailyInventoryManager({
       (row): row is CountDetail => row !== null,
     ),
   );
+  const initialControl = records.find(
+    (r) => r.initialStock && r.summary.businessDate === initial.today,
+  );
   const [phase, setPhase] = useState<CountPhase>(initial.phase);
   const [controlDate, setControlDate] = useState(initial.today);
   const [starting, setStarting] = useState(false);
@@ -1001,7 +1005,13 @@ export function DailyInventoryManager({
         window.dispatchEvent(new Event("kybo:inventory-control-changed"));
       setRecords((previous) => [
         data,
-        ...previous.filter((row) => row.summary.id !== data.summary.id),
+        ...previous
+          .filter((row) => row.summary.id !== data.summary.id)
+          .map((row) =>
+            data.summary.phase === "closing" && row.initialStock === "pending"
+              ? { ...row, initialStock: undefined }
+              : row,
+          ),
       ]);
       setDraft({});
       requestId.current = null;
@@ -1034,6 +1044,23 @@ export function DailyInventoryManager({
             <Tabs.Trigger value="settings">Configuración</Tabs.Trigger>
           )}
         </Tabs.List>
+        {initial.canReview && initialControl && (
+          <InitialStockApproval
+            key={initialControl.summary.id}
+            detail={initialControl}
+            actorId={actorId}
+            branchId={branchId}
+            onApproved={() =>
+              setRecords((prev) =>
+                prev.map((r) =>
+                  r.summary.id === initialControl.summary.id
+                    ? { ...r, initialStock: "approved" }
+                    : r,
+                ),
+              )
+            }
+          />
+        )}
         <Tabs.Content value="today" className="space-y-4 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold">
