@@ -330,6 +330,13 @@
       "when": 1797595200000,
       "tag": "0046_initial_inventory_and_push",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797609600000,
+      "tag": "0047_costing_profiles",
+      "breakpoints": true
     }
   ]
 }

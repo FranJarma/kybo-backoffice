@@ -1,0 +1,211 @@
+"use client";
+
+import { useState, useMemo } from "react";
+import { Button } from "@/components/ui/button";
+import { Tabs } from "@/components/ui/tabs";
+import { CostField } from "./costing-fields";
+import { CostOrders, LocalInputs } from "./costing-orders";
+import { CostRecipes } from "./costing-recipes";
+import { OrderFrequency } from "./costing-frequency";
+import { quoteShipments, type CostSettings } from "@/modules/pricing/shipments";
+import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
+
+const views = [
+  ["recipes", "Recetas y precios"],
+  ["local", "Costos locales"],
+  ["imports", "Pedidos de Bolivia"],
+  ["frequency", "Frecuencia de compra"],
+];
+export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
+  const [saved, setSaved] = useState(snapshot);
+  const [settings, setSettings] = useState<CostSettings>(snapshot.settings);
+  const [view, setView] = useState("recipes");
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [success, setSuccess] = useState("");
+  const dirty = JSON.stringify(saved.settings) !== JSON.stringify(settings);
+  const quote = useMemo(
+    () => quoteShipments(settings, snapshot.items),
+    [settings, snapshot.items],
+  );
+  function change(patch: Partial<CostSettings>) {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    setSuccess("");
+    setError("");
+  }
+  async function save() {
+    if (busy || quote.errors.length || !dirty) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch("/api/finance/costing", {
+        method: "PUT",
+        headers: {
+          "X-Kybo-Branch-Id": snapshot.branchId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ revision: saved.revision, settings }),
+      });
+      const next = await res.json();
+      if (!res.ok) {
+        setError(next.error ?? "Revisá la información e intentá de nuevo.");
+        return;
+      }
+      setSaved({
+        ...saved,
+        settings,
+        revision: next.revision,
+        history: [next, ...saved.history].slice(0, 20),
+      });
+      setSuccess(
+        "Costeo guardado para la sucursal. Los precios de venta y las existencias se conservan.",
+      );
+    } catch {
+      setError("No pudimos confirmar el guardado. Conservamos tus cambios.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const props = { settings, change, quote, items: snapshot.items };
+  return (
+    <div className="mx-auto min-w-0 max-w-7xl space-y-4 pb-8 text-brand">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+            Costeo y precios
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            {snapshot.branchName} · Recetas publicadas y venta por canal
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-44">
+            <CostField
+              label="Pesos por 1 Bs"
+              value={settings.rate}
+              onChange={(rate) => change({ rate })}
+              disabled={busy}
+            />
+          </div>
+          <Button
+            onClick={() => void save()}
+            disabled={busy || !dirty || quote.errors.length > 0}
+          >
+            {busy ? "Guardando…" : "Guardar costeo"}
+          </Button>
+        </div>
+      </header>
+      <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
+        <details className="text-muted">
+          <summary className="cursor-pointer font-medium">
+            Cotización guardada ·{" "}
+            {saved.settings.rate
+              ? "$" + saved.settings.rate + " por Bs"
+              : "Pendiente"}{" "}
+            · Historial
+          </summary>
+          <ul className="mt-2 max-h-44 overflow-auto">
+            {saved.history.map((h) => (
+              <li key={h.revision}>
+                {new Date(h.updatedAt).toLocaleString("es-AR", {
+                  timeZone: "America/Argentina/Buenos_Aires",
+                  dateStyle: "short",
+                  timeStyle: "short",
+                })}{" "}
+                · {h.rate ? "$" + h.rate + " por Bs" : "Sin cambio definido"} ·
+                Versión {h.revision}
+              </li>
+            ))}
+          </ul>
+        </details>
+        {dirty && (
+          <div className="text-amber-800">
+            Simulación sin guardar ·{" "}
+            <button
+              className="underline"
+              disabled={busy}
+              onClick={() => {
+                setSettings(saved.settings);
+                setSuccess("");
+                setError("");
+              }}
+            >
+              Descartar cambios
+            </button>
+          </div>
+        )}
+      </div>
+      <p className="text-sm text-muted">
+        Guardar comparte la cotización, los importes de reposición, las
+        comisiones de plataformas y el objetivo con los administradores. Los
+        precios publicados se mantienen.
+      </p>
+      {quote.errors.length > 0 && (
+        <p
+          role="alert"
+          className="rounded-[9px] bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          {quote.errors.join(" ")}
+        </p>
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="rounded-[9px] bg-red-50 p-3 text-sm text-red-800"
+        >
+          {error}
+        </p>
+      )}
+      {success && (
+        <p
+          role="status"
+          className="rounded-[9px] bg-emerald-50 p-3 text-sm text-emerald-800"
+        >
+          {success}
+        </p>
+      )}
+      <Tabs.Root value={view} onValueChange={setView}>
+        <Tabs.List
+          aria-label="Costeo y precios"
+          className="max-w-full overflow-x-auto"
+        >
+          {views.map(([id, label]) => (
+            <Tabs.Trigger key={id} value={id}>
+              {label}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        <fieldset disabled={busy} className="min-w-0 pt-4">
+          <Tabs.Content
+            value="recipes"
+            forceMount
+            hidden={view !== "recipes"}
+            className={view !== "recipes" ? "hidden" : ""}
+          >
+            <CostRecipes
+              snapshot={snapshot}
+              settings={settings}
+              change={change}
+              quote={quote}
+            />
+          </Tabs.Content>
+          <Tabs.Content value="local">
+            <LocalInputs {...props} />
+          </Tabs.Content>
+          <Tabs.Content value="imports">
+            <CostOrders {...props} />
+          </Tabs.Content>
+          <Tabs.Content
+            value="frequency"
+            forceMount
+            hidden={view !== "frequency"}
+            className={view !== "frequency" ? "hidden" : ""}
+          >
+            <OrderFrequency items={snapshot.items} settings={settings} />
+          </Tabs.Content>
+        </fieldset>
+      </Tabs.Root>
+    </div>
+  );
+}

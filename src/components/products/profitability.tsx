@@ -149,6 +149,14 @@ export function ProductProfitability({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-semibold text-brand">Costeo por venta</h3>
+          {canManagePaymentMethods && data && (
+            <Link
+              className="text-sm text-blue underline underline-offset-4"
+              href={"/finance/costing?product=" + data.productId}
+            >
+              Analizar receta y precio sugerido
+            </Link>
+          )}
           <p className="mt-1 text-xs text-muted">
             Una venta · {result?.branchName ?? "Sucursal seleccionada"} · Datos
             guardados

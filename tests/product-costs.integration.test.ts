@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { readCosting, saveCosting } from "@/modules/pricing/costing-service";
+import { analyzeRecipe } from "@/modules/pricing/recipe-analysis";
 import { beforeAll, afterAll, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createDataModelTestContext } from "./helpers/data-model-database";
@@ -592,6 +595,84 @@ it("permite cincuenta resúmenes y mantiene límites menores para detalle y rent
   ).rejects.toHaveProperty("issues");
 });
 
+it("prepara recetas y combos para el dueño y versiona la cotización solo en su sucursal", async () => {
+  await ctx.client.exec(
+    await readFile("drizzle/0047_costing_profiles.sql", "utf8"),
+  );
+  const [combo] = await ctx.db
+    .select()
+    .from(products)
+    .where(eq(products.name, "Combo rentabilidad"));
+  await ctx.db
+    .insert(branchProducts)
+    .values(
+      [productId, combo.id].map((pid) => ({
+        branchId: actor.branchId!,
+        productId: pid,
+        enabled: true,
+      })),
+    )
+    .onConflictDoNothing();
+  const snapshot = await readCosting(ctx.db, actor, "2026-12");
+  const product = snapshot.products.find((p) => p.id === productId)!;
+  const catalog = await catalogProductCosts(ctx.db, actor, {
+    ids: [productId],
+    profitability: true,
+  });
+  expect(
+    analyzeRecipe(snapshot, product, "counter", "0.00", new Map(), "20").recipe
+      .cost,
+  ).toBe(catalog.products[0].defaultCost);
+  const bundle = snapshot.products.find((p) => p.id === combo.id)!;
+  expect(
+    analyzeRecipe(snapshot, bundle, "counter", "0.00", new Map(), "20").advice,
+  ).toMatchObject({ price: "5200.00", cost: "12.000000" });
+  const settings = { ...snapshot.settings, rate: "168", boxPrice: "150000" };
+  const first = { revision: 0, settings };
+  await expect(saveCosting(ctx.db, actor, first)).resolves.toMatchObject({
+    revision: 1,
+  });
+  await expect(saveCosting(ctx.db, actor, first)).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(
+    saveCosting(ctx.db, actor, {
+      revision: 1,
+      settings: { ...settings, rate: "-1" },
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await saveCosting(ctx.db, actor, {
+    revision: 1,
+    settings: { ...settings, rate: "175" },
+  });
+  const current = await readCosting(ctx.db, actor);
+  expect(current.settings.rate).toBe("175");
+  expect(current.history.map((row) => row.rate)).toEqual(["175", "168"]);
+  expect(
+    (await readCosting(ctx.db, { ...actor, branchId: otherBranch })).revision,
+  ).toBe(0);
+  const manager = { ...actor, id: randomUUID() };
+  await ctx.db.insert(user).values({
+    id: manager.id,
+    name: "Encargada",
+    email: manager.id + "@example.invalid",
+  });
+  await ctx.db
+    .insert(operationalUsers)
+    .values({ userId: manager.id, role: "manager" });
+  await ctx.db
+    .insert(branchMemberships)
+    .values({ branchId: actor.branchId!, userId: manager.id, role: "manager" });
+  await expect(readCosting(ctx.db, manager)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(saveCosting(ctx.db, manager, first)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    readCosting(ctx.db, { ...actor, accountKind: "store" }),
+  ).rejects.toMatchObject({ status: 403 });
+});
 it("usa referencias sin stock y muestra pendiente si falta la valuación", async () => {
   const empty = (
     await ctx.db

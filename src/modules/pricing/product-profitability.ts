@@ -98,6 +98,7 @@ export function estimateProfitability(
   let finalPrice: string | null = null;
   let vatAmount: string | null = null;
   let priceError = "";
+  let catalogAmount: string | null = null;
   if (
     complete &&
     price?.enabled &&
@@ -105,7 +106,7 @@ export function estimateProfitability(
     selected.every((s) => s.basis.extras[channel] != null)
   ) {
     try {
-      const catalogAmount = cents(
+      catalogAmount = cents(
         selected.reduce(
           (total, s) =>
             total + integer(s.basis.extras[channel]!) * BigInt(s.quantity),
@@ -120,6 +121,7 @@ export function estimateProfitability(
       }
     } catch {
       netPrice = null;
+      catalogAmount = null;
       priceError = "El precio configurado excede el límite permitido.";
     }
   }
@@ -145,6 +147,7 @@ export function estimateProfitability(
       ? null
       : paymentFee(netPrice, data.overhead?.iibbRate ?? null).commissionAmount;
   return {
+    catalogAmount,
     netPrice,
     finalPrice,
     vatAmount,
