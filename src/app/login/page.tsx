@@ -1,12 +1,33 @@
 import Image from "next/image";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/login-form";
 import { safeLoginReturn } from "@/lib/login-return";
+import { configuredOrigins } from "@/lib/origins";
+
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ returnTo?: string }>;
 }) {
   const returnTo = safeLoginReturn((await searchParams).returnTo);
+  const deployment = process.env.VERCEL === "1" && process.env.VERCEL_ENV;
+  if (deployment === "production") {
+    // A deployment URL can serve the page without being an allowed POST origin.
+    // Move only the form, never credentials. The host cannot supply a destination.
+    const origins = configuredOrigins();
+    const canonical = origins[0];
+    const host = (await headers()).get("host")?.toLowerCase();
+    if (
+      canonical?.startsWith("https://") &&
+      host &&
+      !origins.includes(`https://${host}`)
+    ) {
+      const login = new URL("/login", canonical);
+      if (returnTo !== "/") login.searchParams.set("returnTo", returnTo);
+      redirect(login.href);
+    }
+  }
   return (
     <main className="grid min-h-dvh bg-white lg:grid-cols-2">
       <div className="relative hidden overflow-hidden bg-brand lg:block">
@@ -32,7 +53,7 @@ export default async function LoginPage({
             preload
           />
           <span className="border-l border-line py-2 pl-4 text-sm font-semibold text-brand">
-            Operations
+            {deployment === "preview" ? "Vista previa" : "Operations"}
           </span>
         </div>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-start py-12 sm:py-16 lg:justify-center">
