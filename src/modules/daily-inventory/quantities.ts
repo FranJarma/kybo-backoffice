@@ -126,6 +126,16 @@ export function countClosedFirst(
   );
 }
 
+// A location outside the policy is neither zero stock nor a missed measurement.
+export function countLocations<T extends { name: string }>(
+  item: { stationOnly?: boolean | null },
+  locations: T[],
+) {
+  return item.stationOnly
+    ? locations.filter((place) => !isCountDepot(place.name))
+    : locations;
+}
+
 // Use the same presentation list in the UI and on the server.
 export function locationPresentations(
   packs: CountPresentation[],

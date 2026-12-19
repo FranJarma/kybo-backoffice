@@ -65,7 +65,7 @@ beforeAll(async () => {
   const journal = JSON.parse(
     await readFile("drizzle/meta/_journal.json", "utf8"),
   );
-  for (const row of journal.entries.slice(38, 48))
+  for (const row of journal.entries.slice(38, 50))
     await fx.client.exec(await readFile("drizzle/" + row.tag + ".sql", "utf8"));
   const branchId = fx.mapping.initialBranch.id;
   owner.branchId = branchId;

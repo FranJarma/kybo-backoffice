@@ -42,6 +42,7 @@ import {
   defaultCountMethod,
   measuredQuantity,
   locationQuantity,
+  countLocations,
   countPresentations,
   locationPresentations,
 } from "./quantities";
@@ -163,6 +164,7 @@ async function catalog(
       name: items.name,
       baseUnit: items.baseUnit,
       frequency: policies.frequency,
+      stationOnly: policies.stationOnly,
       tolerance: policies.tolerance,
       thresholds: policies.thresholds,
       method: policies.method,
@@ -186,6 +188,7 @@ async function catalog(
         ? { packaging500: "lid" as const }
         : {}),
     frequency: (row.frequency ?? "daily") as CountFrequency,
+    stationOnly: row.stationOnly ?? false,
     method: row.method ?? "standard",
     presentationMode: row.presentationMode ?? "station",
     tolerance: row.tolerance ?? "0.000000",
@@ -250,6 +253,17 @@ export async function getCountCatalog(
     activeLocations(db, actor.branchId!),
   ]);
   const due = await sessionItems(db, actor, date, phase, all, references);
+  if (
+    due.some(
+      (item) =>
+        item.stationOnly && !countLocations(item, branchLocations).length,
+    )
+  )
+    throw new AppError(
+      "COUNT_SCOPE_CHANGED",
+      "Falta una estación de trabajo activa para el conteo.",
+      409,
+    );
   const [grouped, totals] = await Promise.all([
     presentationOptions(db, due),
     actor.role === "admin" && references.size
@@ -265,6 +279,7 @@ export async function getCountCatalog(
         name,
         baseUnit,
         frequency,
+        stationOnly,
         method,
         gramsPerLiter,
         tareGrams,
@@ -273,13 +288,17 @@ export async function getCountCatalog(
       }) => {
         const reference = references.get(itemId);
         const valid =
-          reference?.entry.baseUnit === baseUnit ? reference : undefined;
+          reference?.entry.baseUnit === baseUnit &&
+          sameCountScope(reference.entry, !!stationOnly)
+            ? reference
+            : undefined;
         return {
           itemId,
           packaging500,
           name,
           baseUnit,
           frequency,
+          stationOnly,
           method,
           gramsPerLiter,
           tareGrams,
@@ -299,28 +318,36 @@ export async function getCountCatalog(
                     itemId,
                     quantity: "0.000000",
                     unitCost: null,
-                    movementTotals: totals.get(itemId) ?? {},
+                    movementTotals: scopedTotals(
+                      totals,
+                      itemId,
+                      stationOnly
+                        ? countLocations({ stationOnly }, branchLocations)
+                        : undefined,
+                    ),
                   },
                   valid?.entry,
                   valid?.date,
                 ).expectedQuantity,
                 referenceDate: valid?.date ?? null,
                 expectedByLocation: Object.fromEntries(
-                  branchLocations.map((location) => [
-                    location.id,
-                    compareCount(
-                      {
-                        itemId,
-                        quantity: "0.000000",
-                        unitCost: null,
-                        movementTotals:
-                          totals.get(itemId + ":" + location.id) ?? {},
-                      },
-                      valid?.entry.locationCounts?.find(
-                        (entry) => entry.locationId === location.id,
-                      ),
-                    ).expectedQuantity,
-                  ]),
+                  countLocations({ stationOnly }, branchLocations).map(
+                    (location) => [
+                      location.id,
+                      compareCount(
+                        {
+                          itemId,
+                          quantity: "0.000000",
+                          unitCost: null,
+                          movementTotals:
+                            totals.get(itemId + ":" + location.id) ?? {},
+                        },
+                        valid?.entry.locationCounts?.find(
+                          (entry) => entry.locationId === location.id,
+                        ),
+                      ).expectedQuantity,
+                    ],
+                  ),
                 ),
               }
             : {}),
@@ -377,6 +404,7 @@ const policyInput = z
       .object({
         itemId: z.uuid(),
         frequency: z.enum(["daily", "weekly", "excluded"]),
+        stationOnly: z.boolean().optional(),
         tolerance: z.string().max(32),
         normalPercent: z.string().max(32).optional(),
         criticalPercent: z.string().max(32).optional(),
@@ -413,6 +441,18 @@ export async function updateCountPolicies(
   if (new Set(changes.map((row) => row.itemId)).size !== changes.length)
     throw new AppError("VALIDATION", "Hay insumos repetidos.", 400);
   await db.transaction(async (tx) => {
+    if (
+      changes.some((change) => change.stationOnly) &&
+      !countLocations(
+        { stationOnly: true },
+        await activeLocations(tx, actor.branchId!),
+      ).length
+    )
+      throw new AppError(
+        "VALIDATION",
+        "Activá una estación de trabajo antes de limitar el conteo.",
+        400,
+      );
     const all = new Map(
       (await catalog(tx, actor.branchId!)).map((item) => [item.itemId, item]),
     );
@@ -493,6 +533,7 @@ export async function updateCountPolicies(
         thresholds,
         itemId: change.itemId,
         frequency: change.frequency,
+        stationOnly: change.stationOnly ?? item.stationOnly ?? false,
         method,
         gramsPerLiter,
         tareGrams,
@@ -510,6 +551,7 @@ export async function updateCountPolicies(
         target: [policies.branchId, policies.itemId],
         set: {
           frequency: sql`excluded.frequency`,
+          stationOnly: sql`excluded.station_only`,
           tolerance: sql`excluded.tolerance`,
           thresholds: sql`excluded.thresholds`,
           method: sql`excluded.method`,
@@ -580,6 +622,8 @@ async function sessionItems(
       name: entry.name,
       baseUnit: entry.baseUnit,
       frequency: entry.frequency,
+      stationOnly:
+        entry.locationCounts?.[0]?.measurement?.config.stationOnly ?? false,
       tolerance: entry.tolerance,
       thresholds:
         entry.thresholds ??
@@ -661,13 +705,44 @@ export async function movementTotals(db: AppDb | Tx, branchId: string) {
   }
   return totals;
 }
+// Transfers between the depot and the station affect station counts only.
+function scopedTotals(
+  totals: Map<string, Record<string, string>>,
+  itemId: string,
+  places?: { id: string }[],
+) {
+  if (!places) return totals.get(itemId) ?? {};
+  const result: Record<string, string> = {};
+  for (const place of places) {
+    const local = totals.get(itemId + ":" + place.id) ?? {};
+    for (const [key, value] of Object.entries(local))
+      result[key] = six(integer(result[key] ?? "0.000000") + integer(value));
+  }
+  return result;
+}
+function sameCountScope(
+  row: typeof entries.$inferSelect,
+  stationOnly: boolean,
+) {
+  return (
+    !!row.locationCounts?.[0]?.measurement?.config.stationOnly === stationOnly
+  );
+}
 function compareEntries(
   rows: (typeof entries.$inferSelect)[],
   previous: Map<string, Reference>,
   phase: CountPhase,
 ) {
   const comparisons = rows.map((row) => {
-    const reference = previous.get(row.itemId);
+    const old = previous.get(row.itemId);
+    const reference =
+      old &&
+      sameCountScope(
+        old.entry,
+        !!row.locationCounts?.[0]?.measurement?.config.stationOnly,
+      )
+        ? old
+        : undefined;
     return compareCount(
       row,
       reference?.entry.baseUnit === row.baseUnit ? reference.entry : undefined,
@@ -1087,6 +1162,7 @@ export async function submitDailyCount(
       const normalized = scope.map((item) => {
         try {
           const draft = drafts.get(item.itemId);
+          const required = countLocations(item, branchLocations);
           const {
             method,
             gramsPerLiter,
@@ -1095,6 +1171,7 @@ export async function submitDailyCount(
             presentationMode,
           } = item;
           const config = {
+            stationOnly: item.stationOnly ?? false,
             method,
             gramsPerLiter,
             tareGrams,
@@ -1132,15 +1209,16 @@ export async function submitDailyCount(
             if (
               draft ||
               byLocation.size !== submitted.locations.length ||
-              byLocation.size !== branchLocations.length ||
-              branchLocations.some((location) => !byLocation.has(location.id))
+              !required.length ||
+              byLocation.size !== required.length ||
+              required.some((location) => !byLocation.has(location.id))
             )
               throw new AppError(
                 "COUNT_SCOPE_CHANGED",
                 "Completá todas las ubicaciones activas. Actualizá el control si cambiaron.",
                 409,
               );
-            locationCounts = branchLocations.map((location) => {
+            locationCounts = required.map((location) => {
               const localDraft = byLocation.get(location.id)!;
               const localPacks = locationPresentations(
                 packs,
@@ -1179,7 +1257,7 @@ export async function submitDailyCount(
                 "El total no coincide con las cantidades por ubicación.",
                 409,
               );
-          } else if (branchLocations.length !== 1) {
+          } else if (branchLocations.length !== 1 || required.length !== 1) {
             throw new AppError(
               "COUNT_SCOPE_CHANGED",
               "Registrá el stock de cada ubicación.",
@@ -1286,7 +1364,13 @@ export async function submitDailyCount(
       const recorded = normalized.map((item) => ({
         ...item,
         countId: inserted.id,
-        movementTotals: totals.get(item.itemId) ?? {},
+        movementTotals: scopedTotals(
+          totals,
+          item.itemId,
+          item.locationCounts?.[0]?.measurement?.config.stationOnly
+            ? item.locationCounts.map((l) => ({ id: l.locationId }))
+            : undefined,
+        ),
         locationCounts:
           item.locationCounts?.map((location) => ({
             ...location,
