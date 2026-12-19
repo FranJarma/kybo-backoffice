@@ -298,16 +298,15 @@ it("uses an existing internal count group for suggestions after the location-awa
     "0041_daily_inventory_deviations",
     "0042_daily_inventory_locations",
     "0043_daily_inventory_presentations",
+    "0049_daily_inventory_station",
   ]) {
     await ctx.client.exec(await readFile(`drizzle/${tag}.sql`, "utf8"));
   }
-  await ctx.db
-    .insert(dailyInventoryPolicies)
-    .values({
-      branchId: manager.branchId!,
-      itemId: milk,
-      extraPackQuantity: "1000.000000",
-    });
+  await ctx.db.insert(dailyInventoryPolicies).values({
+    branchId: manager.branchId!,
+    itemId: milk,
+    extraPackQuantity: "1000.000000",
+  });
   const snapshot = await getReplenishmentSnapshot(
     ctx.db,
     staff,

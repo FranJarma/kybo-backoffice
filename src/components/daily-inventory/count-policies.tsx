@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import { paths } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -27,6 +29,7 @@ import type {
 type Change = {
   itemId: string;
   frequency: CountFrequency;
+  stationOnly: boolean;
   tolerance: string;
   normalPercent: string;
   criticalPercent: string;
@@ -56,6 +59,7 @@ export function CountPolicies({
       changes[item.itemId] ?? {
         itemId: item.itemId,
         frequency: item.frequency,
+        stationOnly: item.stationOnly ?? false,
         tolerance: formatTransferAmount(item.tolerance, item.baseUnit),
         normalPercent: formatTransferAmount(
           item.thresholds.normalPercent,
@@ -149,19 +153,25 @@ export function CountPolicies({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-bold">
-            Métodos de conteo, frecuencia y tolerancia
-          </h2>
+          <h2 className="font-bold">Frecuencia y ubicación por insumo</h2>
           <p className="text-sm text-muted">
-            Semanal: cada siete días desde el último conteo. Para medir un
-            líquido por peso, calibrá los kg netos por litro y la tara del
-            envase vacío. Si la balanza ya descuenta el envase, ingresá 0 en la
-            tara. El límite crítico absoluto se aplica además del porcentaje. En
-            apertura, una diferencia por encima de la precisión de medición
+            El control diario incluye apertura y cierre. El semanal se hace en
+            la apertura cada siete días desde el último conteo completo. Excluir
+            quita el insumo de próximos controles y conserva su historial. Para
+            medir un líquido por peso, calibrá los kg netos por litro y la tara
+            del envase vacío. Si la balanza ya descuenta el envase, ingresá 0 en
+            la tara. El límite crítico absoluto se aplica además del porcentaje.
+            En apertura, una diferencia por encima de la precisión de medición
             genera una advertencia como mínimo. Los controles ya registrados no
             cambian.
           </p>
         </div>
+        <Link
+          href={paths.presentations}
+          className="text-sm font-semibold text-blue hover:underline"
+        >
+          Administrar presentaciones de compra
+        </Link>
         <Input
           className="h-11 max-w-xs bg-white"
           aria-label="Buscar insumo para configurar"
@@ -176,6 +186,7 @@ export function CountPolicies({
             <TableRow>
               <TableHead>Insumo</TableHead>
               <TableHead>Frecuencia</TableHead>
+              <TableHead>Contar en</TableHead>
               <TableHead>Método de conteo</TableHead>
               <TableHead>Presentación interna (opcional)</TableHead>
               <TableHead>Normal (%)</TableHead>
@@ -212,6 +223,23 @@ export function CountPolicies({
                       <option value="daily">Diaria</option>
                       <option value="weekly">Semanal</option>
                       <option value="excluded">Excluir</option>
+                    </Select>
+                  </TableCell>
+                  <TableCell>
+                    <Select
+                      className="h-11 min-w-44"
+                      aria-label={`Ubicación de conteo de ${item.name}`}
+                      value={value(item).stationOnly ? "station" : "all"}
+                      disabled={saving || value(item).frequency === "excluded"}
+                      optionOrder="preserve"
+                      onChange={(event) =>
+                        change(item, {
+                          stationOnly: event.target.value === "station",
+                        })
+                      }
+                    >
+                      <option value="all">Ambas ubicaciones</option>
+                      <option value="station">Solo estación</option>
                     </Select>
                   </TableCell>
                   <TableCell className="min-w-52 space-y-2">

@@ -1,11 +1,24 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { LoginForm } from "@/components/login-form";
+import { LoginForm, loginErrorMessage } from "@/components/login-form";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
 }));
+
+it("distinguishes a blocked address or unavailable service from wrong credentials", () => {
+  expect(loginErrorMessage(403, { code: "FORBIDDEN" })).toContain("enlace");
+  expect(loginErrorMessage(403, { code: "INVITATION_INVALID" })).toContain(
+    "invitación",
+  );
+  expect(
+    loginErrorMessage(401, { code: "INVALID_USERNAME_OR_PASSWORD" }),
+  ).toContain("usuario y la contraseña");
+  expect(loginErrorMessage(503, { error: "database" })).toContain("servicio");
+  expect(loginErrorMessage(429, null)).toContain("Demasiados intentos");
+  expect(loginErrorMessage(200, null)).toContain("respuesta");
+});
 
 it("asks for a username rather than an email address when signing in", () => {
   const html = renderToStaticMarkup(createElement(LoginForm));

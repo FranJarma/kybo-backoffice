@@ -29,6 +29,15 @@ test("tablet count retains edits, retries a failed save and does not display pri
     if (url.pathname !== "/api/inventory/daily-controls") return route.abort();
     calls++;
     const body = route.request().postDataJSON();
+    expect(body.quantities).toContainEqual(
+      expect.objectContaining({
+        itemId: "prepared",
+        locations: [expect.objectContaining({ locationId: "work" })],
+      }),
+    );
+    expect(body.quantities).toContainEqual(
+      expect.objectContaining({ itemId: "eggs", quantity: "73" }),
+    );
     if (calls === 1) {
       firstBody = body;
       return route.fulfill({
@@ -65,6 +74,24 @@ test("tablet count retains edits, retries a failed save and does not display pri
     page.getByRole("columnheader", { name: "Stock esperado" }),
   ).toHaveCount(0);
   await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("0");
+  await expect(page.getByText("Preparado de te chai")).toHaveCount(0);
+  await expect(page.getByText(/marca A/)).toHaveCount(0);
+  await page
+    .getByRole("combobox", { name: /Presentación de Huevo/ })
+    .selectOption("extra");
+  await page
+    .getByRole("textbox", { name: /Envases cerrados de Huevo — Maple/ })
+    .fill("2");
+  await page
+    .getByRole("button", { name: "Agregar otra presentación de Huevo" })
+    .click();
+  await page
+    .getByRole("textbox", { name: /Envases cerrados de Huevo — Caja/ })
+    .fill("1");
+  await page
+    .getByRole("textbox", { name: "Huevos sueltos de Huevo" })
+    .fill("7");
+  await expect(page.getByText("73 unid.")).toBeVisible();
   await page.getByRole("textbox", { name: "Buscar insumo" }).fill("Leche");
   await expect(
     page.getByRole("textbox", { name: "Envases abiertos (estimado) de Leche" }),
@@ -93,6 +120,10 @@ test("tablet count retains edits, retries a failed save and does not display pri
     page.getByRole("button", { name: "Guardar control" }),
   ).toBeDisabled();
   await page.getByRole("tab", { name: /Estación de Trabajo/ }).click();
+  await page
+    .getByRole("textbox", { name: "Cantidad de Preparado de te chai" })
+    .fill("750");
+  await page.getByRole("button", { name: "Sin stock de Huevo" }).click();
   await page.getByRole("textbox", { name: "Cantidad de Vasos" }).fill("5");
   await expect(
     page.getByRole("textbox", { name: "Envases abiertos (estimado) de Leche" }),

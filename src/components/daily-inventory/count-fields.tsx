@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
   formatTransferAmount,
@@ -26,6 +27,24 @@ export function usesTaredScale(tareGrams: string | null) {
 
 export function emptyQuantity(): QuantityDraft {
   return emptyDraft();
+}
+
+// Supplier names belong to purchases. The same capacity is counted once.
+function packLabel(pack: CountPresentation, item: CountCatalogItem) {
+  const eggs = item.baseUnit === "unit" && /^huevos?$/i.test(item.name.trim());
+  const kind =
+    eggs && Number(pack.baseQuantity) === 30
+      ? "Maple"
+      : (pack.name.match(
+          /^(tacho|maple|bolsa|botella|bulto|caja|paquete|sachet|pieza|grupo|envase)\b/i,
+        )?.[0] ?? "Envase");
+  const small = item.baseUnit !== "unit" && Number(pack.baseQuantity) < 1000;
+  const unit = small
+    ? item.baseUnit
+    : item.baseUnit === "ml"
+      ? "L"
+      : transferEntryUnit(item.baseUnit)?.symbol;
+  return `${kind} de ${formatTransferAmount(pack.baseQuantity, small ? "unit" : item.baseUnit)} ${unit}`;
 }
 export function totalAmount(
   item: CountCatalogItem,
@@ -82,7 +101,8 @@ export function CountFields({
       draft.grossKg,
     ].some((value) => value?.trim()) ||
     exceptionPacks.some((pack) => draft.packs[pack.id]?.trim());
-  const showOpen = !closedFirst || openExpanded || hasOpen;
+  const eggs = item.baseUnit === "unit" && /^huevos?$/i.test(item.name.trim());
+  const showOpen = eggs || !closedFirst || openExpanded || hasOpen;
   const deli = item.method === "deli";
   const fraction = item.method === "volume_fraction";
   const weight =
@@ -125,28 +145,71 @@ export function CountFields({
       </label>
     );
   }
+  const chosen = primaryPacks.filter((p) => Object.hasOwn(draft.packs, p.id));
+  const visible = chosen.length ? chosen : primaryPacks.slice(0, 1);
+  const unused = primaryPacks.filter((p) => !visible.includes(p));
+  function changeSize(pack: CountPresentation, next?: string) {
+    const packs = { ...draft.packs };
+    delete packs[pack.id];
+    if (next) packs[next] = draft.packs[pack.id] ?? "";
+    onChange({ ...draft, packs });
+  }
   function packField(pack: CountPresentation) {
+    const label = packLabel(pack, item);
+    const selectable = primaryPacks.length > 1 && visible.includes(pack);
     return (
-      <label key={pack.id} className="block space-y-1 text-sm text-muted">
-        {pack.name} · {formatTransferAmount(pack.baseQuantity, item.baseUnit)}{" "}
-        {unit}
-        <Input
-          inputMode="numeric"
-          autoComplete="off"
-          disabled={disabled}
-          className="h-11 text-right text-brand tabular-nums"
-          aria-label={`Envases cerrados de ${item.name} — ${pack.name}`}
-          placeholder="—"
-          maxLength={12}
-          value={draft.packs[pack.id] ?? ""}
-          onChange={(event) =>
-            onChange({
-              ...draft,
-              packs: { ...draft.packs, [pack.id]: event.target.value },
-            })
-          }
-        />
-      </label>
+      <div key={pack.id} className="space-y-1 text-sm text-muted">
+        {selectable && unused.length ? (
+          <Select
+            aria-label={`Presentación de ${item.name} — ${label}`}
+            value={pack.id}
+            className="h-11 w-full text-brand"
+            disabled={disabled}
+            optionOrder="preserve"
+            onChange={(event) => changeSize(pack, event.target.value)}
+          >
+            {primaryPacks
+              .filter((p) => p === pack || unused.includes(p))
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {packLabel(p, item)}
+                </option>
+              ))}
+          </Select>
+        ) : (
+          label
+        )}
+        <div className="flex items-center gap-1">
+          <Input
+            inputMode="numeric"
+            autoComplete="off"
+            disabled={disabled}
+            className="h-11 text-right text-brand tabular-nums"
+            aria-label={`Envases cerrados de ${item.name} — ${label}`}
+            placeholder="—"
+            maxLength={12}
+            value={draft.packs[pack.id] ?? ""}
+            onChange={(event) =>
+              onChange({
+                ...draft,
+                packs: { ...draft.packs, [pack.id]: event.target.value },
+              })
+            }
+          />
+          {selectable && visible.length > 1 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              aria-label={`Quitar ${label} de ${item.name}`}
+              onClick={() => changeSize(pack)}
+            >
+              Quitar
+            </Button>
+          )}
+        </div>
+      </div>
     );
   }
   const openFields = deli ? (
@@ -209,7 +272,7 @@ export function CountFields({
       {item.baseUnit === "g"
         ? field("Peso neto", "looseKg", "kg")
         : field(
-            "Cantidad",
+            eggs ? "Huevos sueltos" : "Cantidad",
             "loose",
             item.baseUnit === "unit" ? "unid." : item.baseUnit,
             item.baseUnit === "unit",
@@ -249,7 +312,9 @@ export function CountFields({
                             (primaryPacks.length
                               ? primaryPacks
                               : item.presentations
-                            ).map((pack) => [pack.id, "0"]),
+                            )
+                              .slice(0, 1)
+                              .map((pack) => [pack.id, "0"]),
                           ),
                         }
                       : weight
@@ -339,7 +404,30 @@ export function CountFields({
                 {field("Peso neto de piezas cerradas", "sealedKg", "kg")}
               </div>
             ) : item.presentations.length ? (
-              <div className="space-y-2">{primaryPacks.map(packField)}</div>
+              <div className="space-y-2">
+                {visible.map(packField)}
+                {unused.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    disabled={disabled}
+                    aria-label={`Agregar otra presentación de ${item.name}`}
+                    onClick={() =>
+                      onChange({
+                        ...draft,
+                        packs: {
+                          ...draft.packs,
+                          [visible[0].id]: draft.packs[visible[0].id] ?? "",
+                          [unused[0].id]: "",
+                        },
+                      })
+                    }
+                  >
+                    + Otra presentación
+                  </Button>
+                )}
+              </div>
             ) : directDepot ? (
               openFields
             ) : (

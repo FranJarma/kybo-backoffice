@@ -16,6 +16,7 @@ export type CountMethod =
 export type CountPresentationMode =
   "station" | "both" | "loose_station" | "groups_station";
 export type CountMethodConfig = {
+  stationOnly?: boolean;
   presentationMode?: CountPresentationMode;
   method: CountMethod;
   gramsPerLiter: string | null;

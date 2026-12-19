@@ -7,6 +7,7 @@ export async function requirePageActor() {
   try {
     return await operationalActor();
   } catch (error) {
+    if (error instanceof AppError && error.status === 401) redirect("/login");
     if (
       error instanceof AppError &&
       error.code === "TEMPORARY_PASSWORD_EXPIRED"

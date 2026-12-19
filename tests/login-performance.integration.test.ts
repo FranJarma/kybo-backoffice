@@ -1,9 +1,15 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/pglite";
 import type { AppDb } from "@/db/client";
 import * as schema from "@/db/schema";
 import { createAttendanceContext, testPassword } from "./helpers/attendance";
-import { createAuth, handleAuthRequest } from "@/lib/auth";
+import {
+  actorFromHeaders,
+  createAuth,
+  handleAuthRequest,
+  provisionUser,
+} from "@/lib/auth";
+import { configuredOrigins } from "@/lib/origins";
 import { issueTemporaryPassword } from "@/modules/password-policy/service";
 let c: Awaited<ReturnType<typeof createAttendanceContext>>;
 beforeAll(async () => {
@@ -15,6 +21,69 @@ beforeAll(async () => {
 afterAll(async () => {
   await c?.close();
 });
+
+it("establishes a real username session on the production site and isolated preview", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const baseURL = "https://kybo.example";
+  const host = "kybo-123-team.vercel.app";
+  const username = "test.owner";
+  const id = await provisionUser(c.db, {
+    name: "Owner",
+    username,
+    password: testPassword,
+    role: "admin",
+  });
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("VERCEL", "1");
+  vi.stubEnv("VERCEL_URL", host);
+  vi.stubEnv("VERCEL_BRANCH_URL", "kybo-git-fix-team.vercel.app");
+  vi.stubEnv("BETTER_AUTH_URL", baseURL);
+  vi.stubEnv("BETTER_AUTH_TRUSTED_ORIGINS", "");
+  for (const environment of ["production", "preview"]) {
+    vi.stubEnv("VERCEL_ENV", environment);
+    const auth = createAuth(c.db, {
+      baseURL,
+      secret: "login-integration-test-only-secret-at-least-32-characters",
+    });
+    const login = (origin: string) =>
+      handleAuthRequest(
+        new Request(origin + "/api/auth/sign-in/username", {
+          method: "POST",
+          headers: {
+            origin,
+            "content-type": "application/json",
+            "x-forwarded-for": "127.0.0.2",
+          },
+          body: JSON.stringify({ username, password: testPassword }),
+        }),
+        auth,
+        configuredOrigins(),
+      );
+    const alias = "https://" + host;
+    if (environment === "production") {
+      const blocked = await login(alias);
+      expect(blocked.status).toBe(403);
+      expect(blocked.headers.has("set-cookie")).toBe(false);
+    }
+    const response = await login(environment === "preview" ? alias : baseURL);
+    expect(response.status).toBe(200);
+    expect((await response.json()).user.id).toBe(id);
+    const cookie = response.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain("Secure");
+    await expect(
+      actorFromHeaders(
+        new Headers({ cookie: cookie.split(";")[0] }),
+        c.db,
+        auth,
+      ),
+    ).resolves.toMatchObject({ id, role: "admin" });
+  }
+});
+
 it.each([
   { temporary: false, maxQueries: 14 },
   { temporary: true, maxQueries: 16 },

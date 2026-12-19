@@ -26,6 +26,7 @@ import Link from "next/link";
 import { integer, safeQuantity } from "@/modules/inventory/decimal";
 import {
   locationQuantity,
+  countLocations,
   forCountLocation,
   isCountDepot,
 } from "@/modules/daily-inventory/quantities";
@@ -830,8 +831,9 @@ export function DailyInventoryManager({
     catalog.items.map((item) => {
       let sum = 0n;
       let skipped = false;
-      let complete = catalog.locations.length > 0;
-      for (const location of catalog.locations) {
+      const required = countLocations(item, catalog.locations);
+      let complete = required.length > 0;
+      for (const location of required) {
         const value = draft[draftKey(location.id, item.itemId)];
         if (!value) {
           if (!pending.has(location.id)) pending.set(location.id, item.itemId);
@@ -880,9 +882,21 @@ export function DailyInventoryManager({
   const skipped = catalog.items.filter(
     (item) => totals.get(item.itemId) === null,
   ).length;
+  const itemsByLocation = useMemo(
+    () =>
+      new Map(
+        catalog.locations.map((place) => [
+          place.id,
+          catalog.items.filter((item) =>
+            countLocations(item, catalog.locations).includes(place),
+          ),
+        ]),
+      ),
+    [catalog.items, catalog.locations],
+  );
   const sections = useMemo(
-    () => countSections(catalog.items, search),
-    [catalog.items, search],
+    () => countSections(itemsByLocation.get(locationId) ?? [], search),
+    [itemsByLocation, locationId, search],
   );
   function goToPending() {
     const target = pending.has(locationId)
@@ -990,10 +1004,12 @@ export function DailyInventoryManager({
           quantities: catalog.items.map((item) => ({
             itemId: item.itemId,
             quantity: totals.get(item.itemId)!,
-            locations: catalog.locations.map((location) => ({
-              locationId: location.id,
-              measurement: draft[draftKey(location.id, item.itemId)]!,
-            })),
+            locations: countLocations(item, catalog.locations).map(
+              (location) => ({
+                locationId: location.id,
+                measurement: draft[draftKey(location.id, item.itemId)]!,
+              }),
+            ),
           })),
         }),
       });
@@ -1041,7 +1057,9 @@ export function DailyInventoryManager({
           <Tabs.Trigger value="today">Control de hoy</Tabs.Trigger>
           <Tabs.Trigger value="history">Controles registrados</Tabs.Trigger>
           {initial.canReview && (
-            <Tabs.Trigger value="settings">Configuración</Tabs.Trigger>
+            <Tabs.Trigger value="settings">
+              Frecuencias y configuración
+            </Tabs.Trigger>
           )}
         </Tabs.List>
         {initial.canReview && initialControl && (
@@ -1181,7 +1199,7 @@ export function DailyInventoryManager({
                   {catalog.locations.map((location) => (
                     <Tabs.Trigger key={location.id} value={location.id}>
                       {location.name} ({countedByLocation.get(location.id) ?? 0}
-                      /{catalog.items.length})
+                      /{itemsByLocation.get(location.id)?.length ?? 0})
                     </Tabs.Trigger>
                   ))}
                 </Tabs.List>

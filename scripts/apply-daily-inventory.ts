@@ -32,7 +32,7 @@ const legacyReceipts: Record<number, [string, string]> = {
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 export function dailyInventoryMigration(
-  target: 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 = 38,
+  target: 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49 = 38,
 ) {
   const journal = JSON.parse(
     readFileSync("drizzle/meta/_journal.json", "utf8"),
@@ -58,7 +58,8 @@ export function dailyInventoryMigration(
     (target >= 45 && files[45].tag !== "0045_daily_inventory_count_scope") ||
     (target >= 46 && files[46].tag !== "0046_initial_inventory_and_push") ||
     (target >= 47 && files[47].tag !== "0047_costing_profiles") ||
-    (target === 48 && files[48].tag !== "0048_fudo_reports")
+    (target >= 48 && files[48].tag !== "0048_fudo_reports") ||
+    (target === 49 && files[49].tag !== "0049_daily_inventory_station")
   )
     throw new Error("Unexpected migration target");
   const profile = (legacy: boolean) =>
@@ -77,27 +78,29 @@ export function dailyInventoryMigration(
     IF history IS DISTINCT FROM '${profile(false)}'::jsonb AND history IS DISTINCT FROM '${profile(true)}'::jsonb THEN RAISE EXCEPTION 'Unexpected migration history; require reviewed database at ${target - 1}'; END IF;
     IF (SELECT status FROM data_model_state WHERE id=1) IS DISTINCT FROM 'ready' THEN RAISE EXCEPTION 'Inventory transition not ready'; END IF;
     ${
-      target === 48
-        ? "IF to_regclass('public.costing_profiles') IS NULL OR to_regclass('public.fudo_reports') IS NOT NULL THEN RAISE EXCEPTION 'Unexpected reporting schema'; END IF;"
-        : target === 47
-          ? "IF to_regclass('public.daily_inventory_initializations') IS NULL OR to_regclass('public.costing_profiles') IS NOT NULL THEN RAISE EXCEPTION 'Unexpected costing schema'; END IF;"
-          : target === 46
-            ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='frequency') OR to_regclass('public.daily_inventory_initializations') IS NOT NULL OR to_regclass('public.inventory_push_devices') IS NOT NULL OR to_regclass('public.inventory_push_deliveries') IS NOT NULL THEN RAISE EXCEPTION 'Unexpected initial stock schema'; END IF;"
-            : target === 38
-              ? "IF to_regclass('public.daily_inventory_counts') IS NOT NULL OR to_regclass('public.daily_inventory_entries') IS NOT NULL OR to_regclass('public.daily_inventory_branch_date') IS NOT NULL THEN RAISE EXCEPTION 'Daily inventory objects already exist'; END IF;"
-              : target === 39
-                ? "IF to_regclass('public.daily_inventory_counts') IS NULL OR to_regclass('public.daily_inventory_entries') IS NULL OR to_regclass('public.daily_inventory_policies') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='tolerance') THEN RAISE EXCEPTION 'Unexpected daily inventory schema'; END IF;"
-                : target === 40
-                  ? "IF to_regclass('public.daily_inventory_policies') IS NULL OR to_regclass('public.daily_inventory_branch_date') IS NULL OR to_regclass('public.daily_inventory_branch_date_phase') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_counts' AND column_name='phase') THEN RAISE EXCEPTION 'Unexpected daily inventory session schema'; END IF;"
-                  : target === 41
-                    ? "IF to_regclass('public.daily_inventory_branch_date_phase') IS NULL OR to_regclass('public.daily_inventory_alert_reads') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_counts' AND column_name IN ('result','critical_items')) OR (table_name IN ('daily_inventory_entries','daily_inventory_policies') AND column_name='thresholds'))) THEN RAISE EXCEPTION 'Unexpected daily inventory deviation schema'; END IF;"
-                    : target === 42
-                      ? "IF to_regclass('public.daily_inventory_alert_reads') IS NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_entries' AND column_name='location_counts') OR (table_name='daily_inventory_counts' AND column_name='replenishment'))) THEN RAISE EXCEPTION 'Unexpected daily inventory location schema'; END IF;"
-                      : target === 43
-                        ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='location_counts') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') THEN RAISE EXCEPTION 'Unexpected daily inventory presentation schema'; END IF;"
-                        : target === 44
-                          ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) NOT LIKE '%volume_fraction%') THEN RAISE EXCEPTION 'Unexpected daily inventory fraction schema'; END IF;"
-                          : "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) LIKE '%volume_fraction%') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='frequency') THEN RAISE EXCEPTION 'Unexpected inventory count scope'; END IF;"
+      target === 49
+        ? "IF to_regclass('public.fudo_reports') IS NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='station_only') THEN RAISE EXCEPTION 'Unexpected inventory station schema'; END IF;"
+        : target === 48
+          ? "IF to_regclass('public.costing_profiles') IS NULL OR to_regclass('public.fudo_reports') IS NOT NULL THEN RAISE EXCEPTION 'Unexpected reporting schema'; END IF;"
+          : target === 47
+            ? "IF to_regclass('public.daily_inventory_initializations') IS NULL OR to_regclass('public.costing_profiles') IS NOT NULL THEN RAISE EXCEPTION 'Unexpected costing schema'; END IF;"
+            : target === 46
+              ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='frequency') OR to_regclass('public.daily_inventory_initializations') IS NOT NULL OR to_regclass('public.inventory_push_devices') IS NOT NULL OR to_regclass('public.inventory_push_deliveries') IS NOT NULL THEN RAISE EXCEPTION 'Unexpected initial stock schema'; END IF;"
+              : target === 38
+                ? "IF to_regclass('public.daily_inventory_counts') IS NOT NULL OR to_regclass('public.daily_inventory_entries') IS NOT NULL OR to_regclass('public.daily_inventory_branch_date') IS NOT NULL THEN RAISE EXCEPTION 'Daily inventory objects already exist'; END IF;"
+                : target === 39
+                  ? "IF to_regclass('public.daily_inventory_counts') IS NULL OR to_regclass('public.daily_inventory_entries') IS NULL OR to_regclass('public.daily_inventory_policies') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='tolerance') THEN RAISE EXCEPTION 'Unexpected daily inventory schema'; END IF;"
+                  : target === 40
+                    ? "IF to_regclass('public.daily_inventory_policies') IS NULL OR to_regclass('public.daily_inventory_branch_date') IS NULL OR to_regclass('public.daily_inventory_branch_date_phase') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_counts' AND column_name='phase') THEN RAISE EXCEPTION 'Unexpected daily inventory session schema'; END IF;"
+                    : target === 41
+                      ? "IF to_regclass('public.daily_inventory_branch_date_phase') IS NULL OR to_regclass('public.daily_inventory_alert_reads') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_counts' AND column_name IN ('result','critical_items')) OR (table_name IN ('daily_inventory_entries','daily_inventory_policies') AND column_name='thresholds'))) THEN RAISE EXCEPTION 'Unexpected daily inventory deviation schema'; END IF;"
+                      : target === 42
+                        ? "IF to_regclass('public.daily_inventory_alert_reads') IS NULL OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='daily_inventory_entries' AND column_name='location_counts') OR (table_name='daily_inventory_counts' AND column_name='replenishment'))) THEN RAISE EXCEPTION 'Unexpected daily inventory location schema'; END IF;"
+                        : target === 43
+                          ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='location_counts') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') THEN RAISE EXCEPTION 'Unexpected daily inventory presentation schema'; END IF;"
+                          : target === 44
+                            ? "IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_policies' AND column_name='presentation_mode') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) NOT LIKE '%volume_fraction%') THEN RAISE EXCEPTION 'Unexpected daily inventory fraction schema'; END IF;"
+                            : "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.daily_inventory_policies'::regclass AND conname='daily_inventory_method_valid' AND pg_get_constraintdef(oid) LIKE '%volume_fraction%') OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='daily_inventory_entries' AND column_name='frequency') THEN RAISE EXCEPTION 'Unexpected inventory count scope'; END IF;"
     }
 
   END $migration$`;
@@ -147,11 +150,12 @@ async function main() {
         next !== 45 &&
         next !== 46 &&
         next !== 47 &&
-        next !== 48
+        next !== 48 &&
+        next !== 49
       )
-        throw new Error("Se requiere el historial revisado en 0037 a 0047.");
+        throw new Error("Se requiere el historial revisado en 0037 a 0048.");
       const targets = (
-        [38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48] as const
+        [38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49] as const
       ).filter((target) => target >= next);
       for (const target of targets) {
         const migration = dailyInventoryMigration(target);
