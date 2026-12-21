@@ -20,7 +20,9 @@ import type {
   analyzeRecipe,
   CostSnapshot,
 } from "@/modules/pricing/recipe-analysis";
-import { Stat } from "./costing-fields";
+import { CostField, Stat } from "./costing-fields";
+import { breakEven } from "@/modules/fudo/break-even";
+import { readAmount } from "@/modules/pricing/shipments";
 
 const date = (iso: string) => iso.split("-").reverse().join("/");
 const pesos = (n: number) => cents(BigInt(n));
@@ -36,6 +38,7 @@ const caption = (h: ReportHeader) =>
   " · " +
   money(pesos(h.amount));
 type Props = {
+  fee: string | null;
   active: boolean;
   controls: React.ReactNode;
   blocked: boolean;
@@ -70,6 +73,7 @@ async function request<T>(
   return result;
 }
 export function FudoReports({
+  fee,
   active,
   controls,
   blocked,
@@ -90,6 +94,8 @@ export function FudoReports({
   const [editing, setEditing] = useState(""),
     [unlinked, setUnlinked] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [ticket, setTicket] = useState("");
+  const [monthlyTickets, setMonthlyTickets] = useState("");
   const dirty =
     !!draft &&
     (!draft.header || JSON.stringify(draft.links) !== JSON.stringify(links));
@@ -130,6 +136,22 @@ export function FudoReports({
     })),
   );
   const unresolved = matched.filter((m) => !m.id).length;
+  const equilibrium =
+    active && products && !blocked
+      ? breakEven(
+          matched,
+          results.map(({ product, advice }) => ({
+            id: product.id,
+            vatRate: product.vatRate,
+            cost: advice.cost,
+          })),
+          snapshot.overhead.budgetTotal,
+          snapshot.overhead.iibbRate ?? null,
+          fee,
+          readAmount(ticket, 2, true),
+          /^[1-9]\d{0,8}$/.test(monthlyTickets) ? Number(monthlyTickets) : null,
+        )
+      : null;
   function show(data: Draft) {
     setDraft(data);
     setLinks(data.links);
@@ -439,6 +461,80 @@ export function FudoReports({
                       aquel momento.
                     </p>
                   </div>
+                  <section
+                    aria-label="Punto de equilibrio"
+                    className="space-y-3 rounded-[9px] border border-line p-3 text-sm"
+                  >
+                    <h3 className="font-bold">Punto de equilibrio mensual</h3>
+                    {!equilibrium ? (
+                      <p>
+                        Vinculá productos con costo y completá gastos del mes,
+                        IVA, IIBB y comisión para estimar el equilibrio.
+                      </p>
+                    ) : (
+                      <>
+                        <p>
+                          El aporte después de IVA, IIBB, comisión y reposición
+                          es del{" "}
+                          <strong>{quantity(equilibrium.ratio)} %</strong> sobre{" "}
+                          {money(equilibrium.gross)} de ventas con datos (
+                          {equilibrium.units} de {totals.units} unidades). La
+                          proyección supone que se mantiene esa mezcla de ventas
+                          y ese porcentaje para el resto.
+                        </p>
+                        {equilibrium.revenue === null ? (
+                          <p className="text-red-700">
+                            Con este aporte, vender más no alcanza para cubrir
+                            los gastos.
+                          </p>
+                        ) : (
+                          <>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <CostField
+                                label="Ticket objetivo ($)"
+                                value={ticket}
+                                onChange={setTicket}
+                                placeholder="Importe por venta"
+                              />
+                              <CostField
+                                label="Tickets previstos al mes"
+                                value={monthlyTickets}
+                                onChange={setMonthlyTickets}
+                                integer
+                                placeholder="Cantidad de ventas"
+                              />
+                            </div>
+                            <dl className="grid gap-2 sm:grid-cols-3">
+                              <Stat
+                                label="Facturación de equilibrio"
+                                value={equilibrium.revenue}
+                                highlight
+                              />
+                              <div className="rounded-[9px] bg-slate-50 p-3">
+                                <dt className="text-xs text-muted">
+                                  Tickets necesarios al mes
+                                </dt>
+                                <dd className="mt-1 text-lg font-bold">
+                                  {equilibrium.tickets === null
+                                    ? "Pendiente"
+                                    : quantity(equilibrium.tickets)}
+                                </dd>
+                              </div>
+                              <Stat
+                                label="Ticket mínimo con esas ventas"
+                                value={equilibrium.minimumTicket}
+                              />
+                            </dl>
+                            <p className="text-xs text-muted">
+                              Cada ticket puede incluir varios productos. Los
+                              objetivos son simulaciones y se conservan mientras
+                              tengas abierta esta página.
+                            </p>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </section>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <p className="font-semibold">
                       {matched.length - unresolved} de {matched.length}{" "}

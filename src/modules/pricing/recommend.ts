@@ -135,6 +135,7 @@ export function recommendPrice(
     return null;
   }
   result.floor = threshold(0n)?.final ?? null;
+  if (available < integer(cost)) result.status = "loss";
   if (target === null || integer(target) >= scale) return result;
   const goal = integer(target);
   const budget = available - net * goal;

@@ -13,6 +13,7 @@ import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 
 const views = [
   ["recipes", "Recetas y precios"],
+  ["profitability", "Rentabilidad"],
   ["fudo", "Ventas de Fudo"],
   ["local", "Costos locales"],
   ["imports", "Pedidos de Bolivia"],
@@ -25,7 +26,8 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
   const view = views.find(([id]) => id === query.get("view"))?.[0] ?? "recipes";
   const setView = (value: string) =>
     updateQuery({ view: value === "recipes" ? null : value }, "replace");
-  const analyze = view === "recipes" || view === "fudo";
+  const analyze =
+    view === "recipes" || view === "fudo" || view === "profitability";
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [success, setSuccess] = useState("");
@@ -188,13 +190,14 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
         </Tabs.List>
         <fieldset disabled={busy} className="min-w-0 pt-4">
           <Tabs.Content
-            value={view === "fudo" ? "fudo" : "recipes"}
+            value={analyze ? view : "recipes"}
             forceMount
             hidden={!analyze}
             className={!analyze ? "hidden" : ""}
           >
             <CostRecipes
               fudo={view === "fudo"}
+              compare={view === "profitability"}
               snapshot={snapshot}
               settings={settings}
               change={change}

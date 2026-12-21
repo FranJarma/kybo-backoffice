@@ -63,6 +63,14 @@ it("ofrece dos acciones y verifica el resultado con el motor del catálogo", () 
   ).toBeGreaterThanOrEqual(Number(projected.netPrice) * 0.2);
   expect(advice.projectedMargin).toBe(projected.methods[0].marginAfterOverhead);
 });
+it("informa una pérdida aunque todavía no se haya definido el margen objetivo", () => {
+  const sample = { ...data, basis: { ...data.basis, cost: "10000.000000" } };
+  expect(recommendPrice(sample, "counter", "3.00", null)).toMatchObject({
+    margin: "-1563.00",
+    status: "loss",
+    suggestedFinal: null,
+  });
+});
 it("una comisión de plataforma se aplica una vez y nunca se infiere de la tarjeta", () => {
   expect(recommendPrice(data, "pedidosya", null, "20.00").status).toBe(
     "pending",

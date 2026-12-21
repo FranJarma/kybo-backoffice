@@ -43,6 +43,8 @@ export type CostRevision = {
   updatedAt: string;
 };
 export type CostSnapshot = {
+  /** Local scenario for reports that count a sold combo as one product. */
+  perListing?: boolean;
   history: CostRevision[];
   branchId: string;
   branchName: string;
@@ -53,7 +55,12 @@ export type CostSnapshot = {
   settings: CostSettings;
   revision: number;
 };
-type Rate = { value: string | null; changed: boolean; missing: string[] };
+type Rate = {
+  value: string | null;
+  changed: boolean;
+  missing: string[];
+  derived?: boolean;
+};
 function sum(values: (string | null)[]) {
   return values.some((x) => x === null)
     ? null
@@ -108,8 +115,16 @@ export function costRecipe(
         ...part,
         rate: rate(part.itemId, [...seen, id]),
       }));
-      if (parts.some((p) => p.rate.changed)) {
+      const repriced = parts.some((p) => p.rate.changed);
+      // A prepared item can have unvalued stock. Estimate its replacement
+      // from the published yield without changing the inventory valuation.
+      if (
+        (repriced || item.cost === null) &&
+        parts.length &&
+        integer(item.preparation.yieldQuantity) > 0n
+      ) {
         const total = sum(parts.map((p) => amount(p.rate.value, p.quantity)));
+        if (total !== null && item.cost === null) references.add(item.name);
         value = {
           value:
             total === null
@@ -120,7 +135,8 @@ export function costRecipe(
                     integer(item.preparation.yieldQuantity),
                   ),
                 ),
-          changed: true,
+          changed: repriced,
+          derived: !repriced,
           missing: parts.flatMap((p) => p.rate.missing),
         };
       } else if (item.cost === null && item.source === "preparation")
@@ -145,7 +161,11 @@ export function costRecipe(
           : (item?.name ?? "Insumo no disponible"),
         unit: item?.unit ?? "unit",
         quantity,
-        source: chosen.changed ? "quote" : (item?.source ?? "missing"),
+        source: chosen.changed
+          ? "quote"
+          : chosen.derived
+            ? "preparation"
+            : (item?.source ?? "missing"),
         missing:
           kit && mismatch
             ? ["Revisá la cantidad de vasos y tapas"]
@@ -252,7 +272,7 @@ export function analyzeRecipe(
       productId: product.id,
       vatRate: product.vatRate,
       channels: product.channels,
-      finalUnits: units,
+      finalUnits: snapshot.perListing && units > 0 ? 1 : units,
       overhead: snapshot.overhead,
       methods: [],
       basis: {

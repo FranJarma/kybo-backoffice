@@ -149,6 +149,18 @@ test("admin simulates BOB, local costs and selling price before a single version
   const detail = page.getByRole("region", { name: "Análisis de la receta" });
   await expect(detail).toContainText("922,54");
   await expect(detail).toContainText("2.300,00");
+  await page.getByRole("tab", { name: "Rentabilidad" }).click();
+  const comparison = page.getByRole("table", {
+    name: "Comparación por unidad vendida",
+  });
+  await expect(comparison).toContainText("922,54");
+  await expect(comparison).toContainText("2.300,00");
+  await comparison.getByRole("button", { name: "Ganancia" }).click();
+  await expect(
+    comparison.getByRole("columnheader", { name: "Ganancia" }),
+  ).toHaveAttribute("aria-sort", "ascending");
+  await comparison.getByRole("button", { name: "Latte" }).click();
+  await expect(detail).toBeVisible();
   await page.getByLabel("Pesos por 1 Bs").fill("0");
   await expect(detail).toHaveCount(0);
   await expect(
@@ -224,6 +236,10 @@ test("admin simulates BOB, local costs and selling price before a single version
     buffer: Buffer.from(excel),
   });
   await expect(page.getByText(/Hay costo para 2 de 3/)).toBeVisible();
+  const equilibrium = page.getByRole("region", { name: "Punto de equilibrio" });
+  await equilibrium.getByLabel("Ticket objetivo ($)").fill("12000");
+  await equilibrium.getByLabel("Tickets previstos al mes").fill("1000");
+  await expect(equilibrium).not.toContainText("Pendiente");
   expect(reports).toHaveLength(0);
   await page.getByRole("button", { name: "Vincular con Kybo" }).click();
   const match = page.getByRole("combobox", {
