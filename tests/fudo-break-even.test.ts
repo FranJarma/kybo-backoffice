@@ -1,5 +1,23 @@
 import { expect, it } from "vitest";
-import { breakEven } from "@/modules/fudo/break-even";
+import { breakEven, compareReceipts } from "@/modules/fudo/break-even";
+
+it("uses cash for the average and keeps the product difference visible", () => {
+  const report = { amount: 1200000, units: 5, days: 2 };
+  expect(compareReceipts(report, 3, "12500.00", "5000.00")).toEqual({
+    average: "4166.67",
+    perDay: "1.50",
+    perTicket: "1.67",
+    discrepancy: "500.00",
+    targetChange: "20.00",
+  });
+  expect(compareReceipts(report, 3, "9900.00", "2970.00")).toMatchObject({
+    discrepancy: "-2100.00",
+    targetChange: "-10.00",
+  });
+  expect(compareReceipts(report, 3, "12000.00", null)?.targetChange).toBeNull();
+  expect(compareReceipts(report, 0, "100.00", null)).toBeNull();
+  expect(compareReceipts(report, 2, "0.00", null)).toBeNull();
+});
 
 const groups = [
   { id: "a", amount: 1210000, units: 2 },

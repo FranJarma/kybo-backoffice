@@ -239,7 +239,14 @@ test("admin simulates BOB, local costs and selling price before a single version
   const equilibrium = page.getByRole("region", { name: "Punto de equilibrio" });
   await equilibrium.getByLabel("Ticket objetivo ($)").fill("12000");
   await equilibrium.getByLabel("Tickets previstos al mes").fill("1000");
+  await equilibrium.getByLabel("Días abiertos al mes").fill("30");
+  await expect(equilibrium).toContainText("tickets por día");
   await expect(equilibrium).not.toContainText("Pendiente");
+  await page.getByText("Comparar con el ticket real de caja").click();
+  await page.getByLabel("Tickets de caja del período").fill("2");
+  await page.getByLabel("Ventas netas de caja ($)").fill("12.500");
+  await expect(page.getByText(/Caja menos productos/)).toContainText("500,00");
+  await expect(page.getByText(/Variación del ticket/)).toContainText("92 %");
   expect(reports).toHaveLength(0);
   await page.getByRole("button", { name: "Vincular con Kybo" }).click();
   const match = page.getByRole("combobox", {
@@ -251,6 +258,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(page.getByText(/Hay costo para 3 de 3/)).toBeVisible();
   await page.getByLabel("Desde", { exact: true }).fill("2026-05-02");
   await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
+  await expect(page.getByLabel("Tickets de caja del período")).toHaveValue("");
   await page.getByRole("button", { name: "Guardar informe" }).click();
   await expect(page.getByText(/Informe guardado para/)).toBeVisible();
   expect(reports).toMatchObject([
