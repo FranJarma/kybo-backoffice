@@ -236,6 +236,15 @@ test("admin simulates BOB, local costs and selling price before a single version
     buffer: Buffer.from(excel),
   });
   await expect(page.getByText(/Hay costo para 2 de 3/)).toBeVisible();
+  await page.getByText(/Consumo de insumos ·/).click();
+  const milk = page.getByRole("button", { name: /^Leche/ });
+  await expect(milk).toContainText("0,4 L");
+  await milk.click();
+  await page.getByLabel("Stock inicial (L)").fill("0");
+  await page.getByLabel("Compras (L)").fill("2");
+  await expect(milk).toContainText("Pendiente");
+  await page.getByLabel("Stock final (L)").fill("1,3");
+  await expect(milk).toContainText("0,3 L");
   const equilibrium = page.getByRole("region", { name: "Punto de equilibrio" });
   await equilibrium.getByLabel("Ticket objetivo ($)").fill("12000");
   await equilibrium.getByLabel("Tickets previstos al mes").fill("1000");
@@ -256,9 +265,13 @@ test("admin simulates BOB, local costs and selling price before a single version
   await match.press("ArrowDown");
   await match.press("Enter");
   await expect(page.getByText(/Hay costo para 3 de 3/)).toBeVisible();
+  await expect(milk).toContainText("0,6 L");
+  await expect(milk).toContainText("0,1 L");
   await page.getByLabel("Desde", { exact: true }).fill("2026-05-02");
   await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
   await expect(page.getByLabel("Tickets de caja del período")).toHaveValue("");
+  await expect(page.getByLabel("Compras (L)")).toHaveValue("");
+  await expect(milk).toContainText("0,2 L");
   await page.getByRole("button", { name: "Guardar informe" }).click();
   await expect(page.getByText(/Informe guardado para/)).toBeVisible();
   expect(reports).toMatchObject([

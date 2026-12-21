@@ -23,6 +23,8 @@ import type {
 import { CostField, Stat } from "./costing-fields";
 import { breakEven, compareReceipts } from "@/modules/fudo/break-even";
 import { readAmount } from "@/modules/pricing/shipments";
+import { ingredientUsage } from "@/modules/fudo/consumption";
+import { FudoConsumption, type StockDraft } from "./fudo-consumption";
 
 const date = (iso: string) => iso.split("-").reverse().join("/");
 const pesos = (n: number) => cents(BigInt(n));
@@ -41,6 +43,9 @@ type Props = {
   fee: string | null;
   active: boolean;
   controls: React.ReactNode;
+  scenarios: React.ReactNode;
+  overrides: Map<string, string | null>;
+  bucketLiters: string | null;
   blocked: boolean;
   snapshot: CostSnapshot;
   results: ReturnType<typeof analyzeRecipe>[];
@@ -162,6 +167,9 @@ export function FudoReports({
   fee,
   active,
   controls,
+  scenarios,
+  overrides,
+  bucketLiters,
   blocked,
   snapshot,
   results,
@@ -180,6 +188,7 @@ export function FudoReports({
   const [editing, setEditing] = useState(""),
     [unlinked, setUnlinked] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [stock, setStock] = useState<StockDraft>({});
   const [ticket, setTicket] = useState("");
   const [monthlyTickets, setMonthlyTickets] = useState("");
   const [openDays, setOpenDays] = useState("");
@@ -211,10 +220,27 @@ export function FudoReports({
     [snapshot.products],
   );
   const products = draft?.report.kind === "products";
-  const matched = matchProducts(
-    active && products ? (totals?.groups ?? []) : [],
-    options,
-    links,
+  const matched = useMemo(
+    () =>
+      matchProducts(
+        active && products ? (totals?.groups ?? []) : [],
+        options,
+        links,
+      ),
+    [active, products, totals, options, links],
+  );
+  const usage = useMemo(
+    () =>
+      !blocked && matched.length
+        ? ingredientUsage(
+            matched,
+            results,
+            snapshot.items,
+            overrides,
+            bucketLiters,
+          )
+        : null,
+    [matched, results, snapshot.items, overrides, bucketLiters, blocked],
   );
   const analyzed = new Map(results.map((r) => [r.product.id, r]));
   const impact = salesImpact(
@@ -244,6 +270,7 @@ export function FudoReports({
       : null;
   function show(data: Draft) {
     setDraft(data);
+    setStock({});
     setLinks(data.links);
     setFrom("");
     setTo("");
@@ -434,7 +461,10 @@ export function FudoReports({
                   type="date"
                   className="h-11"
                   value={from}
-                  onChange={(e) => setFrom(e.target.value)}
+                  onChange={(e) => {
+                    setFrom(e.target.value);
+                    setStock({});
+                  }}
                 />
               </label>
               <label className="grid gap-1 text-sm">
@@ -443,7 +473,10 @@ export function FudoReports({
                   type="date"
                   className="h-11"
                   value={to}
-                  onChange={(e) => setTo(e.target.value)}
+                  onChange={(e) => {
+                    setTo(e.target.value);
+                    setStock({});
+                  }}
                 />
               </label>
               {(from || to) && (
@@ -452,6 +485,7 @@ export function FudoReports({
                   onClick={() => {
                     setFrom("");
                     setTo("");
+                    setStock({});
                   }}
                 >
                   Todo el período
@@ -525,6 +559,16 @@ export function FudoReports({
                       </summary>
                       <div className="mt-2">{controls}</div>
                     </details>
+                    {scenarios}
+                    <div hidden={!usage}>
+                      <FudoConsumption
+                        usage={usage ?? { rows: [], covered: 0, skipped: [] }}
+                        units={totals.units}
+                        draft={stock}
+                        onChange={setStock}
+                        bucketLiters={bucketLiters}
+                      />
+                    </div>
                     {blocked && (
                       <p role="alert">
                         Revisá los errores del costeo antes de comparar precios.

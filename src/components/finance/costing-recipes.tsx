@@ -19,6 +19,8 @@ import {
 import type { SaleChannel } from "@/modules/sales/types";
 import { FudoReports } from "./fudo-reports";
 import { CostComparison } from "./costing-comparison";
+import { CostPortions } from "./costing-portions";
+import { emptyPortions, simulatePortions } from "@/modules/pricing/portions";
 import { CostField, Stat } from "./costing-fields";
 
 const channels = {
@@ -80,6 +82,12 @@ export function CostRecipes({
     [search, setSearch] = useState("");
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [portions, setPortions] = useState(emptyPortions);
+  const simulation = useMemo(
+    () => simulatePortions(snapshot, quote.overrides, portions),
+    [snapshot, quote.overrides, portions],
+  );
+  const blocked = quote.errors.length > 0 || !!simulation.error;
   const saved = snapshot.overhead;
   const [perListing, setPerListing] = useState(false);
   const [budget, setBudget] = useState(local(saved.budgetTotal)),
@@ -92,6 +100,7 @@ export function CostRecipes({
   const data = useMemo(
     () => ({
       ...snapshot,
+      products: simulation.products,
       perListing,
       overhead: {
         month: saved.month,
@@ -102,7 +111,15 @@ export function CostRecipes({
         iibbRate: percentInput(iibb),
       },
     }),
-    [budget, expected, iibb, saved.month, snapshot, perListing],
+    [
+      budget,
+      expected,
+      iibb,
+      saved.month,
+      snapshot,
+      perListing,
+      simulation.products,
+    ],
   );
   const results = useMemo(
     () =>
@@ -122,14 +139,23 @@ export function CostRecipes({
             p,
             channel,
             fee,
-            quote.overrides,
+            simulation.overrides,
             settings.target,
             choices,
             selections,
             quote.unpriced,
           );
         }),
-    [data, channel, fee, quote, settings.target, choices, counts],
+    [
+      data,
+      channel,
+      fee,
+      quote,
+      simulation.overrides,
+      settings.target,
+      choices,
+      counts,
+    ],
   );
   const rows = results.filter(
     (r) =>
@@ -271,15 +297,29 @@ export function CostRecipes({
       </details>
     </section>
   );
+  const scenarios = (
+    <CostPortions
+      items={snapshot.items}
+      results={results}
+      counts={counts}
+      setCounts={setCounts}
+      values={portions}
+      onChange={setPortions}
+      error={simulation.error}
+    />
+  );
   return (
     <div className="space-y-4">
       <FudoReports
         active={fudo}
         controls={controls}
-        blocked={quote.errors.length > 0}
+        scenarios={scenarios}
+        overrides={simulation.overrides}
+        bucketLiters={simulation.liters}
+        blocked={blocked}
         snapshot={data}
         fee={fee}
-        results={quote.errors.length ? [] : results}
+        results={blocked ? [] : results}
         scenario={
           channels[channel] +
           (channel === "counter"
@@ -291,17 +331,13 @@ export function CostRecipes({
         open={openRecipe}
       />
       {!fudo && controls}
-      {fudo ? null : quote.errors.length ? (
+      {!fudo && scenarios}
+      {fudo ? null : blocked ? (
         <p className="text-sm text-muted">
           Corregí los datos indicados para volver a calcular los precios.
         </p>
       ) : compare ? (
-        <CostComparison
-          results={results}
-          counts={counts}
-          setCounts={setCounts}
-          open={openRecipe}
-        />
+        <CostComparison results={results} open={openRecipe} />
       ) : (
         <>
           {incomplete.length > 0 && (

@@ -1,16 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { money, quantity } from "@/lib/number-format";
 import { nameOrderKey } from "@/lib/name-order";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
-  applyChoice,
-  choiceValue,
   compareResults,
-  sharedChoices,
   type RecipeResult,
   type SortColumn,
 } from "@/modules/pricing/comparison";
@@ -48,23 +45,16 @@ function matches(row: RecipeResult, filter: string) {
 
 export function CostComparison({
   results,
-  counts,
-  setCounts,
   open,
 }: {
   results: RecipeResult[];
-  counts: Record<string, number>;
-  setCounts: (counts: Record<string, number>) => void;
   open: (id: string) => void;
 }) {
   const [sort, setSort] = useState<SortColumn>("name");
   const [ascending, setAscending] = useState(true);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const groups = useMemo(
-    () => sharedChoices(results.map((r) => r.product)),
-    [results],
-  );
+
   const term = nameOrderKey(search.trim());
   const rows = results
     .filter(
@@ -111,54 +101,7 @@ export function CostComparison({
           </Select>
         </div>
       </div>
-      {!!groups.length && (
-        <details className="rounded-[9px] bg-surface px-3 py-2.5">
-          <summary className="cursor-pointer text-sm font-semibold">
-            Simular opciones en varias recetas
-            {groups.some((g) => choiceValue(g.bindings, counts) !== "") &&
-              " · Simulación activa"}
-          </summary>
-          <p className="mt-2 text-xs text-muted">
-            Aplica a los productos individuales que comparten la opción. Los
-            combos conservan sus variantes. Podés revisar cada receta desde el
-            nombre del producto.
-          </p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {groups.map((g) => {
-              const current = choiceValue(g.bindings, counts);
-              const mixed =
-                current !== "" && !g.options.some((o) => o.key === current);
-              return (
-                <label
-                  className="grid min-w-0 content-end gap-1 text-sm font-medium"
-                  key={g.id}
-                >
-                  {g.name} ({g.bindings.length})
-                  <Select
-                    className="form-control w-full min-w-0"
-                    value={mixed ? "mixed" : current}
-                    onChange={(e) =>
-                      setCounts(applyChoice(g.bindings, e.target.value, counts))
-                    }
-                  >
-                    <option value="">Según cada receta</option>
-                    {mixed && (
-                      <option disabled value="mixed">
-                        Opciones individuales
-                      </option>
-                    )}
-                    {g.options.map((o) => (
-                      <option key={o.key} value={o.key}>
-                        {o.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              );
-            })}
-          </div>
-        </details>
-      )}
+
       <p className="text-sm leading-relaxed text-muted">
         El aporte es lo que queda de la venta sin IVA después del costo y la
         comisión. Para calcular la ganancia se descuentan también IIBB y gastos

@@ -43,23 +43,25 @@ export async function requireCostingAdmin(db: AppDb | Tx, actor: Actor) {
     );
   return ctx;
 }
+function ingredientPack(
+  code: string | null | undefined,
+  unit: string,
+): Ingredient["pack"] {
+  if (code === cupCode) return "cup";
+  if (code === lidCode) return "lid";
+  if (code === "SORBETE-DESCARTABLE") return "straw";
+  if (code === "PERLAS-DE-TAPIOCA-CRUDAS") return "raw";
+  if (code === "PERLAS-DE-TAPIOCA-COCIDAS") return "cooked";
+  if (code?.startsWith("PERLAS-EXPLOSIVAS-") && unit === "g") return "pearls";
+  if (code?.startsWith("HELADO-") && unit === "ml") return "iceCream";
+  if (code?.startsWith("FRUTAS-CONGELADAS-SMOOTHIE-") && unit === "g")
+    return "frozenFruit";
+}
+
 async function readInputs(tx: Tx, branchId: string): Promise<Ingredient[]> {
   return (await costingInputs(tx, branchId)).map(({ code, ...item }) => ({
     ...item,
-    pack:
-      code === cupCode
-        ? "cup"
-        : code === lidCode
-          ? "lid"
-          : code?.startsWith("PERLAS-EXPLOSIVAS-")
-            ? "pearls"
-            : code === "PERLAS-DE-TAPIOCA-CRUDAS"
-              ? "raw"
-              : code === "PERLAS-DE-TAPIOCA-COCIDAS"
-                ? "cooked"
-                : code === "SORBETE-DESCARTABLE"
-                  ? "straw"
-                  : undefined,
+    pack: ingredientPack(code, item.unit),
   }));
 }
 const empty: CostSettings = {

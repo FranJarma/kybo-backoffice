@@ -286,5 +286,6 @@ export function analyzeRecipe(
     fee,
     percentInput(target),
   );
-  return { product, recipe, labels, issues, advice };
+  // Stock counts the cup and lid separately even when the price is a kit.
+  return { product, recipe, parts, labels, issues, advice };
 }
