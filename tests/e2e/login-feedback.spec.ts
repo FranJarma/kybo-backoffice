@@ -22,15 +22,15 @@ test("keeps progress and prevents another submission until authenticated navigat
   );
   try {
     await page.goto("/login");
-    await page.getByLabel("Usuario", { exact: true }).fill(username!);
-    await page.getByLabel("Contraseña", { exact: true }).fill(password!);
+    await page.getByRole("textbox", { name: "Usuario" }).fill(username!);
+    await page.locator('input[autocomplete="current-password"]').fill(password!);
     await page.getByRole("button", { name: "Ingresar", exact: true }).click();
     await entry;
     await expect(
       page.getByRole("button", { name: "Abriendo Kybo…", exact: true }),
     ).toBeDisabled();
     await expect(page.getByRole("status")).toContainText("Acceso confirmado");
-    await expect(page.getByLabel("Usuario", { exact: true })).toBeDisabled();
+    await expect(page.getByRole("textbox", { name: "Usuario" })).toBeDisabled();
     await expect(page.locator("form")).toHaveAttribute("aria-busy", "true");
   } finally {
     release();

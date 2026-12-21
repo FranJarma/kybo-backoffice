@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { countSections } from "@/modules/daily-inventory/sections";
+import { previewInitialStock } from "@/modules/daily-inventory/initial-stock";
 import { CountFields } from "@/components/daily-inventory/count-fields";
 import { readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
@@ -21,6 +22,7 @@ import {
   defaultCountMethod,
   countPresentations,
   locationPresentations,
+  countLocations,
 } from "../src/modules/daily-inventory/quantities";
 import { recommendedThresholds } from "../src/modules/daily-inventory/thresholds";
 import { compareCount } from "../src/modules/daily-inventory/comparison";
@@ -72,6 +74,9 @@ beforeAll(async () => {
   );
   await fixture.client.exec(
     await readFile("drizzle/0046_initial_inventory_and_push.sql", "utf8"),
+  );
+  await fixture.client.exec(
+    await readFile("drizzle/0049_daily_inventory_station.sql", "utf8"),
   );
   const branchId = fixture.mapping.initialBranch.id;
   manager = {
@@ -659,6 +664,104 @@ it("counts standard weighed ingredients in kg without changing historical gram i
       { ...emptyDraft(), looseKg: "0,035" },
     ),
   ).toThrow();
+});
+
+it("counts only the requested locations without treating a missing depot as zero", () => {
+  const places = [
+    { id: "d", name: "Depósito" },
+    { id: "s", name: "Estación de Trabajo" },
+  ];
+  expect(countLocations({ stationOnly: true }, places)).toEqual([places[1]]);
+  expect(countLocations({ stationOnly: false }, places)).toEqual(places);
+});
+
+it("offers sizes without a supplier brand and adds mixed sizes to the weighed amount", () => {
+  const item = {
+    ...defaultCountMethod,
+    itemId: "ice",
+    name: "Helado americana",
+    frequency: "daily" as const,
+    method: "weight_volume" as const,
+    baseUnit: "ml",
+    gramsPerLiter: "520.000000",
+    tareGrams: "0.000000",
+    presentations: [
+      {
+        id: "a",
+        name: "Tacho de 10 litros marca Mundial",
+        baseQuantity: "10000.000000",
+      },
+      {
+        id: "b",
+        name: "Tacho de 5 litros Otra marca",
+        baseQuantity: "5000.000000",
+      },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    createElement(CountFields, {
+      item,
+      draft: emptyDraft(),
+      locationName: "Depósito",
+      disabled: false,
+      showExpected: false,
+      onChange: () => {},
+    }),
+  );
+  expect(html).not.toContain("Mundial");
+  expect(html).toContain("Tacho de 10 L");
+  expect(html).toContain("Tacho de 5 L");
+  expect(html).toContain("Presentación de Helado americana");
+  expect(
+    measuredQuantity(item, {
+      ...emptyDraft(),
+      packs: { a: "1", b: "2" },
+      openContainers: "1",
+      grossKg: "2,6",
+    }),
+  ).toBe("25000.000000");
+});
+
+it("combines egg trays with individual eggs in both locations", () => {
+  const method = {
+    ...defaultCountMethod,
+    extraPackQuantity: "30.000000",
+    presentationMode: "both" as const,
+  };
+  for (const location of ["Depósito", "Estación de Trabajo"]) {
+    const presentations = locationPresentations(
+      countPresentations([], method),
+      method,
+      location,
+    );
+    const item = {
+      ...method,
+      itemId: "e",
+      frequency: "weekly" as const,
+      name: "Huevo",
+      baseUnit: "unit",
+      presentations,
+    };
+    expect(
+      measuredQuantity(
+        item,
+        { ...emptyDraft(), packs: { extra: "2" }, loose: "7" },
+        location,
+      ),
+    ).toBe("67.000000");
+    const html = renderToStaticMarkup(
+      createElement(CountFields, {
+        item,
+        draft: emptyDraft(),
+        locationName: location,
+        disabled: false,
+        showExpected: false,
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain("Maple de 30");
+    expect(html).toContain("Huevos sueltos");
+  }
 });
 
 it("counts 5.2 kg per 10 L of ice cream on a tared scale and only asks for gross weight with a nonzero tare", () => {
@@ -1755,3 +1858,94 @@ it("estimates one 500 ml lid per sold cup until a sale records its own lids, wit
   await book(lid.id, "sale_consume", "-3");
   expect((await readLids())?.expectedQuantity).toBe("107.000000");
 });
+
+it("enforces station-only counts at submission, initial approval and closing", async () => {
+  const testDb = await createDataModelTestContext();
+  const { db, client, mapping, itemId } = testDb;
+  try {
+    const journal = JSON.parse(
+      await readFile("drizzle/meta/_journal.json", "utf8"),
+    );
+    for (const row of journal.entries.slice(38, 50))
+      await client.exec(await readFile("drizzle/" + row.tag + ".sql", "utf8"));
+    const branchId = mapping.initialBranch.id;
+    const owner = {
+      ...admin,
+      id: randomUUID(),
+      branchId,
+      role: "admin" as const,
+      accountKind: "personal" as const,
+      timeZone: "UTC",
+    };
+    const station = randomUUID();
+    await db
+      .insert(schema.user)
+      .values({ id: owner.id, name: "Admin", email: "admin@example.invalid" });
+    await db
+      .insert(schema.operationalUsers)
+      .values({ userId: owner.id, role: "admin" });
+    await db
+      .insert(schema.locations)
+      .values({
+        branchId,
+        id: station,
+        name: "Estación de Trabajo",
+        code: "WORK",
+      });
+    const date = "2026-12-18",
+      now = new Date(date + "T13:00:00Z");
+    const policy = {
+      itemId,
+      stationOnly: true,
+      frequency: "daily",
+      tolerance: "0",
+    };
+    await expect(
+      updateCountPolicies(db, { ...owner, role: "manager" }, [policy], now),
+    ).rejects.toMatchObject({ status: 403 });
+    const catalog = await updateCountPolicies(db, owner, [policy], now);
+    expect(catalog.items[0].stationOnly).toBe(true);
+    const measurement = { ...emptyDraft(), loose: "5" };
+    const send = (locationId: string) =>
+      submitDailyCount(
+        db,
+        owner,
+        {
+          requestId: randomUUID(),
+          date,
+          actorId: owner.id,
+          quantities: [
+            { itemId, quantity: "5", locations: [{ locationId, measurement }] },
+          ],
+        },
+        now,
+      );
+    await expect(send(mapping.initialLocation.id)).rejects.toMatchObject({
+      code: "COUNT_SCOPE_CHANGED",
+    });
+    const saved = await send(station);
+    expect(saved?.result?.notCountedCount ?? 0).toBe(0);
+    expect(saved?.entries[0]?.locationCounts).toMatchObject([
+      { locationId: station, quantity: "5.000000" },
+    ]);
+    const review = await previewInitialStock(db, owner, saved!.summary.id);
+    expect(review.rows).toMatchObject([
+      { itemId, locationId: station, counted: "5.000000" },
+    ]);
+    const closing = await updateCountPolicies(
+      db,
+      owner,
+      [{ ...policy, stationOnly: false }],
+      now,
+    );
+    expect(closing.items[0].stationOnly).toBe(true);
+    expect(closing.items[0].expectedByLocation).toEqual({
+      [station]: "5.000000",
+    });
+    expect(
+      (await getCountCatalog(db, owner, "2026-12-19")).items[0].stationOnly,
+    ).toBe(false);
+  } finally {
+    await testDb.close();
+  }
+}, 60000);

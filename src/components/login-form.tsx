@@ -23,6 +23,32 @@ import { OperationAlert } from "@/components/ui/operation-alert";
 import { safeLoginReturn } from "@/lib/login-return";
 import { passwordChangeLocation } from "@/modules/password-policy/validation";
 const subscribe = () => () => {};
+
+export function loginErrorMessage(
+  status: number,
+  result: { code?: string; error?: string } | null,
+) {
+  if (status === 429) return "Demasiados intentos. Probá de nuevo más tarde.";
+  if (status >= 500)
+    return "El servicio de ingreso no está disponible. Probá de nuevo en unos minutos.";
+  if (result?.code === "INVITATION_INVALID")
+    return "La invitación no está vigente o la cuenta no está habilitada. Pedí una nueva invitación a Administración.";
+  if (
+    (result?.code === "TEMPORARY_PASSWORD_EXPIRED" ||
+      result?.code === "PASSWORD_POLICY_STALE") &&
+    typeof result.error === "string"
+  )
+    return result.error;
+  if (
+    status === 403 &&
+    ["FORBIDDEN", "INVALID_ORIGIN"].includes(result?.code ?? "")
+  )
+    return "Este enlace no permite iniciar sesión. Abrí Kybo desde el enlace oficial del local.";
+  if (!result || status < 400)
+    return "No recibimos una respuesta válida de Kybo. Actualizá la página y volvé a intentar.";
+  return "Revisá el usuario y la contraseña.";
+}
+
 export function LoginForm({
   returnTo = "/",
   invitationToken,
@@ -61,19 +87,10 @@ export function LoginForm({
           password,
         }),
       });
-      const result = await response.json();
-      if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.user?.id) {
         setPhase("idle");
-        setError(
-          response.status === 429
-            ? "Demasiados intentos. Probá de nuevo más tarde."
-            : result.code === "TEMPORARY_PASSWORD_EXPIRED" ||
-                result.code === "PASSWORD_POLICY_STALE"
-              ? result.error
-              : result.code === "INVITATION_INVALID"
-                ? "La invitación no está vigente o la cuenta no está habilitada. Pedí una nueva invitación a Administración."
-                : "No pudimos iniciar sesión. Revisá el usuario y la contraseña.",
-        );
+        setError(loginErrorMessage(response.status, result));
         return;
       }
       setPassword("");

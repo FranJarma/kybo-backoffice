@@ -24,6 +24,7 @@ import { recentHistoryRange } from "./history-filters";
 import { movementTotals, requireCountAccess } from "./service";
 import { kitRecipes, splitKits } from "./packaging";
 import { postInitialStock } from "./opening-ledger";
+import { countLocations } from "./quantities";
 import type { InitialRow, InitialReview } from "./types";
 
 function conflict(message: string): never {
@@ -68,6 +69,7 @@ async function buildReview(
       name: items.name,
       baseUnit: items.baseUnit,
       frequency: policies.frequency,
+      stationOnly: policies.stationOnly,
     })
     .from(items)
     .leftJoin(
@@ -94,7 +96,10 @@ async function buildReview(
       tx,
       { actorId: actor.id, branchId, role: "admin", timeZone: actor.timeZone! },
       tracked.flatMap((x) =>
-        places.map((p) => ({ itemId: x.id, locationId: p.id })),
+        countLocations(x, places).map((p) => ({
+          itemId: x.id,
+          locationId: p.id,
+        })),
       ),
     );
     if (locked.size !== tracked.length)
@@ -131,6 +136,7 @@ async function buildReview(
   const totals = await movementTotals(tx, branchId);
   const rows: InitialRow[] = [];
   for (const item of tracked) {
+    const required = countLocations(item, places);
     const source = byItem.get(item.id);
     if (
       !source ||
@@ -138,7 +144,8 @@ async function buildReview(
         (item.frequency !== "weekly" || source.entry.frequency !== "weekly")) ||
       source.entry.baseUnit !== item.baseUnit ||
       source.entry.quantity === null ||
-      source.entry.locationCounts?.length !== places.length
+      !required.length ||
+      source.entry.locationCounts?.length !== required.length
     )
       conflict(
         "Falta un conteo completo de " +
@@ -146,7 +153,7 @@ async function buildReview(
           ". Completalo en la próxima apertura antes de aprobar.",
       );
     let total = 0n;
-    for (const place of places) {
+    for (const place of required) {
       const measurement = source.entry.locationCounts.find(
         (l) => l.locationId === place.id,
       );

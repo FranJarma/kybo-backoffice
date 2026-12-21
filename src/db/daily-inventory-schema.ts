@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   date,
   jsonb,
@@ -118,6 +119,7 @@ export const dailyInventoryPolicies = pgTable(
       .notNull()
       .references(() => items.id),
     frequency: text("frequency").notNull().default("daily"),
+    stationOnly: boolean("station_only").notNull().default(false),
     method: text("method", {
       enum: ["standard", "deli", "weight_volume", "volume_fraction"],
     })

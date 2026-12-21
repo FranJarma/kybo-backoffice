@@ -13,6 +13,41 @@ createRoot(document.getElementById("root")!).render(
         ],
         items: [
           {
+            itemId: "prepared",
+            name: "Preparado de te chai",
+            baseUnit: "ml",
+            frequency: "daily",
+            stationOnly: true,
+            presentations: [],
+            method: "standard",
+            gramsPerLiter: null,
+            tareGrams: null,
+            extraPackQuantity: null,
+          },
+          {
+            itemId: "eggs",
+            name: "Huevo",
+            baseUnit: "unit",
+            frequency: "weekly",
+            presentations: [
+              {
+                id: "six",
+                name: "Caja de 6 marca A",
+                baseQuantity: "6.000000",
+              },
+              {
+                id: "extra",
+                name: "Envase cerrado",
+                baseQuantity: "30.000000",
+              },
+            ],
+            method: "standard",
+            presentationMode: "both",
+            gramsPerLiter: null,
+            tareGrams: null,
+            extraPackQuantity: "30.000000",
+          },
+          {
             itemId: "cups",
             name: "Vasos",
             baseUnit: "unit",
