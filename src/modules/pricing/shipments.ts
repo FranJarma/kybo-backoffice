@@ -16,7 +16,15 @@ export type Ingredient = {
   unit: string;
   cost: string | null;
   source: string;
-  pack?: "cup" | "lid" | "pearls" | "raw" | "cooked" | "straw";
+  pack?:
+    | "cup"
+    | "lid"
+    | "pearls"
+    | "raw"
+    | "cooked"
+    | "straw"
+    | "iceCream"
+    | "frozenFruit";
   preparation?: { yieldQuantity: string; parts: Part[] };
 };
 export type QuoteLine = {

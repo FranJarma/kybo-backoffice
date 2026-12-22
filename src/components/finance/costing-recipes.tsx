@@ -18,6 +18,9 @@ import {
 } from "@/modules/pricing/shipments";
 import type { SaleChannel } from "@/modules/sales/types";
 import { FudoReports } from "./fudo-reports";
+import { CostComparison } from "./costing-comparison";
+import { CostPortions } from "./costing-portions";
+import { emptyPortions, simulatePortions } from "@/modules/pricing/portions";
 import { CostField, Stat } from "./costing-fields";
 
 const channels = {
@@ -51,6 +54,7 @@ const field = "form-control min-w-0 w-full";
 const panel = "rounded-[13px] border border-line bg-white p-4";
 type Props = {
   fudo: boolean;
+  compare: boolean;
   snapshot: CostSnapshot;
   settings: CostSettings;
   change: (patch: Partial<CostSettings>) => void;
@@ -65,6 +69,7 @@ export function CostRecipes({
   change,
   quote,
   fudo,
+  compare,
 }: Props) {
   const { query, updateQuery } = useUrlQuery();
   const [channel, setChannel] = useState<SaleChannel>("counter");
@@ -77,7 +82,14 @@ export function CostRecipes({
     [search, setSearch] = useState("");
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [portions, setPortions] = useState(emptyPortions);
+  const simulation = useMemo(
+    () => simulatePortions(snapshot, quote.overrides, portions),
+    [snapshot, quote.overrides, portions],
+  );
+  const blocked = quote.errors.length > 0 || !!simulation.error;
   const saved = snapshot.overhead;
+  const [perListing, setPerListing] = useState(false);
   const [budget, setBudget] = useState(local(saved.budgetTotal)),
     [expected, setExpected] = useState(saved.expectedUnits?.toString() ?? ""),
     [iibb, setIibb] = useState(local(saved.iibbRate));
@@ -88,6 +100,8 @@ export function CostRecipes({
   const data = useMemo(
     () => ({
       ...snapshot,
+      products: simulation.products,
+      perListing,
       overhead: {
         month: saved.month,
         budgetTotal: readAmount(budget),
@@ -97,7 +111,15 @@ export function CostRecipes({
         iibbRate: percentInput(iibb),
       },
     }),
-    [budget, expected, iibb, saved.month, snapshot],
+    [
+      budget,
+      expected,
+      iibb,
+      saved.month,
+      snapshot,
+      perListing,
+      simulation.products,
+    ],
   );
   const results = useMemo(
     () =>
@@ -117,14 +139,23 @@ export function CostRecipes({
             p,
             channel,
             fee,
-            quote.overrides,
+            simulation.overrides,
             settings.target,
             choices,
             selections,
             quote.unpriced,
           );
         }),
-    [data, channel, fee, quote, settings.target, choices, counts],
+    [
+      data,
+      channel,
+      fee,
+      quote,
+      simulation.overrides,
+      settings.target,
+      choices,
+      counts,
+    ],
   );
   const rows = results.filter(
     (r) =>
@@ -138,6 +169,12 @@ export function CostRecipes({
   const product = selected?.product,
     a = selected?.advice;
   const references = selected?.recipe.references ?? [];
+  function openRecipe(id: string) {
+    setFilter("all");
+    setSearch("");
+    updateQuery({ view: null, product: id }, "replace");
+    window.scrollTo({ top: 0 });
+  }
   const incomplete = results.filter((r) => r.advice.cost === null);
   const unknown =
     data.overhead.budgetTotal === null ||
@@ -146,7 +183,8 @@ export function CostRecipes({
   const draft =
     budget !== local(saved.budgetTotal) ||
     expected !== (saved.expectedUnits?.toString() ?? "") ||
-    iibb !== local(saved.iibbRate);
+    iibb !== local(saved.iibbRate) ||
+    perListing;
   const controls = (
     <section className={panel + " space-y-3"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -235,6 +273,14 @@ export function CostRecipes({
           />
           <CostField label="IIBB (%)" value={iibb} onChange={setIibb} />
         </div>
+        <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={perListing}
+            onChange={(e) => setPerListing(e.target.checked)}
+          />
+          Contar cada combo como un producto de Fudo al repartir los gastos
+        </label>
         <p className="mt-2 text-sm text-muted">
           Estos tres campos sirven para probar escenarios. Para conservarlos,
           completá{" "}
@@ -251,14 +297,29 @@ export function CostRecipes({
       </details>
     </section>
   );
+  const scenarios = (
+    <CostPortions
+      items={snapshot.items}
+      results={results}
+      counts={counts}
+      setCounts={setCounts}
+      values={portions}
+      onChange={setPortions}
+      error={simulation.error}
+    />
+  );
   return (
     <div className="space-y-4">
       <FudoReports
         active={fudo}
         controls={controls}
-        blocked={quote.errors.length > 0}
-        snapshot={snapshot}
-        results={quote.errors.length ? [] : results}
+        scenarios={scenarios}
+        overrides={simulation.overrides}
+        bucketLiters={simulation.liters}
+        blocked={blocked}
+        snapshot={data}
+        fee={fee}
+        results={blocked ? [] : results}
         scenario={
           channels[channel] +
           (channel === "counter"
@@ -267,18 +328,16 @@ export function CostRecipes({
                 "Sin medio de pago")
             : "")
         }
-        open={(id) => {
-          setFilter("all");
-          setSearch("");
-          updateQuery({ view: null, product: id }, "replace");
-          window.scrollTo({ top: 0 });
-        }}
+        open={openRecipe}
       />
       {!fudo && controls}
-      {fudo ? null : quote.errors.length ? (
+      {!fudo && scenarios}
+      {fudo ? null : blocked ? (
         <p className="text-sm text-muted">
           Corregí los datos indicados para volver a calcular los precios.
         </p>
+      ) : compare ? (
+        <CostComparison results={results} open={openRecipe} />
       ) : (
         <>
           {incomplete.length > 0 && (

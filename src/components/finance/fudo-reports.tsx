@@ -20,7 +20,11 @@ import type {
   analyzeRecipe,
   CostSnapshot,
 } from "@/modules/pricing/recipe-analysis";
-import { Stat } from "./costing-fields";
+import { CostField, Stat } from "./costing-fields";
+import { breakEven, compareReceipts } from "@/modules/fudo/break-even";
+import { readAmount } from "@/modules/pricing/shipments";
+import { ingredientUsage } from "@/modules/fudo/consumption";
+import { FudoConsumption, type StockDraft } from "./fudo-consumption";
 
 const date = (iso: string) => iso.split("-").reverse().join("/");
 const pesos = (n: number) => cents(BigInt(n));
@@ -36,8 +40,12 @@ const caption = (h: ReportHeader) =>
   " · " +
   money(pesos(h.amount));
 type Props = {
+  fee: string | null;
   active: boolean;
   controls: React.ReactNode;
+  scenarios: React.ReactNode;
+  overrides: Map<string, string | null>;
+  bucketLiters: string | null;
   blocked: boolean;
   snapshot: CostSnapshot;
   results: ReturnType<typeof analyzeRecipe>[];
@@ -45,6 +53,92 @@ type Props = {
   scenario: string;
 };
 type Draft = { report: Report; links: Mapping; header?: ReportHeader };
+const parseCount = (value: string) =>
+  /^(?:[1-9]\d{0,8}|[1-9]\d{0,2}(?:\.\d{3}){1,2})$/.test(value.trim())
+    ? Number(value.trim().replaceAll(".", ""))
+    : null;
+
+function PeriodSales({
+  totals,
+  target,
+}: {
+  totals: ReturnType<typeof summarizeReport>;
+  target: string | null;
+}) {
+  const [count, setCount] = useState("");
+  const [amount, setAmount] = useState("");
+  const tickets = parseCount(count);
+  const sales = readAmount(amount, 2, true);
+  const actual =
+    tickets && sales ? compareReceipts(totals, tickets, sales, target) : null;
+  return (
+    <details className="rounded-[9px] border border-line p-3 text-sm">
+      <summary className="cursor-pointer font-semibold text-blue">
+        Comparar con el ticket real de caja
+      </summary>
+      <p className="my-2 text-xs text-muted">
+        Ingresá los totales del {date(totals.from)} al {date(totals.to)}, con el
+        mismo corte. Estos datos se borran al cambiar de período y no se guardan
+        con el informe.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <CostField
+          label="Tickets de caja del período"
+          value={count}
+          onChange={setCount}
+          integer
+        />
+        <CostField
+          label="Ventas netas de caja ($)"
+          value={amount}
+          onChange={setAmount}
+        />
+      </div>
+      {(count && !tickets) || (amount && !sales) ? (
+        <p role="alert" className="mt-2 text-red-700">
+          Usá una cantidad entera de tickets y un importe positivo con hasta dos
+          decimales.
+        </p>
+      ) : (
+        actual && (
+          <div className="mt-3 space-y-2">
+            <dl className="grid gap-2 sm:grid-cols-3">
+              <Stat label="Ticket real" value={actual.average} highlight />
+              <div className="rounded-[9px] bg-slate-50 p-3">
+                <dt className="text-xs text-muted">Productos por ticket</dt>
+                <dd className="mt-1 text-lg font-bold">
+                  {quantity(actual.perTicket)}
+                </dd>
+              </div>
+              <div className="rounded-[9px] bg-slate-50 p-3">
+                <dt className="text-xs text-muted">
+                  Tickets por día con ventas
+                </dt>
+                <dd className="mt-1 text-lg font-bold">
+                  {quantity(actual.perDay)}
+                </dd>
+              </div>
+            </dl>
+            {actual.discrepancy !== "0.00" && (
+              <p className="rounded-md bg-amber-50 p-2 text-amber-950">
+                Caja menos productos da {money(actual.discrepancy)}. Revisá
+                cortes y descuentos. El aporte sigue calculado sobre el informe
+                de productos.
+              </p>
+            )}
+            {actual.targetChange !== null && (
+              <p>
+                Variación del ticket real al objetivo de {money(target)} ·{" "}
+                <strong>{quantity(actual.targetChange)} %</strong>
+              </p>
+            )}
+          </div>
+        )
+      )}
+    </details>
+  );
+}
+
 async function request<T>(
   branchId: string,
   id?: string,
@@ -70,8 +164,12 @@ async function request<T>(
   return result;
 }
 export function FudoReports({
+  fee,
   active,
   controls,
+  scenarios,
+  overrides,
+  bucketLiters,
   blocked,
   snapshot,
   results,
@@ -90,6 +188,13 @@ export function FudoReports({
   const [editing, setEditing] = useState(""),
     [unlinked, setUnlinked] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [stock, setStock] = useState<StockDraft>({});
+  const [ticket, setTicket] = useState("");
+  const [monthlyTickets, setMonthlyTickets] = useState("");
+  const [openDays, setOpenDays] = useState("");
+  const days = parseCount(openDays);
+  const target = readAmount(ticket, 2, true);
+  const planned = parseCount(monthlyTickets);
   const dirty =
     !!draft &&
     (!draft.header || JSON.stringify(draft.links) !== JSON.stringify(links));
@@ -115,10 +220,27 @@ export function FudoReports({
     [snapshot.products],
   );
   const products = draft?.report.kind === "products";
-  const matched = matchProducts(
-    active && products ? (totals?.groups ?? []) : [],
-    options,
-    links,
+  const matched = useMemo(
+    () =>
+      matchProducts(
+        active && products ? (totals?.groups ?? []) : [],
+        options,
+        links,
+      ),
+    [active, products, totals, options, links],
+  );
+  const usage = useMemo(
+    () =>
+      !blocked && matched.length
+        ? ingredientUsage(
+            matched,
+            results,
+            snapshot.items,
+            overrides,
+            bucketLiters,
+          )
+        : null,
+    [matched, results, snapshot.items, overrides, bucketLiters, blocked],
   );
   const analyzed = new Map(results.map((r) => [r.product.id, r]));
   const impact = salesImpact(
@@ -130,8 +252,25 @@ export function FudoReports({
     })),
   );
   const unresolved = matched.filter((m) => !m.id).length;
+  const equilibrium =
+    active && products && !blocked
+      ? breakEven(
+          matched,
+          results.map(({ product, advice }) => ({
+            id: product.id,
+            vatRate: product.vatRate,
+            cost: advice.cost,
+          })),
+          snapshot.overhead.budgetTotal,
+          snapshot.overhead.iibbRate ?? null,
+          fee,
+          target,
+          planned,
+        )
+      : null;
   function show(data: Draft) {
     setDraft(data);
+    setStock({});
     setLinks(data.links);
     setFrom("");
     setTo("");
@@ -322,7 +461,10 @@ export function FudoReports({
                   type="date"
                   className="h-11"
                   value={from}
-                  onChange={(e) => setFrom(e.target.value)}
+                  onChange={(e) => {
+                    setFrom(e.target.value);
+                    setStock({});
+                  }}
                 />
               </label>
               <label className="grid gap-1 text-sm">
@@ -331,7 +473,10 @@ export function FudoReports({
                   type="date"
                   className="h-11"
                   value={to}
-                  onChange={(e) => setTo(e.target.value)}
+                  onChange={(e) => {
+                    setTo(e.target.value);
+                    setStock({});
+                  }}
                 />
               </label>
               {(from || to) && (
@@ -340,6 +485,7 @@ export function FudoReports({
                   onClick={() => {
                     setFrom("");
                     setTo("");
+                    setStock({});
                   }}
                 >
                   Todo el período
@@ -393,6 +539,16 @@ export function FudoReports({
               </dl>
               {products ? (
                 <>
+                  <PeriodSales
+                    key={[
+                      totals.from,
+                      totals.to,
+                      totals.units,
+                      totals.amount,
+                    ].join("/")}
+                    totals={totals}
+                    target={target}
+                  />
                   <div className="space-y-2 border-t border-line pt-3 text-sm">
                     <h3 className="font-bold">
                       Con costos y precios de hoy · {scenario}
@@ -403,6 +559,16 @@ export function FudoReports({
                       </summary>
                       <div className="mt-2">{controls}</div>
                     </details>
+                    {scenarios}
+                    <div hidden={!usage}>
+                      <FudoConsumption
+                        usage={usage ?? { rows: [], covered: 0, skipped: [] }}
+                        units={totals.units}
+                        draft={stock}
+                        onChange={setStock}
+                        bucketLiters={bucketLiters}
+                      />
+                    </div>
                     {blocked && (
                       <p role="alert">
                         Revisá los errores del costeo antes de comparar precios.
@@ -439,6 +605,110 @@ export function FudoReports({
                       aquel momento.
                     </p>
                   </div>
+                  <section
+                    aria-label="Punto de equilibrio"
+                    className="space-y-3 rounded-[9px] border border-line p-3 text-sm"
+                  >
+                    <h3 className="font-bold">Punto de equilibrio mensual</h3>
+                    {!equilibrium ? (
+                      <p>
+                        Vinculá productos con costo y completá gastos del mes,
+                        IVA, IIBB y comisión para estimar el equilibrio.
+                      </p>
+                    ) : (
+                      <>
+                        <p>
+                          El aporte después de IVA, IIBB, comisión y reposición
+                          es del{" "}
+                          <strong>{quantity(equilibrium.ratio)} %</strong> sobre{" "}
+                          {money(equilibrium.gross)} de ventas con datos (
+                          {equilibrium.units} de {totals.units} unidades). La
+                          proyección supone que se mantiene esa mezcla de ventas
+                          y ese porcentaje para el resto.
+                        </p>
+                        {equilibrium.revenue === null ? (
+                          <p className="text-red-700">
+                            Con este aporte, vender más no alcanza para cubrir
+                            los gastos.
+                          </p>
+                        ) : (
+                          <>
+                            <div className="grid gap-3 sm:grid-cols-3">
+                              <CostField
+                                label="Ticket objetivo ($)"
+                                value={ticket}
+                                onChange={setTicket}
+                                placeholder="Importe por venta"
+                              />
+                              <CostField
+                                label="Tickets previstos al mes"
+                                value={monthlyTickets}
+                                onChange={setMonthlyTickets}
+                                integer
+                                placeholder="Cantidad de ventas"
+                              />
+                              <CostField
+                                label="Días abiertos al mes"
+                                value={openDays}
+                                onChange={setOpenDays}
+                                integer
+                                placeholder="De 1 a 31"
+                              />
+                            </div>
+                            {((ticket && !target) ||
+                              (monthlyTickets && !planned) ||
+                              (openDays && (!days || days > 31))) && (
+                              <p role="alert" className="text-red-700">
+                                Revisá el ticket, la cantidad entera de ventas y
+                                los días de apertura (1 a 31).
+                              </p>
+                            )}
+                            <dl className="grid gap-2 sm:grid-cols-3">
+                              <Stat
+                                label="Facturación de equilibrio"
+                                value={equilibrium.revenue}
+                                highlight
+                              />
+                              <div className="rounded-[9px] bg-slate-50 p-3">
+                                <dt className="text-xs text-muted">
+                                  Tickets necesarios al mes
+                                </dt>
+                                <dd className="mt-1 text-lg font-bold">
+                                  {equilibrium.tickets === null
+                                    ? "Pendiente"
+                                    : quantity(equilibrium.tickets)}
+                                </dd>
+                                {equilibrium.tickets !== null &&
+                                  days !== null &&
+                                  days <= 31 && (
+                                    <dd className="text-xs">
+                                      {quantity(
+                                        (
+                                          (BigInt(equilibrium.tickets) +
+                                            BigInt(days) -
+                                            1n) /
+                                          BigInt(days)
+                                        ).toString(),
+                                      )}{" "}
+                                      tickets por día
+                                    </dd>
+                                  )}
+                              </div>
+                              <Stat
+                                label="Ticket mínimo con esas ventas"
+                                value={equilibrium.minimumTicket}
+                              />
+                            </dl>
+                            <p className="text-xs text-muted">
+                              Cada ticket puede incluir varios productos. Los
+                              objetivos son simulaciones y se conservan mientras
+                              tengas abierta esta página.
+                            </p>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </section>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <p className="font-semibold">
                       {matched.length - unresolved} de {matched.length}{" "}
