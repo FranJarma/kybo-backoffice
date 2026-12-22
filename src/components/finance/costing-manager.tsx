@@ -12,8 +12,8 @@ import { quoteShipments, type CostSettings } from "@/modules/pricing/shipments";
 import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 
 const views = [
-  ["recipes", "Recetas y precios"],
   ["profitability", "Rentabilidad"],
+  ["recipes", "Recetas y precios"],
   ["fudo", "Ventas de Fudo"],
   ["local", "Costos locales"],
   ["imports", "Pedidos de Bolivia"],
@@ -23,9 +23,11 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
   const [saved, setSaved] = useState(snapshot);
   const [settings, setSettings] = useState<CostSettings>(snapshot.settings);
   const { query, updateQuery } = useUrlQuery();
-  const view = views.find(([id]) => id === query.get("view"))?.[0] ?? "recipes";
-  const setView = (value: string) =>
-    updateQuery({ view: value === "recipes" ? null : value }, "replace");
+  const view =
+    views.find(([id]) => id === query.get("view"))?.[0] ??
+    (query.has("product") ? "recipes" : "profitability");
+  const overview = view === "profitability";
+  const setView = (value: string) => updateQuery({ view: value }, "replace");
   const analyze =
     view === "recipes" || view === "fudo" || view === "profitability";
   const [busy, setBusy] = useState(false),
@@ -81,30 +83,30 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-            Costeo y precios
+            Costeo y rentabilidad
           </h1>
-          <p className="mt-1 text-sm text-muted">
-            {snapshot.branchName} · Recetas publicadas y venta por canal
-          </p>
+          <p className="mt-1 text-sm text-muted">{snapshot.branchName}</p>
         </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="w-44">
-            <CostField
-              label="Pesos por 1 Bs"
-              value={settings.rate}
-              onChange={(rate) => change({ rate })}
-              disabled={busy}
-            />
+        {(!overview || dirty) && (
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-44">
+              <CostField
+                label="Pesos por 1 Bs"
+                value={settings.rate}
+                onChange={(rate) => change({ rate })}
+                disabled={busy}
+              />
+            </div>
+            <Button
+              onClick={() => void save()}
+              disabled={busy || !dirty || quote.errors.length > 0}
+            >
+              {busy ? "Guardando…" : "Guardar costeo"}
+            </Button>
           </div>
-          <Button
-            onClick={() => void save()}
-            disabled={busy || !dirty || quote.errors.length > 0}
-          >
-            {busy ? "Guardando…" : "Guardar costeo"}
-          </Button>
-        </div>
+        )}
       </header>
-      {(view !== "fudo" || dirty) && (
+      {((view !== "fudo" && !overview) || dirty) && (
         <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
           <details className="text-muted">
             <summary className="cursor-pointer font-medium">
@@ -146,7 +148,7 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           )}
         </div>
       )}
-      {view !== "fudo" && (
+      {view !== "fudo" && dirty && (
         <p className="text-sm text-muted">
           Guardar costeo comparte costos, cotización, comisiones, objetivo y
           estimaciones de gastos con los administradores. Los precios de venta y

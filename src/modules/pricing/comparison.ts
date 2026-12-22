@@ -1,3 +1,4 @@
+import type { ProductSales } from "../fudo/break-even";
 import { compareNames } from "@/lib/name-order";
 import type { ConfiguredGroup } from "@/modules/modifiers/types";
 import type { CostProduct, analyzeRecipe } from "./recipe-analysis";
@@ -5,6 +6,8 @@ import type { CostProduct, analyzeRecipe } from "./recipe-analysis";
 export type RecipeResult = ReturnType<typeof analyzeRecipe>;
 export type SortColumn =
   | "name"
+  | "sold"
+  | "total"
   | "price"
   | "cost"
   | "contribution"
@@ -18,11 +21,16 @@ export function compareResults(
   b: RecipeResult,
   column: SortColumn,
   ascending: boolean,
+  sales?: ReadonlyMap<string, ProductSales>,
 ) {
   const byName = () => compareNames(a.product.name, b.product.name);
   if (column === "name") return ascending ? byName() : -byName();
-  const x = a.advice[column],
-    y = b.advice[column];
+  const get = (r: RecipeResult) =>
+    column === "sold" || column === "total"
+      ? (sales?.get(r.product.id)?.[column] ?? null)
+      : r.advice[column];
+  const x = get(a),
+    y = get(b);
   if (x === y) return byName();
   // Incomplete results stay at the bottom in either direction.
   if (x === null) return 1;

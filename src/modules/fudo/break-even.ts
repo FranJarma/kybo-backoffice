@@ -110,6 +110,7 @@ export function salesWeek(
     .toISOString()
     .slice(0, 10);
   const mix = summarizeReport({ kind: "products", rows: products }, from, to);
+  const allSales = summarizeReport({ kind: "sales", rows: sales });
   const receipts = summarizeReport({ kind: "sales", rows: sales }, from, to);
   const match =
     receipts.days === mix.days &&
@@ -119,6 +120,17 @@ export function salesWeek(
       ? cents(roundedDivision(BigInt(receipts.amount), BigInt(receipts.units)))
       : null;
   return {
+    recorded: allSales.units
+      ? {
+          from: allSales.from,
+          to: allSales.to,
+          tickets: allSales.units,
+          gross: cents(BigInt(allSales.amount)),
+          ticket: cents(
+            roundedDivision(BigInt(allSales.amount), BigInt(allSales.units)),
+          ),
+        }
+      : null,
     from: mix.from,
     to,
     days: mix.days,
@@ -137,6 +149,25 @@ type CurrentPrice = {
   contribution: string | null;
 };
 
+export type ProductSales = { sold: number; total: string | null };
+export function salesByProduct(
+  groups: Pick<SalesGroup, "id" | "units">[],
+  quotes: Pick<CurrentPrice, "id" | "contribution">[],
+) {
+  const rates = new Map(quotes.map((q) => [q.id, q.contribution]));
+  const result = new Map<string, ProductSales>();
+  for (const group of groups) {
+    if (!group.id) continue;
+    const sold = (result.get(group.id)?.sold ?? 0) + group.units;
+    const unit = rates.get(group.id);
+    result.set(group.id, {
+      sold,
+      total: unit == null ? null : cents(integer(unit) * BigInt(sold)),
+    });
+  }
+  return result;
+}
+
 // Fudo supplies quantities. Current channel prices, costs, taxes and commissions
 // determine the contribution per peso, before any allocation of fixed expenses.
 export function projectMonth(
@@ -146,6 +177,7 @@ export function projectMonth(
   ticket: string | null,
   visits: number | null,
   days: number | null,
+  goal: string | null = null,
 ) {
   if (
     !ticket ||
@@ -194,12 +226,37 @@ export function projectMonth(
   const count = required === null ? null : ceil(required, avg);
   const quantity =
     contribution > 0n ? ceil(target * BigInt(units), contribution) : null;
+  const earned = round(gross * contribution, sales);
+  const netSales = round(gross * net, sales);
+  const positive = (v: bigint) => (v < 0n ? 0n : v);
+  const goalRate = goal === null ? null : integer(goal);
+  // The target is a percentage of net sales, not of the VAT-inclusive ticket.
+  const headroom =
+    goalRate === null ? null : contribution * 10000n - net * goalRate;
   return {
+    netSales: cents(netSales),
+    vat: cents(gross - netSales),
+    variables: cents(netSales - earned),
+    coverage:
+      target > 0n
+        ? cents(round(gross * contribution * 10000n, sales * target))
+        : null,
+    revenueGap: required === null ? null : cents(positive(required - gross)),
+    dailyGap:
+      count === null
+        ? null
+        : positive(ceil(count, open) - BigInt(visits)).toString(),
+    ticketGap:
+      required === null ? null : cents(positive(ceil(required, orders) - avg)),
+    goalTicket:
+      headroom !== null && headroom > 0n
+        ? cents(ceil(target * sales * 10000n, headroom * orders))
+        : null,
     units,
     average: cents(round(contribution, BigInt(units))),
     gross: cents(gross),
-    totalContribution: cents(round(gross * contribution, sales)),
-    profit: cents(round(profit, sales)),
+    totalContribution: cents(earned),
+    profit: cents(earned - target),
     margin: cents(round(profit * 10000n, gross * net)),
     revenue: required === null ? null : cents(required),
     minimumTicket: required === null ? null : cents(ceil(required, orders)),
