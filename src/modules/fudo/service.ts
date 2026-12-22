@@ -6,6 +6,7 @@ import type { AppDb } from "@/db/client";
 import { fudoReports as reports } from "@/db/fudo-schema";
 import { branchProducts } from "@/db/branch-schema";
 import { AppError } from "@/lib/errors";
+import { salesWeek } from "./break-even";
 import { requireCostingAdmin } from "../pricing/costing-service";
 import {
   mappingInput,
@@ -30,6 +31,28 @@ function asSaved(row: typeof reports.$inferSelect): SavedReport {
     report: { kind, rows },
     links,
   };
+}
+export async function getSalesWeek(db: AppDb, actor: Actor) {
+  const { branchId } = await requireCostingAdmin(db, actor);
+  const latest = async (kind: "products" | "sales", end?: string) => {
+    const [report] = await db
+      .select({ rows: reports.rows, links: reports.links, to: reports.to })
+      .from(reports)
+      .where(
+        and(
+          eq(reports.branchId, branchId),
+          eq(reports.kind, kind),
+          end ? eq(reports.to, end) : undefined,
+        ),
+      )
+      .orderBy(desc(reports.to), desc(reports.updatedAt), desc(reports.id))
+      .limit(1);
+    return report;
+  };
+  const products = await latest("products");
+  if (!products) return null;
+  const sales = await latest("sales", products.to);
+  return salesWeek(products.rows, sales?.rows ?? [], products.links);
 }
 export async function getReports(db: AppDb, actor: Actor, id?: string) {
   const { branchId } = await requireCostingAdmin(db, actor);

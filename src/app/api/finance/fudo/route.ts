@@ -5,17 +5,16 @@ import {
   privateJson,
   requestInput,
 } from "@/modules/catalog/http";
-import { getReports, saveReport } from "@/modules/fudo/service";
+import { getReports, getSalesWeek, saveReport } from "@/modules/fudo/service";
 
 export async function GET(request: Request) {
   try {
     const actor = await operationalActor(request);
+    const params = new URL(request.url).searchParams;
+    if (params.get("projection") === "week")
+      return privateJson(await getSalesWeek(await getDb(), actor));
     return privateJson(
-      await getReports(
-        await getDb(),
-        actor,
-        new URL(request.url).searchParams.get("id") ?? undefined,
-      ),
+      await getReports(await getDb(), actor, params.get("id") ?? undefined),
     );
   } catch (error) {
     return errorResponse(error);

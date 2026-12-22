@@ -276,6 +276,10 @@ const saveInput = z
       .object({
         rate: amount,
         pearlsBobPerKg: amount.optional(),
+        estimate: z
+          .object({ budget: amount, units: amount, iibb: amount })
+          .strict()
+          .optional(),
         boxPrice: amount,
         target: amount,
         pedidosya: amount,

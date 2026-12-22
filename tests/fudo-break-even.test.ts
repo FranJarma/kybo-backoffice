@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { breakEven, compareReceipts } from "@/modules/fudo/break-even";
+import {
+  breakEven,
+  compareReceipts,
+  projectMonth,
+  salesWeek,
+} from "@/modules/fudo/break-even";
 
 it("uses cash for the average and keeps the product difference visible", () => {
   const report = { amount: 1200000, units: 5, days: 2 };
@@ -74,4 +79,71 @@ it("rounds a required total up to a cent and a ticket count up to a whole sale",
     tickets: "2",
     minimumTicket: "1.12",
   });
+});
+
+it("usa la última semana, compara los mismos días y separa tickets de productos", () => {
+  const row = (day: string, units: number, amount: number) => ({
+    name: "A",
+    day,
+    units,
+    amount,
+  });
+  const sales = [row("2026-12-15", 3, 1200000), row("2026-12-21", 1, 400000)];
+  const products = [
+    row("2026-12-14", 7, 1400000),
+    row("2026-12-15", 6, 1200000),
+    row("2026-12-21", 2, 400000),
+  ];
+  const week = salesWeek(products, sales);
+  expect(week).toMatchObject({
+    from: "2026-12-15",
+    to: "2026-12-21",
+    days: 2,
+    units: 8,
+    tickets: 4,
+    ticket: "4000.00",
+  });
+  expect(salesWeek(products, sales.slice(0, 1)).tickets).toBeNull();
+});
+it("pondera los aportes, cubre los fijos una vez y redondea el equilibrio hacia arriba", () => {
+  const groups = [
+    { id: "a", units: 2 },
+    { id: "b", units: 1 },
+    { id: "", units: 3 },
+  ];
+  const quotes = [
+    { id: "a", price: "100.00", netPrice: "80.00", contribution: "40.00" },
+    { id: "b", price: "200.00", netPrice: "160.00", contribution: "20.00" },
+  ];
+  const calc = (ticket: string, visits: number, days: number) =>
+    projectMonth(groups, quotes, "1000.01", ticket, visits, days);
+  expect(calc("200.00", 5, 10)).toMatchObject({
+    units: 3,
+    average: "33.33",
+    gross: "10000.00",
+    profit: "1499.99",
+    margin: "18.75",
+    revenue: "4000.04",
+    minimumTicket: "80.01",
+    monthlyUnits: "31",
+    dailyUnits: "4",
+    monthlyTickets: "21",
+    dailyTickets: "3",
+  });
+  expect(calc("100.00", 5, 10)?.profit).toBe("249.99");
+  expect(calc("200.00", 1, 10)?.profit).toBe("-500.01");
+  expect(calc("0.00", 5, 10)).toBeNull();
+  expect(calc("200.00", 0, 10)).toBeNull();
+  expect(calc("200.00", 1, 32)).toBeNull();
+  expect(projectMonth(groups, [], "1000.00", "200.00", 5, 10)).toBeNull();
+  expect(
+    projectMonth(
+      groups,
+      quotes.map((q) => ({ ...q, contribution: "-1.00" })),
+      "1000.00",
+      "200.00",
+      5,
+      10,
+    ),
+  ).toMatchObject({ revenue: null, monthlyTickets: null, profit: "-1075.00" });
 });

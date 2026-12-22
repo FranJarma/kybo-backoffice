@@ -8,6 +8,7 @@ export type SortColumn =
   | "price"
   | "cost"
   | "contribution"
+  | "contributionPercent"
   | "margin"
   | "marginPercent"
   | "suggestedFinal";
