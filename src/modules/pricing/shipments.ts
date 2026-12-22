@@ -36,6 +36,7 @@ export type QuoteLine = {
 export type CostSettings = {
   rate: string;
   pearlsBobPerKg?: string;
+  estimate?: { budget: string; units: string; iibb: string };
   boxPrice: string;
   target: string;
   pedidosya: string;
@@ -91,6 +92,16 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
   const overrides = new Map<string, string | null>();
   const rate = readAmount(settings.rate, 6, true),
     box = readAmount(settings.boxPrice);
+  const estimate = settings.estimate;
+  if (
+    estimate &&
+    ((estimate.budget && !readAmount(estimate.budget)) ||
+      (estimate.units && !/^[1-9]\d{0,8}$/.test(estimate.units)) ||
+      (estimate.iibb && percentInput(estimate.iibb) === null))
+  )
+    errors.push(
+      "Revisá los gastos, la cantidad de productos y la alícuota de IIBB de la simulación.",
+    );
   if (settings.rate && !rate)
     errors.push("Revisá la cotización en pesos por boliviano.");
   if (settings.boxPrice && !box) errors.push("Revisá el envío por caja.");

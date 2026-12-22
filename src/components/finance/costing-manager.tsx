@@ -148,9 +148,9 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       )}
       {view !== "fudo" && (
         <p className="text-sm text-muted">
-          Guardar costeo comparte la cotización, los importes de reposición, las
-          comisiones de plataformas y el objetivo con los administradores. Los
-          precios publicados se mantienen.
+          Guardar costeo comparte costos, cotización, comisiones, objetivo y
+          estimaciones de gastos con los administradores. Los precios de venta y
+          el presupuesto del negocio se mantienen.
         </p>
       )}
       {quote.errors.length > 0 && (

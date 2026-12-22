@@ -18,6 +18,7 @@ import {
 } from "@/modules/pricing/shipments";
 import type { SaleChannel } from "@/modules/sales/types";
 import { FudoReports } from "./fudo-reports";
+import { MonthlyProjection } from "./monthly-projection";
 import { CostComparison } from "./costing-comparison";
 import { CostPortions } from "./costing-portions";
 import { emptyPortions, simulatePortions } from "@/modules/pricing/portions";
@@ -29,19 +30,26 @@ const channels = {
   ubereats: "Uber Eats",
 };
 const statuses = {
-  loss: "En pérdida",
-  review: "Revisar precio",
+  positive: "Aporta a los gastos fijos",
+  zero: "Cubre los costos variables",
+  negative: "Pierde por venta",
   pending: "Faltan datos",
-  unreachable: "Objetivo inviable",
-  keep: "Cumple el objetivo",
 };
 const tone = {
-  loss: "text-red-700",
-  review: "text-amber-800",
+  positive: "text-emerald-700",
+  zero: "text-amber-800",
+  negative: "text-red-700",
   pending: "text-muted",
-  unreachable: "text-red-700",
-  keep: "text-emerald-700",
 };
+function status(value: string | null) {
+  return value === null
+    ? "pending"
+    : Number(value) > 0
+      ? "positive"
+      : Number(value) < 0
+        ? "negative"
+        : "zero";
+}
 const source: Record<string, string> = {
   quote: "Reposición",
   inventory: "Inventario",
@@ -89,10 +97,41 @@ export function CostRecipes({
   );
   const blocked = quote.errors.length > 0 || !!simulation.error;
   const saved = snapshot.overhead;
-  const [perListing, setPerListing] = useState(false);
-  const [budget, setBudget] = useState(local(saved.budgetTotal)),
-    [expected, setExpected] = useState(saved.expectedUnits?.toString() ?? ""),
-    [iibb, setIibb] = useState(local(saved.iibbRate));
+  const [weekRevision, setWeekRevision] = useState(0);
+  const [perListing, setPerListing] = useState(true);
+  const [temporary, setTemporary] = useState<
+    Partial<{ budget: string; units: string; iibb: string }>
+  >({});
+  const estimate = settings.estimate ?? { budget: "", units: "", iibb: "" };
+  const budget =
+    saved.budgetTotal === null
+      ? estimate.budget
+      : (temporary.budget ?? local(saved.budgetTotal));
+  const expected =
+    saved.expectedUnits === null
+      ? estimate.units
+      : (temporary.units ?? String(saved.expectedUnits));
+  const iibb =
+    saved.iibbRate == null
+      ? estimate.iibb
+      : (temporary.iibb ?? local(saved.iibbRate));
+  function revise(key: keyof typeof estimate, value: string) {
+    const actual = {
+      budget: saved.budgetTotal,
+      units: saved.expectedUnits,
+      iibb: saved.iibbRate,
+    };
+    if (actual[key] == null)
+      change({ estimate: { ...estimate, [key]: value } });
+    else setTemporary((prev) => ({ ...prev, [key]: value }));
+  }
+  const scenario =
+    channels[channel] +
+    (channel === "counter"
+      ? " · " +
+        (snapshot.methods.find((m) => m.id === method)?.name ??
+          "Sin medio de pago")
+      : "");
   const fee =
     channel === "counter"
       ? (snapshot.methods.find((m) => m.id === method)?.percent ?? null)
@@ -159,7 +198,7 @@ export function CostRecipes({
   );
   const rows = results.filter(
     (r) =>
-      (filter === "all" || r.advice.status === filter) &&
+      (filter === "all" || status(r.advice.contribution) === filter) &&
       r.product.name
         .toLocaleLowerCase("es-AR")
         .includes(search.toLocaleLowerCase("es-AR")),
@@ -180,11 +219,12 @@ export function CostRecipes({
     data.overhead.budgetTotal === null ||
     data.overhead.expectedUnits === null ||
     data.overhead.iibbRate === null;
+  const [expensesOpen, setExpensesOpen] = useState(unknown);
   const draft =
-    budget !== local(saved.budgetTotal) ||
-    expected !== (saved.expectedUnits?.toString() ?? "") ||
-    iibb !== local(saved.iibbRate) ||
-    perListing;
+    saved.budgetTotal === null ||
+    saved.expectedUnits === null ||
+    saved.iibbRate == null ||
+    Object.keys(temporary).length > 0;
   const controls = (
     <section className={panel + " space-y-3"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -229,49 +269,60 @@ export function CostRecipes({
           />
         )}
         <CostField
-          label="Margen de ganancia objetivo (%)"
+          label="Margen objetivo después de fijos (%)"
           value={settings.target}
           onChange={(target) => change({ target })}
           placeholder="Ej. 20"
         />
       </div>
       <p className="text-xs text-muted">
-        El margen se calcula sobre la venta sin IVA, después de insumos,
-        envases, comisión, IIBB y gastos asignados. Por ejemplo, con un margen
-        del 20 % quedan $20 por cada $100 de venta sin IVA.{" "}
+        El objetivo se usa para simular precios después de cubrir los gastos. El
+        aporte de cada producto se calcula antes de repartirlos.{" "}
         {channel !== "counter"
           ? "La comisión total reemplaza a la del medio de pago."
           : ""}
       </p>
       <details
         className="border-t border-line pt-3"
-        open={
-          saved.budgetTotal === null ||
-          !saved.expectedUnits ||
-          saved.iibbRate == null
-        }
+        open={expensesOpen}
+        onToggle={(event) => setExpensesOpen(event.currentTarget.open)}
       >
         <summary className="cursor-pointer text-sm font-semibold">
-          Gastos de {saved.month.split("-").reverse().join("/")} ·{" "}
+          Gastos fijos ·{" "}
           {unknown
-            ? "Faltan datos"
-            : draft
-              ? "Simulación local"
-              : "Presupuesto guardado"}
+            ? "Completá los datos"
+            : money(data.overhead.budgetTotal) +
+              " al mes · " +
+              quantity(expected) +
+              " productos · IIBB " +
+              quantity(data.overhead.iibbRate!) +
+              " %"}{" "}
+          <span className="font-normal text-muted">
+            {draft ? "(simulación)" : "(presupuesto del mes)"}
+          </span>
         </summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <CostField
-            label="Gastos del mes ($)"
+            label="Gastos fijos del mes ($)"
             value={budget}
-            onChange={setBudget}
+            onChange={(v) => revise("budget", v)}
           />
           <CostField
-            label="Unidades previstas"
+            label="Productos previstos al mes"
             integer
             value={expected}
-            onChange={setExpected}
+            onChange={(v) =>
+              revise(
+                "units",
+                /^\d{1,3}(\.\d{3})+$/.test(v) ? v.replaceAll(".", "") : v,
+              )
+            }
           />
-          <CostField label="IIBB (%)" value={iibb} onChange={setIibb} />
+          <CostField
+            label="IIBB (%)"
+            value={iibb}
+            onChange={(v) => revise("iibb", v)}
+          />
         </div>
         <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
           <input
@@ -279,11 +330,18 @@ export function CostRecipes({
             checked={perListing}
             onChange={(e) => setPerListing(e.target.checked)}
           />
-          Contar cada combo como un producto de Fudo al repartir los gastos
+          Contar cada combo como un producto al repartir los gastos, igual que
+          en Fudo
         </label>
         <p className="mt-2 text-sm text-muted">
-          Estos tres campos sirven para probar escenarios. Para conservarlos,
-          completá{" "}
+          Sumá alquiler, sueldos, servicios y otros fijos. Los insumos ya están
+          en las recetas. La cantidad de productos sirve solo para repartir
+          gastos al simular precios. Un ticket puede incluir varios productos.
+        </p>
+        <p className="mt-1 text-xs text-muted">
+          Guardar costeo conserva las estimaciones de los campos sin
+          presupuesto. Si ya hay presupuesto, sus cambios acá son temporales.
+          Podés registrar el mes en{" "}
           <Link
             className="font-semibold text-blue underline"
             target="_blank"
@@ -310,7 +368,17 @@ export function CostRecipes({
   );
   return (
     <div className="space-y-4">
+      {!fudo && controls}
+      <MonthlyProjection
+        key={weekRevision}
+        active={compare && !blocked}
+        branchId={snapshot.branchId}
+        budget={data.overhead.budgetTotal}
+        results={results}
+        scenario={scenario}
+      />
       <FudoReports
+        onSaved={() => setWeekRevision((v) => v + 1)}
         active={fudo}
         controls={controls}
         scenarios={scenarios}
@@ -320,17 +388,9 @@ export function CostRecipes({
         snapshot={data}
         fee={fee}
         results={blocked ? [] : results}
-        scenario={
-          channels[channel] +
-          (channel === "counter"
-            ? " · " +
-              (snapshot.methods.find((m) => m.id === method)?.name ??
-                "Sin medio de pago")
-            : "")
-        }
+        scenario={scenario}
         open={openRecipe}
       />
-      {!fudo && controls}
       {!fudo && scenarios}
       {fudo ? null : blocked ? (
         <p className="text-sm text-muted">
@@ -389,7 +449,7 @@ export function CostRecipes({
               />
               <Select
                 className={field}
-                aria-label="Filtrar por margen"
+                aria-label="Filtrar por aporte"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               >
@@ -397,7 +457,12 @@ export function CostRecipes({
                 {Object.entries(statuses).map(([id, label]) => (
                   <option key={id} value={id}>
                     {label} (
-                    {results.filter((r) => r.advice.status === id).length})
+                    {
+                      results.filter(
+                        (r) => status(r.advice.contribution) === id,
+                      ).length
+                    }
+                    )
                   </option>
                 ))}
               </Select>
@@ -412,18 +477,13 @@ export function CostRecipes({
                   >
                     <span className="block font-semibold">{p.name}</span>
                     <span className="mt-1 flex flex-wrap justify-between gap-1 text-xs">
-                      <span className={tone[advice.status]}>
-                        {statuses[advice.status]}
-                        {advice.marginPercent
-                          ? " · " + quantity(advice.marginPercent) + " %"
-                          : ""}
+                      <span className={tone[status(advice.contribution)]}>
+                        {statuses[status(advice.contribution)]}
                       </span>
-                      <span className="font-medium tabular-nums">
-                        {advice.suggestedFinal
-                          ? money(advice.suggestedFinal)
-                          : advice.cost
-                            ? "Costo " + money(advice.cost)
-                            : "—"}
+                      <span className="font-semibold tabular-nums">
+                        {advice.contribution !== null
+                          ? money(advice.contribution)
+                          : "—"}
                       </span>
                     </span>
                   </button>
@@ -442,10 +502,16 @@ export function CostRecipes({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className={"text-sm font-semibold " + tone[a.status]}>
-                      {statuses[a.status]}
-                      {a.marginPercent &&
-                        " · " + quantity(a.marginPercent) + " %"}
+                    <p
+                      className={
+                        "text-sm font-semibold " + tone[status(a.contribution)]
+                      }
+                    >
+                      {statuses[status(a.contribution)]}
+                      {a.contributionPercent &&
+                        " · " +
+                          quantity(a.contributionPercent) +
+                          " % de la venta sin IVA"}
                     </p>
                     <h2 className="text-xl font-bold">{product.name}</h2>
                   </div>
@@ -572,56 +638,81 @@ export function CostRecipes({
                 <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <Stat label="Precio actual con IVA" value={a.price} />
                   <Stat label="Costo de reposición" value={a.cost} />
-                  {a.margin === null && a.contribution !== null ? (
-                    <Stat
-                      label="Antes de IIBB y gastos"
-                      value={a.contribution}
-                    />
-                  ) : (
-                    <Stat label="Ganancia estimada" value={a.margin} />
-                  )}
-                  <Stat label="Piso sin pérdida" value={a.floor} />
-                  <Stat label="Costo máximo de receta" value={a.costLimit} />
                   <Stat
-                    label="Precio final sugerido"
-                    value={a.suggestedFinal}
+                    label="Aporte por venta"
+                    value={a.contribution}
                     highlight
                   />
                 </dl>
-                {a.status === "keep" ? (
-                  <p className="text-sm font-medium text-emerald-800">
-                    Mantené el precio para esta combinación. Ya alcanza el
-                    margen simulado.
+                <p className="text-sm text-muted">
+                  El aporte descuenta IVA, costo de reposición, comisión e IIBB.
+                  Con la suma de los aportes se pagan los gastos fijos del
+                  negocio.{" "}
+                  <button
+                    type="button"
+                    className="font-semibold text-blue underline"
+                    onClick={() => {
+                      updateQuery({ view: "profitability" }, "replace");
+                      window.scrollTo({ top: 0 });
+                    }}
+                  >
+                    Ver resultado mensual
+                  </button>
+                </p>
+                <details className="rounded-[9px] border border-line p-3 text-sm">
+                  <summary className="cursor-pointer font-semibold">
+                    Simular precio con gastos repartidos
+                  </summary>
+                  <p className="my-2 text-muted">
+                    Este cálculo reparte los fijos según los productos
+                    previstos. Un resultado negativo acá puede coexistir con un
+                    aporte positivo en cada venta.
                   </p>
-                ) : a.status === "unreachable" ? (
-                  <p className="text-sm text-red-800">
-                    Con estas tasas, subir el precio no alcanza. Revisá la
-                    comisión y el margen elegido.
-                  </p>
-                ) : a.suggestedFinal ? (
-                  <div className="space-y-1 rounded-[9px] bg-blue-50 p-3 text-sm">
-                    <p>
-                      Con un precio final de{" "}
-                      <strong>{money(a.suggestedFinal)}</strong> quedarían{" "}
-                      {money(a.projectedMargin)} por venta.{" "}
-                      {a.suggestedBase !== a.suggestedFinal &&
-                        "Usá " +
-                          money(a.suggestedBase) +
-                          " como precio base antes de los adicionales."}
+                  <dl className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    <Stat label="Gastos asignados" value={a.overhead} />
+                    <Stat label="Resultado con reparto" value={a.margin} />
+                    <Stat
+                      label="Precio de referencia"
+                      value={a.suggestedFinal}
+                    />
+                    <Stat label="Piso sin pérdida" value={a.floor} />
+                    <Stat label="Costo máximo de receta" value={a.costLimit} />
+                  </dl>
+                  {a.status === "keep" ? (
+                    <p className="text-sm font-medium text-emerald-800">
+                      Mantené el precio para esta combinación. Ya alcanza el
+                      margen simulado.
                     </p>
-                    {a.saving ? (
+                  ) : a.status === "unreachable" ? (
+                    <p className="text-sm text-red-800">
+                      Con estas tasas, subir el precio no alcanza. Revisá la
+                      comisión y el margen elegido.
+                    </p>
+                  ) : a.suggestedFinal ? (
+                    <div className="space-y-1 rounded-[9px] bg-blue-50 p-3 text-sm">
                       <p>
-                        Para mantener el precio actual, necesitás ahorrar{" "}
-                        {money(a.saving)} por receta.
+                        Con un precio final de{" "}
+                        <strong>{money(a.suggestedFinal)}</strong> quedarían{" "}
+                        {money(a.projectedMargin)} por venta.{" "}
+                        {a.suggestedBase !== a.suggestedFinal &&
+                          "Usá " +
+                            money(a.suggestedBase) +
+                            " como precio base antes de los adicionales."}
                       </p>
-                    ) : (
-                      <p>
-                        Los gastos y las comisiones impiden alcanzar el objetivo
-                        al precio actual.
-                      </p>
-                    )}
-                  </div>
-                ) : null}
+                      {a.saving ? (
+                        <p>
+                          Para mantener el precio actual, necesitás ahorrar{" "}
+                          {money(a.saving)} por receta.
+                        </p>
+                      ) : (
+                        <p>
+                          Los gastos y las comisiones impiden alcanzar el
+                          objetivo al precio actual.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                </details>
                 {references.length > 0 && (
                   <p className="text-sm text-amber-800">
                     Estimación provisoria. Verificá los costos de{" "}
@@ -638,7 +729,8 @@ export function CostRecipes({
                       ["IVA incluido", a.vat],
                       ["Comisión", a.commission],
                       ["IIBB", a.iibb],
-                      ["Gastos asignados", a.overhead],
+                      ["Costo de reposición", a.cost],
+                      ["Aporte antes de fijos", a.contribution],
                       [
                         "Costo con valores actuales de Kybo",
                         selected.recipe.base,

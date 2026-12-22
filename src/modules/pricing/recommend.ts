@@ -70,7 +70,13 @@ export function recommendPrice(
     commission: method.commission,
     vat: estimate.vatAmount,
     iibb: estimate.iibbAmount,
-    contribution: method.margin,
+    contribution: method.marginAfterTaxes,
+    contributionPercent:
+      method.marginAfterTaxes !== null &&
+      netPrice !== null &&
+      integer(netPrice) > 0n
+        ? rounded(integer(method.marginAfterTaxes) * 10000n, integer(netPrice))
+        : null,
     marginPercent:
       margin !== null && netPrice !== null && integer(netPrice) > 0n
         ? rounded(integer(margin) * 10000n, integer(netPrice))

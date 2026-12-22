@@ -17,15 +17,16 @@ const columns: [SortColumn, string][] = [
   ["price", "Precio final"],
   ["cost", "Costo"],
   ["contribution", "Aporte"],
-  ["margin", "Ganancia"],
-  ["marginPercent", "Margen"],
-  ["suggestedFinal", "Sugerido"],
+  ["contributionPercent", "Margen de aporte"],
+  ["margin", "Ganancia con reparto"],
+  ["marginPercent", "Margen con reparto"],
+  ["suggestedFinal", "Precio con objetivo"],
 ];
 const filters = {
   all: "Todos",
   missing: "Sin costo",
   reference: "Costo provisorio",
-  loss: "En pérdida",
+  loss: "Aporte negativo",
   review: "Debajo del objetivo",
 };
 function matches(row: RecipeResult, filter: string) {
@@ -33,7 +34,9 @@ function matches(row: RecipeResult, filter: string) {
   if (filter === "reference")
     return row.advice.cost !== null && row.recipe.references.length > 0;
   if (filter === "loss")
-    return row.advice.margin !== null && Number(row.advice.margin) < 0;
+    return (
+      row.advice.contribution !== null && Number(row.advice.contribution) < 0
+    );
   if (filter === "review")
     return (
       row.advice.status === "review" ||
@@ -64,7 +67,9 @@ export function CostComparison({
   const missing = results.filter((r) => matches(r, "missing")).length;
   const references = results.filter((r) => matches(r, "reference")).length;
   const count = results.length - missing;
-  const estimated = results.filter((r) => r.advice.margin !== null).length;
+  const estimated = results.filter(
+    (r) => r.advice.contribution !== null,
+  ).length;
   return (
     <section
       aria-label="Rentabilidad por producto"
@@ -75,7 +80,7 @@ export function CostComparison({
           <h2 className="text-lg font-bold">Rentabilidad por producto</h2>
           <p className="mt-1 text-sm text-muted" role="status">
             {count} de {results.length} con costo · {references} provisorios ·{" "}
-            {estimated} con ganancia calculada
+            {estimated} con aporte calculado
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
@@ -103,9 +108,10 @@ export function CostComparison({
       </div>
 
       <p className="text-sm leading-relaxed text-muted">
-        El aporte es lo que queda de la venta sin IVA después del costo y la
-        comisión. Para calcular la ganancia se descuentan también IIBB y gastos
-        asignados. El margen se calcula sobre la venta sin IVA.
+        El aporte por venta descuenta IVA, insumos, comisión e IIBB. Las
+        columnas con reparto y el precio con objetivo muestran qué pasaría si
+        cada producto cubriera su parte de los fijos. Los porcentajes se
+        calculan sobre la venta sin IVA.
       </p>
       {rows.length ? (
         <div className="max-h-[68dvh] overflow-auto rounded-[9px] border border-line">
@@ -200,7 +206,8 @@ export function CostComparison({
                           ? "text-muted"
                           : Number(value) < 0
                             ? "font-bold text-red-700"
-                            : key === "margin" || key === "marginPercent"
+                            : key === "contribution" ||
+                                key === "contributionPercent"
                               ? "font-bold text-brand"
                               : key === "suggestedFinal" &&
                                   a.status === "review"
@@ -220,7 +227,8 @@ export function CostComparison({
                             >
                               —
                             </span>
-                          ) : key === "marginPercent" ? (
+                          ) : key === "marginPercent" ||
+                            key === "contributionPercent" ? (
                             quantity(value) + " %"
                           ) : (
                             money(value)

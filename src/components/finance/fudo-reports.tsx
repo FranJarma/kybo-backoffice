@@ -42,6 +42,7 @@ const caption = (h: ReportHeader) =>
 type Props = {
   fee: string | null;
   active: boolean;
+  onSaved: () => void;
   controls: React.ReactNode;
   scenarios: React.ReactNode;
   overrides: Map<string, string | null>;
@@ -166,6 +167,7 @@ async function request<T>(
 export function FudoReports({
   fee,
   active,
+  onSaved,
   controls,
   scenarios,
   overrides,
@@ -310,6 +312,7 @@ export function FudoReports({
           ...links,
         ]);
       setDraft(result);
+      onSaved();
       setHistory((old) =>
         old
           ? [result.header, ...old.filter((h) => h.id !== result.header.id)]
@@ -609,7 +612,9 @@ export function FudoReports({
                     aria-label="Punto de equilibrio"
                     className="space-y-3 rounded-[9px] border border-line p-3 text-sm"
                   >
-                    <h3 className="font-bold">Punto de equilibrio mensual</h3>
+                    <h3 className="font-bold">
+                      Equilibrio con precios históricos de Fudo
+                    </h3>
                     {!equilibrium ? (
                       <p>
                         Vinculá productos con costo y completá gastos del mes,
@@ -618,8 +623,9 @@ export function FudoReports({
                     ) : (
                       <>
                         <p>
-                          El aporte después de IVA, IIBB, comisión y reposición
-                          es del{" "}
+                          Con los importes cobrados en el período y los costos
+                          de reposición actuales, el aporte después de IVA, IIBB
+                          y comisión es del{" "}
                           <strong>{quantity(equilibrium.ratio)} %</strong> sobre{" "}
                           {money(equilibrium.gross)} de ventas con datos (
                           {equilibrium.units} de {totals.units} unidades). La

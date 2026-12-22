@@ -162,3 +162,39 @@ it("respeta ceros explícitos, redondeo hacia arriba y coma decimal", () => {
     suggestedBase: "1100.00",
   });
 });
+
+it("distingue un aporte positivo de un resultado negativo por el reparto de gastos", () => {
+  const can = {
+    ...data,
+    channels: [{ id: "counter" as const, enabled: true, finalBase: "1700.00" }],
+    basis: { ...data.basis, cost: "800.000000" },
+    overhead: {
+      month: "2026-12",
+      budgetTotal: "15000000.00",
+      expectedUnits: 3000,
+      iibbRate: "4.00",
+    },
+  };
+  const advice = recommendPrice(can, "counter", "0.00", "10.00");
+  expect(advice).toMatchObject({
+    contribution: "548.76",
+    contributionPercent: "39.06",
+    margin: "-4451.24",
+  });
+  expect(
+    recommendPrice(
+      { ...can, overhead: { ...can.overhead, expectedUnits: null } },
+      "counter",
+      "0.00",
+      null,
+    ),
+  ).toMatchObject({ contribution: "548.76", margin: null });
+  expect(
+    recommendPrice(
+      { ...can, overhead: { ...can.overhead, iibbRate: null } },
+      "counter",
+      "0.00",
+      null,
+    ).contribution,
+  ).toBeNull();
+});
