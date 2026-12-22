@@ -219,6 +219,7 @@ export function CostRecipes({
     data.overhead.budgetTotal === null ||
     data.overhead.expectedUnits === null ||
     data.overhead.iibbRate === null;
+  const [expensesOpen, setExpensesOpen] = useState(unknown);
   const draft =
     saved.budgetTotal === null ||
     saved.expectedUnits === null ||
@@ -281,7 +282,11 @@ export function CostRecipes({
           ? "La comisión total reemplaza a la del medio de pago."
           : ""}
       </p>
-      <details className="border-t border-line pt-3" open={unknown}>
+      <details
+        className="border-t border-line pt-3"
+        open={expensesOpen}
+        onToggle={(event) => setExpensesOpen(event.currentTarget.open)}
+      >
         <summary className="cursor-pointer text-sm font-semibold">
           Gastos fijos ·{" "}
           {unknown
