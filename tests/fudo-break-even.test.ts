@@ -3,6 +3,7 @@ import {
   breakEven,
   compareReceipts,
   projectMonth,
+  salesByProduct,
   salesWeek,
 } from "@/modules/fudo/break-even";
 
@@ -94,7 +95,15 @@ it("usa la última semana, compara los mismos días y separa tickets de producto
     row("2026-12-15", 6, 1200000),
     row("2026-12-21", 2, 400000),
   ];
-  const week = salesWeek(products, sales);
+  const week = salesWeek(products, [row("2026-12-14", 1, 100000), ...sales]);
+  expect(week.recorded).toEqual({
+    from: "2026-12-14",
+    to: "2026-12-21",
+    tickets: 5,
+    gross: "17000.00",
+    ticket: "3400.00",
+  });
+  expect(salesWeek(products, []).recorded).toBeNull();
   expect(week).toMatchObject({
     from: "2026-12-15",
     to: "2026-12-21",
@@ -145,5 +154,68 @@ it("pondera los aportes, cubre los fijos una vez y redondea el equilibrio hacia 
       5,
       10,
     ),
-  ).toMatchObject({ revenue: null, monthlyTickets: null, profit: "-1075.00" });
+  ).toMatchObject({
+    revenue: null,
+    dailyRevenue: null,
+    monthlyTickets: null,
+    profit: "-1075.00",
+  });
+});
+
+it("separa el faltante de aporte de la facturación adicional y redondea las metas hacia arriba", () => {
+  const groups = [
+    { id: "a", units: 5 },
+    { id: "b", units: 1 },
+  ];
+  const quotes = [
+    { id: "a", price: "100.00", netPrice: "80.00", contribution: "40.00" },
+  ];
+  const estimate = (ticket: string, budget: string, goal: string) =>
+    projectMonth(groups, quotes, budget, ticket, 2, 5, goal)!;
+  const p = estimate("100.00", "500.01", "10.00");
+  expect(p).toMatchObject({
+    gross: "1000.00",
+    netSales: "800.00",
+    vat: "200.00",
+    variables: "400.00",
+    coverage: "80.00",
+    totalContribution: "400.00",
+    profit: "-100.01",
+    dailyContribution: "80.00",
+    dailyFixed: "100.01",
+    dailyRevenue: "250.01",
+    revenueGap: "250.03",
+    ticketGap: "25.01",
+    dailyGap: "1",
+    goalTicket: "156.26",
+  });
+  expect(
+    Number(estimate(p.goalTicket!, "500.01", "10.00").margin),
+  ).toBeGreaterThanOrEqual(10);
+  expect(estimate("190.00", "500.01", "10.00")).toMatchObject({
+    ticketGap: "0.00",
+    dailyGap: "0",
+    revenueGap: "0.00",
+    coverage: "152.00",
+  });
+  expect(estimate("100.00", "0.00", "10.00").coverage).toBeNull();
+  expect(estimate("100.00", "500.01", "50.00").goalTicket).toBeNull();
+  expect(estimate("100.00", "500.01", "0.00").goalTicket).toBe(p.minimumTicket);
+});
+it("agrupa los nombres de Fudo por producto y conserva los costos desconocidos", () => {
+  const v = salesByProduct(
+    [
+      { id: "a", units: 5 },
+      { id: "a", units: 2 },
+      { id: "b", units: 1 },
+      { id: "", units: 3 },
+    ],
+    [
+      { id: "a", contribution: "548.76" },
+      { id: "b", contribution: null },
+    ],
+  );
+  expect(v.get("a")).toEqual({ sold: 7, total: "3841.32" });
+  expect(v.get("b")).toEqual({ sold: 1, total: null });
+  expect(v.has("")).toBe(false);
 });

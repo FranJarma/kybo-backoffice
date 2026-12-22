@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { money, quantity } from "@/lib/number-format";
 import { nameOrderKey } from "@/lib/name-order";
+import type { ProductSales } from "@/modules/fudo/break-even";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
@@ -12,11 +13,13 @@ import {
   type SortColumn,
 } from "@/modules/pricing/comparison";
 
-const columns: [SortColumn, string][] = [
+const allColumns: [SortColumn, string][] = [
   ["name", "Producto"],
+  ["total", "Aporte total"],
+  ["sold", "Vendidos"],
+  ["contribution", "Por unidad"],
   ["price", "Precio final"],
   ["cost", "Costo"],
-  ["contribution", "Aporte"],
   ["contributionPercent", "Margen de aporte"],
   ["margin", "Ganancia con reparto"],
   ["marginPercent", "Margen con reparto"],
@@ -49,12 +52,29 @@ function matches(row: RecipeResult, filter: string) {
 export function CostComparison({
   results,
   open,
+  sales,
+  period,
 }: {
+  sales: ReadonlyMap<string, ProductSales>;
+  period: string | null;
   results: RecipeResult[];
   open: (id: string) => void;
 }) {
-  const [sort, setSort] = useState<SortColumn>("name");
-  const [ascending, setAscending] = useState(true);
+  const [field, setSort] = useState<SortColumn>();
+  const [ascending, setAscending] = useState(false);
+  const [allocation, setAllocation] = useState(false);
+  const sort = field ?? (period ? "total" : "name");
+  const asc = field ? ascending : !period;
+  const columns = allColumns.filter(
+    ([key]) =>
+      (period || (key !== "total" && key !== "sold")) &&
+      (allocation ||
+        !["margin", "marginPercent", "suggestedFinal"].includes(key)),
+  );
+  const largest = Math.max(
+    0,
+    ...Array.from(sales.values(), (p) => Number(p.total)),
+  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
 
@@ -63,13 +83,11 @@ export function CostComparison({
     .filter(
       (r) => matches(r, filter) && nameOrderKey(r.product.name).includes(term),
     )
-    .sort((a, b) => compareResults(a, b, sort, ascending));
+    .sort((a, b) => compareResults(a, b, sort, asc, sales));
   const missing = results.filter((r) => matches(r, "missing")).length;
   const references = results.filter((r) => matches(r, "reference")).length;
   const count = results.length - missing;
-  const estimated = results.filter(
-    (r) => r.advice.contribution !== null,
-  ).length;
+
   return (
     <section
       aria-label="Rentabilidad por producto"
@@ -77,10 +95,9 @@ export function CostComparison({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">Rentabilidad por producto</h2>
+          <h2 className="text-lg font-bold">Aporte por producto</h2>
           <p className="mt-1 text-sm text-muted" role="status">
-            {count} de {results.length} con costo · {references} provisorios ·{" "}
-            {estimated} con aporte calculado
+            {count} de {results.length} con costo · {references} provisorios
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-2">
@@ -108,11 +125,30 @@ export function CostComparison({
       </div>
 
       <p className="text-sm leading-relaxed text-muted">
-        El aporte por venta descuenta IVA, insumos, comisión e IIBB. Las
-        columnas con reparto y el precio con objetivo muestran qué pasaría si
-        cada producto cubriera su parte de los fijos. Los porcentajes se
-        calculan sobre la venta sin IVA.
+        {period && (
+          <>
+            El aporte total multiplica las unidades vendidas del {period} por el
+            aporte de cada venta a precios y costos actuales.{" "}
+          </>
+        )}
+        El aporte por unidad descuenta IVA, insumos, comisión e IIBB. Los gastos
+        fijos se pagan con la suma de todos los aportes.
       </p>
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={allocation}
+          onChange={(e) => {
+            setAllocation(e.target.checked);
+            if (
+              !e.target.checked &&
+              ["margin", "marginPercent", "suggestedFinal"].includes(sort)
+            )
+              setSort(undefined);
+          }}
+        />
+        Mostrar precios y márgenes con gastos fijos repartidos
+      </label>
       {rows.length ? (
         <div className="max-h-[68dvh] overflow-auto rounded-[9px] border border-line">
           <table
@@ -123,17 +159,13 @@ export function CostComparison({
               <tr>
                 {columns.map(([id, label]) => {
                   const Icon =
-                    id !== sort ? ArrowUpDown : ascending ? ArrowUp : ArrowDown;
+                    id !== sort ? ArrowUpDown : asc ? ArrowUp : ArrowDown;
                   return (
                     <th
                       scope="col"
                       key={id}
                       aria-sort={
-                        sort !== id
-                          ? "none"
-                          : ascending
-                            ? "ascending"
-                            : "descending"
+                        sort !== id ? "none" : asc ? "ascending" : "descending"
                       }
                       className={
                         id === "name" ? "sticky left-0 bg-brand text-left" : ""
@@ -147,7 +179,11 @@ export function CostComparison({
                         }
                         onClick={() => {
                           setSort(id);
-                          setAscending(id === sort ? !ascending : true);
+                          setAscending(
+                            id === sort
+                              ? !asc
+                              : id !== "total" && id !== "sold",
+                          );
                         }}
                       >
                         {label}
@@ -200,7 +236,13 @@ export function CostComparison({
                     </th>
                     {columns.slice(1).map(([key]) => {
                       if (key === "name") return null;
-                      const value = a[key];
+                      const impact = sales.get(product.id);
+                      const value =
+                        key === "total"
+                          ? (impact?.total ?? null)
+                          : key === "sold"
+                            ? (impact?.sold.toString() ?? null)
+                            : a[key];
                       const color =
                         value === null
                           ? "text-muted"
@@ -221,12 +263,37 @@ export function CostComparison({
                           {value === null ? (
                             <span
                               title={
-                                a.pending.join(" · ") || "Objetivo inviable"
+                                (key === "total" || key === "sold") && !impact
+                                  ? "Sin ventas vinculadas"
+                                  : a.pending.join(" · ") || "Faltan datos"
                               }
                               aria-label="Pendiente"
                             >
                               —
                             </span>
+                          ) : key === "sold" ? (
+                            quantity(value)
+                          ) : key === "total" ? (
+                            <div className="min-w-28 font-bold">
+                              {money(value)}
+                              {largest > 0 && Number(value) > 0 && (
+                                <div
+                                  className="mt-1 h-1.5 rounded-sm bg-slate-100"
+                                  aria-hidden="true"
+                                >
+                                  <div
+                                    className="h-full rounded-sm bg-blue"
+                                    style={{
+                                      width:
+                                        Math.min(
+                                          100,
+                                          (Number(value) * 100) / largest,
+                                        ) + "%",
+                                    }}
+                                  />
+                                </div>
+                              )}
+                            </div>
                           ) : key === "marginPercent" ||
                             key === "contributionPercent" ? (
                             quantity(value) + " %"
@@ -247,7 +314,7 @@ export function CostComparison({
       )}
       <p className="text-xs leading-relaxed text-muted">
         {rows.length} de {results.length} productos y combos. El guion indica
-        que el valor no se puede calcular. Los costos provisorios incluyen
+        que faltan datos o ventas vinculadas. Los costos provisorios incluyen
         referencias, compras pendientes de confirmar o preparaciones sin
         valuación. Abrí el producto para ver el desglose.
       </p>

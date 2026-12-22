@@ -119,6 +119,26 @@ test("admin simulates BOB, local costs and selling price before a single version
           "</script></body></html>",
       });
     if (url.pathname === "/api/finance/fudo") {
+      if (url.searchParams.get("projection") === "week")
+        return route.fulfill({
+          json: {
+            from: "2026-05-01",
+            to: "2026-05-02",
+            days: 2,
+            units: 100,
+            groups: [{ name: "Latte", amount: 15000000, units: 100 }],
+            links: [],
+            tickets: 50,
+            ticket: "3000.00",
+            recorded: {
+              from: "2026-05-01",
+              to: "2026-05-02",
+              tickets: 50,
+              ticket: "3000.00",
+              gross: "150000.00",
+            },
+          },
+        });
       if (req.method() === "GET") return route.fulfill({ json: [] });
       const data = req.postDataJSON();
       reports.push(data);
@@ -146,6 +166,20 @@ test("admin simulates BOB, local costs and selling price before a single version
   });
   await page.goto("/__costing");
   await page.addScriptTag({ path: file });
+  const summary = page.getByRole("region", {
+    name: "Rentabilidad del negocio",
+  });
+  await expect(summary).toContainText("Pérdida estimada");
+  await expect(summary).toContainText("150.000,00");
+  await summary.getByRole("button", { name: "Presentar al equipo" }).click();
+  const meeting = page.getByRole("dialog", { name: "Resumen para el equipo" });
+  await expect(meeting).toBeVisible();
+  await expect(meeting.getByRole("textbox")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(meeting).toBeHidden();
+  await summary.getByLabel("Ticket promedio ($)").fill("12000");
+  await expect(summary).toContainText("Ganancia estimada");
+  await page.getByRole("tab", { name: "Recetas y precios" }).click();
   const detail = page.getByRole("region", { name: "Análisis de la receta" });
   await expect(detail).toContainText("922,54");
   await expect(detail).toContainText("2.300,00");
@@ -154,6 +188,10 @@ test("admin simulates BOB, local costs and selling price before a single version
     name: "Comparación por unidad vendida",
   });
   await expect(comparison).toContainText("922,54");
+  await expect(summary.getByLabel("Ticket promedio ($)")).toHaveValue("12000");
+  await page
+    .getByLabel("Mostrar precios y márgenes con gastos fijos repartidos")
+    .check();
   await expect(comparison).toContainText("2.300,00");
   await comparison.getByRole("button", { name: "Ganancia" }).click();
   await expect(

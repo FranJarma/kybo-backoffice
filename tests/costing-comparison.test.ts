@@ -178,3 +178,23 @@ it("el costeo incluye las explosivas con merma una sola vez sin cambiar la opciÃ
   group.options[2].components = [{ ...component, itemId: "tapioca" }];
   expect(withCostingPearls([p], items)).toEqual([p]);
 });
+
+it("ordena por aporte total y deja los productos sin vÃ­nculo al final", () => {
+  const rows = ["b", "a", "c"].map(
+    (id) => ({ product: { id, name: id } }) as RecipeResult,
+  );
+  const sales = new Map([
+    ["b", { sold: 4, total: "80.00" }],
+    ["a", { sold: 1, total: "100.00" }],
+  ]);
+  expect(
+    rows
+      .sort((a, b) => compareResults(a, b, "total", false, sales))
+      .map((r) => r.product.id),
+  ).toEqual(["a", "b", "c"]);
+  expect(
+    rows
+      .sort((a, b) => compareResults(a, b, "sold", false, sales))
+      .map((r) => r.product.id),
+  ).toEqual(["b", "a", "c"]);
+});

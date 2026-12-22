@@ -19,7 +19,6 @@ import {
 import type { SaleChannel } from "@/modules/sales/types";
 import { FudoReports } from "./fudo-reports";
 import { MonthlyProjection } from "./monthly-projection";
-import { CostComparison } from "./costing-comparison";
 import { CostPortions } from "./costing-portions";
 import { emptyPortions, simulatePortions } from "@/modules/pricing/portions";
 import { CostField, Stat } from "./costing-fields";
@@ -30,13 +29,13 @@ const channels = {
   ubereats: "Uber Eats",
 };
 const statuses = {
-  positive: "Aporta a los gastos fijos",
+  positive: "Aporte positivo",
   zero: "Cubre los costos variables",
   negative: "Pierde por venta",
   pending: "Faltan datos",
 };
 const tone = {
-  positive: "text-emerald-700",
+  positive: "text-brand",
   zero: "text-amber-800",
   negative: "text-red-700",
   pending: "text-muted",
@@ -211,7 +210,7 @@ export function CostRecipes({
   function openRecipe(id: string) {
     setFilter("all");
     setSearch("");
-    updateQuery({ view: null, product: id }, "replace");
+    updateQuery({ view: "recipes", product: id }, "replace");
     window.scrollTo({ top: 0 });
   }
   const incomplete = results.filter((r) => r.advice.cost === null);
@@ -225,8 +224,17 @@ export function CostRecipes({
     saved.expectedUnits === null ||
     saved.iibbRate == null ||
     Object.keys(temporary).length > 0;
+  const assumptions = (
+    <>
+      {scenario}
+      {fee !== null ? " · Comisión " + quantity(fee) + " %" : ""}
+      {data.overhead.iibbRate !== null
+        ? " · IIBB " + quantity(data.overhead.iibbRate) + " %"
+        : ""}
+    </>
+  );
   const controls = (
-    <section className={panel + " space-y-3"}>
+    <section className={compare ? "space-y-3" : panel + " space-y-3"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="grid gap-1 text-sm font-medium">
           Canal de venta
@@ -368,15 +376,28 @@ export function CostRecipes({
   );
   return (
     <div className="space-y-4">
-      {!fudo && controls}
+      {!fudo && !compare && controls}
       <MonthlyProjection
         key={weekRevision}
-        active={compare && !blocked}
+        active={compare}
+        blocked={blocked}
         branchId={snapshot.branchId}
         budget={data.overhead.budgetTotal}
         results={results}
-        scenario={scenario}
-      />
+        assumptions={assumptions}
+        goal={percentInput(settings.target)}
+        openRecipe={openRecipe}
+      >
+        <details className={panel} key="assumptions">
+          <summary className="cursor-pointer text-sm font-semibold">
+            Ajustar gastos, impuestos, canal y margen objetivo
+          </summary>
+          <div className="mt-3 space-y-3">
+            {controls}
+            {scenarios}
+          </div>
+        </details>
+      </MonthlyProjection>
       <FudoReports
         onSaved={() => setWeekRevision((v) => v + 1)}
         active={fudo}
@@ -391,14 +412,12 @@ export function CostRecipes({
         scenario={scenario}
         open={openRecipe}
       />
-      {!fudo && scenarios}
+      {!fudo && !compare && scenarios}
       {fudo ? null : blocked ? (
         <p className="text-sm text-muted">
           Corregí los datos indicados para volver a calcular los precios.
         </p>
-      ) : compare ? (
-        <CostComparison results={results} open={openRecipe} />
-      ) : (
+      ) : compare ? null : (
         <>
           {incomplete.length > 0 && (
             <details className={panel}>
@@ -478,12 +497,23 @@ export function CostRecipes({
                     <span className="block font-semibold">{p.name}</span>
                     <span className="mt-1 flex flex-wrap justify-between gap-1 text-xs">
                       <span className={tone[status(advice.contribution)]}>
-                        {statuses[status(advice.contribution)]}
+                        {advice.contribution === null
+                          ? "Faltan datos"
+                          : Number(advice.contribution) < 0
+                            ? "Pérdida por venta"
+                            : advice.contributionPercent === null
+                              ? "Aporte por venta"
+                              : `Aporte · ${quantity(advice.contributionPercent)} %`}
                       </span>
-                      <span className="font-semibold tabular-nums">
-                        {advice.contribution !== null
-                          ? money(advice.contribution)
-                          : "—"}
+                      <span
+                        className={
+                          "font-semibold tabular-nums " +
+                          tone[status(advice.contribution)]
+                        }
+                      >
+                        {advice.contribution === null
+                          ? "—"
+                          : money(advice.contribution)}
                       </span>
                     </span>
                   </button>
@@ -502,18 +532,14 @@ export function CostRecipes({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p
-                      className={
-                        "text-sm font-semibold " + tone[status(a.contribution)]
-                      }
-                    >
-                      {statuses[status(a.contribution)]}
-                      {a.contributionPercent &&
-                        " · " +
-                          quantity(a.contributionPercent) +
-                          " % de la venta sin IVA"}
-                    </p>
                     <h2 className="text-xl font-bold">{product.name}</h2>
+                    <p className={"text-sm " + tone[status(a.contribution)]}>
+                      {a.contributionPercent !== null
+                        ? "Margen antes de gastos fijos · " +
+                          quantity(a.contributionPercent) +
+                          " % de la venta sin IVA"
+                        : statuses[status(a.contribution)]}
+                    </p>
                   </div>
                   <Button size="sm" variant="outline" asChild>
                     <Link
@@ -645,9 +671,17 @@ export function CostRecipes({
                   />
                 </dl>
                 <p className="text-sm text-muted">
-                  El aporte descuenta IVA, costo de reposición, comisión e IIBB.
-                  Con la suma de los aportes se pagan los gastos fijos del
-                  negocio.{" "}
+                  {a.contribution === null
+                    ? "Faltan datos para saber cuánto deja esta venta."
+                    : Number(a.contribution) < 0
+                      ? "La venta pierde " +
+                        money(a.contribution.slice(1)) +
+                        " antes de pagar gastos fijos."
+                      : Number(a.contribution) === 0
+                        ? "La venta solo cubre sus costos variables."
+                        : "De cada venta quedan " +
+                          money(a.contribution) +
+                          " para pagar alquiler, sueldos y demás gastos fijos. Kybo gana cuando el aporte de todas las ventas supera esos gastos."}{" "}
                   <button
                     type="button"
                     className="font-semibold text-blue underline"
@@ -664,9 +698,9 @@ export function CostRecipes({
                     Simular precio con gastos repartidos
                   </summary>
                   <p className="my-2 text-muted">
-                    Este cálculo reparte los fijos según los productos
-                    previstos. Un resultado negativo acá puede coexistir con un
-                    aporte positivo en cada venta.
+                    Los gastos se reparten entre los productos previstos. Es una
+                    referencia para simular precios. Para saber si el local
+                    gana, mirá el resultado mensual.
                   </p>
                   <dl className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                     <Stat label="Gastos asignados" value={a.overhead} />
