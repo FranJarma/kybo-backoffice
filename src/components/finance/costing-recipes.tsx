@@ -459,6 +459,104 @@ export function CostRecipes({
                     </Link>
                   </Button>
                 </div>
+                {product.combo?.length || product.recipe?.groups.length ? (
+                  <div>
+                    <h3 className="font-bold">Opciones de la receta</h3>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      {product.combo?.map((g) => (
+                        <label
+                          key={g.id}
+                          className="grid min-w-0 gap-1 text-sm"
+                        >
+                          {g.name} × {g.quantity}
+                          <Select
+                            className={field}
+                            value={choices[g.id] ?? g.options[0]?.id ?? ""}
+                            onChange={(e) =>
+                              setChoices({ ...choices, [g.id]: e.target.value })
+                            }
+                          >
+                            {g.options.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </label>
+                      ))}
+                      {product.recipe?.groups.map((g) => {
+                        const active = g.options.filter((o) => o.enabled);
+                        const current = active.find(
+                          (o) => (counts[o.id] ?? o.defaultCount) > 0,
+                        );
+                        return g.max === 1 ? (
+                          <label
+                            key={g.id}
+                            className="grid min-w-0 gap-1 text-sm"
+                          >
+                            {g.name}
+                            <Select
+                              className={field}
+                              value={current?.id ?? ""}
+                              onChange={(e) =>
+                                setCounts({
+                                  ...counts,
+                                  ...Object.fromEntries(
+                                    active.map((o) => [
+                                      o.id,
+                                      o.id === e.target.value ? 1 : 0,
+                                    ]),
+                                  ),
+                                })
+                              }
+                            >
+                              {(!g.min || !current) && (
+                                <option value="">
+                                  {g.min ? "Elegí una opción" : "Sin adicional"}
+                                </option>
+                              )}
+                              {active.map((o) => (
+                                <option value={o.id} key={o.id}>
+                                  {o.name}
+                                </option>
+                              ))}
+                            </Select>
+                          </label>
+                        ) : (
+                          <fieldset
+                            key={g.id}
+                            className="col-span-full space-y-2"
+                          >
+                            <legend className="text-sm font-medium">
+                              {g.name} · {g.min} a {g.max}
+                            </legend>
+                            {active.map((o) => (
+                              <label
+                                key={o.id}
+                                className="flex items-center justify-between gap-2 text-sm"
+                              >
+                                {o.name}
+                                <input
+                                  type="number"
+                                  className="form-control w-20"
+                                  min={0}
+                                  max={Math.min(g.max, o.maxCount)}
+                                  value={counts[o.id] ?? o.defaultCount}
+                                  onChange={(e) =>
+                                    setCounts({
+                                      ...counts,
+                                      [o.id]: Number(e.target.value),
+                                    })
+                                  }
+                                />
+                              </label>
+                            ))}
+                          </fieldset>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 {selected.issues.map((m, i) => (
                   <p className="text-sm text-amber-900" key={i}>
                     {m}
@@ -556,106 +654,6 @@ export function CostRecipes({
                     ))}
                   </dl>
                 </details>
-                {product.combo?.length || product.recipe?.groups.length ? (
-                  <details>
-                    <summary className="cursor-pointer text-sm font-semibold">
-                      Simular opciones de la receta
-                    </summary>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      {product.combo?.map((g) => (
-                        <label
-                          key={g.id}
-                          className="grid min-w-0 gap-1 text-sm"
-                        >
-                          {g.name} × {g.quantity}
-                          <Select
-                            className={field}
-                            value={choices[g.id] ?? g.options[0]?.id ?? ""}
-                            onChange={(e) =>
-                              setChoices({ ...choices, [g.id]: e.target.value })
-                            }
-                          >
-                            {g.options.map((o) => (
-                              <option key={o.id} value={o.id}>
-                                {o.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </label>
-                      ))}
-                      {product.recipe?.groups.map((g) => {
-                        const active = g.options.filter((o) => o.enabled);
-                        const current = active.find(
-                          (o) => (counts[o.id] ?? o.defaultCount) > 0,
-                        );
-                        return g.max === 1 ? (
-                          <label
-                            key={g.id}
-                            className="grid min-w-0 gap-1 text-sm"
-                          >
-                            {g.name}
-                            <Select
-                              className={field}
-                              value={current?.id ?? ""}
-                              onChange={(e) =>
-                                setCounts({
-                                  ...counts,
-                                  ...Object.fromEntries(
-                                    active.map((o) => [
-                                      o.id,
-                                      o.id === e.target.value ? 1 : 0,
-                                    ]),
-                                  ),
-                                })
-                              }
-                            >
-                              {(!g.min || !current) && (
-                                <option value="">
-                                  {g.min ? "Elegí una opción" : "Sin adicional"}
-                                </option>
-                              )}
-                              {active.map((o) => (
-                                <option value={o.id} key={o.id}>
-                                  {o.name}
-                                </option>
-                              ))}
-                            </Select>
-                          </label>
-                        ) : (
-                          <fieldset
-                            key={g.id}
-                            className="col-span-full space-y-2"
-                          >
-                            <legend className="text-sm font-medium">
-                              {g.name} · {g.min} a {g.max}
-                            </legend>
-                            {active.map((o) => (
-                              <label
-                                key={o.id}
-                                className="flex items-center justify-between gap-2 text-sm"
-                              >
-                                {o.name}
-                                <input
-                                  type="number"
-                                  className="form-control w-20"
-                                  min={0}
-                                  max={Math.min(g.max, o.maxCount)}
-                                  value={counts[o.id] ?? o.defaultCount}
-                                  onChange={(e) =>
-                                    setCounts({
-                                      ...counts,
-                                      [o.id]: Number(e.target.value),
-                                    })
-                                  }
-                                />
-                              </label>
-                            ))}
-                          </fieldset>
-                        );
-                      })}
-                    </div>
-                  </details>
-                ) : null}
                 <div>
                   <h3 className="font-bold">Insumos por venta</h3>
                   <p className="text-xs text-muted">
@@ -675,7 +673,9 @@ export function CostRecipes({
                           <p className="text-xs text-muted">
                             {quantity(l.quantity, l.unit)} ·{" "}
                             {quote.unpriced.has(l.itemId)
-                              ? "Precio de compra pendiente"
+                              ? quote.overrides.has(l.itemId)
+                                ? "Precio mayorista · flete pendiente"
+                                : "Precio de compra pendiente"
                               : source[l.source]}
                           </p>
                         </div>

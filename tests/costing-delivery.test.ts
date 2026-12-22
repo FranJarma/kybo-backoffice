@@ -93,6 +93,72 @@ it("converts 2600 Bs once and charges shipping by box, even before the packaging
     ).cost,
   ).toBe("742.000000");
 });
+
+it("cotiza el kilo de explosivas sin flete sin alterar el pedido ni el reparto del vaso", () => {
+  const stock: Ingredient[] = [
+    ...items,
+    { ...items[2], id: "mango", pack: "pearls" },
+    { ...items[2], id: "mora", pack: "pearls", cost: null },
+  ];
+  const saved: CostSettings = {
+    ...scenario,
+    shipments: [
+      {
+        boxes: "5",
+        free: "1",
+        freight: "390000",
+        totalBob: "4700",
+        lines: [
+          ...scenario.shipments[0].lines,
+          { itemId: "all-pearls", quantity: "24", amount: "", currency: "BOB" },
+        ],
+      },
+    ],
+  };
+  const prior = quoteShipments(saved, stock);
+  for (const pearlsBobPerKg of ["82,50", "82.5"]) {
+    const q = quoteShipments({ ...saved, pearlsBobPerKg }, stock);
+    expect(q.errors).toEqual([]);
+    expect(q.pearlsArsPerKg).toBe("13860.00");
+    expect(q.shipments).toEqual(prior.shipments);
+    expect(q.shipments[0].lines[0]).toMatchObject({
+      goodsPerUnit: "436.800000",
+      freightPerUnit: "215.744680",
+      perUnit: "652.544680",
+    });
+    expect(q.overrides.get("cup")).toBe("652.544680");
+    expect(q.overrides.has("raw")).toBe(false);
+    for (const itemId of ["mango", "mora"]) {
+      expect(q.overrides.get(itemId)).toBe("13.860000");
+      const cost = costRecipe(
+        [{ itemId, quantity: "42.105264" }],
+        stock,
+        q.overrides,
+        q.unpriced,
+      );
+      expect(cost.cost).toBe("583.578959");
+      expect(cost.references).toContain("Perlas");
+    }
+  }
+  expect(
+    quoteShipments(
+      { ...saved, pearlsBobPerKg: "82,50", rate: "170" },
+      stock,
+    ).overrides.get("mora"),
+  ).toBe("14.025000");
+  expect(quoteShipments({ ...saved, pearlsBobPerKg: "" }, stock)).toEqual(
+    prior,
+  );
+  for (const [rate, pearlsBobPerKg] of [
+    ["", "82"],
+    ["168", "-1"],
+    ["168", "0"],
+    ["168", "1,234"],
+  ])
+    expect(
+      quoteShipments({ ...saved, rate, pearlsBobPerKg }, stock).errors.length,
+    ).toBeGreaterThan(0);
+});
 it("prorates a mixed box by value, respects kg and propagates through cooked yields", () => {
   const q = quoteShipments(
     {

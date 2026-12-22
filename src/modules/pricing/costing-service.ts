@@ -26,7 +26,11 @@ import {
   type CostSettings,
   type Ingredient,
 } from "./shipments";
-import type { CostProduct, CostSnapshot } from "./recipe-analysis";
+import {
+  withCostingPearls,
+  type CostProduct,
+  type CostSnapshot,
+} from "./recipe-analysis";
 
 export async function requireCostingAdmin(db: AppDb | Tx, actor: Actor) {
   const ctx = await requireOperationalContext(db, actor, actor.branchId ?? "");
@@ -245,6 +249,7 @@ export async function readCosting(
         branchId,
         period,
       );
+      const items = await readInputs(tx, branchId);
       return {
         branchId,
         branchName: branch.name,
@@ -256,8 +261,8 @@ export async function readCosting(
         })),
         overhead: { month: period, budgetTotal, expectedUnits, iibbRate },
         methods,
-        products: await catalog(tx, branchId),
-        items: await readInputs(tx, branchId),
+        products: withCostingPearls(await catalog(tx, branchId), items),
+        items,
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -270,6 +275,7 @@ const saveInput = z
     settings: z
       .object({
         rate: amount,
+        pearlsBobPerKg: amount.optional(),
         boxPrice: amount,
         target: amount,
         pedidosya: amount,

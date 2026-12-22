@@ -8,8 +8,13 @@ import {
 } from "@/modules/pricing/comparison";
 import {
   costRecipe,
+  withCostingPearls,
   type CostProduct,
 } from "@/modules/pricing/recipe-analysis";
+import {
+  defaultSelections,
+  resolveComposition,
+} from "@/modules/recipes/composition";
 import type { Ingredient } from "@/modules/pricing/shipments";
 
 function drink(name: string, disabled = false): CostProduct {
@@ -121,4 +126,55 @@ it("estimates an unvalued preparation only from complete inputs and labels it pr
   expect(
     costRecipe(recipe, [{ ...base, cost: "1.000000" }, raw], new Map()).cost,
   ).toBe("200.000000");
+});
+
+it("el costeo incluye las explosivas con merma una sola vez sin cambiar la opción de caja", () => {
+  const p = drink("frozen");
+  const group = p.recipe!.groups[0];
+  const component = {
+    itemId: "p",
+    name: "Perlas",
+    quantity: "40.000000",
+    wastePercent: "5.00",
+    baseUnit: "g",
+    archived: false,
+  };
+  group.options[0].kind = "instruction";
+  group.options[1].components = [component];
+  group.options.forEach((o) => (o.prices = { counter: "0.00" }));
+  const items: Ingredient[] = [
+    {
+      id: "p",
+      name: "Perlas",
+      unit: "g",
+      cost: "15.000000",
+      pack: "pearls",
+      source: "inventory",
+    },
+  ];
+  const [product] = withCostingPearls([p], items);
+  const config = product.recipe!;
+  expect(defaultSelections(p.recipe!)).toEqual([
+    { recipeModifierOptionId: "frozennone", count: 1 },
+  ]);
+  const base = resolveComposition(config, defaultSelections(config), "counter");
+  expect(base.components.map((c) => c.quantity)).toEqual(["42.105264"]);
+  expect(base.surcharge).toBe("0.00");
+  expect(
+    resolveComposition(config, defaultSelections(p.recipe!), "counter")
+      .components,
+  ).toEqual([]);
+  expect(withCostingPearls([product], items)).toEqual([product]);
+  const fixed = { ...p, recipe: { ...p.recipe!, fixed: [component] } };
+  expect(withCostingPearls([fixed], items)).toEqual([fixed]);
+  group.options[1].enabled = false;
+  expect(withCostingPearls([p], items)).toEqual([p]);
+  group.options[1].enabled = true;
+  group.options[1].prices.counter = "500.00";
+  expect(withCostingPearls([p], items)).toEqual([p]);
+  group.options[1].prices.counter = "0.00";
+  group.options[0].defaultCount = 0;
+  group.options[2].defaultCount = 1;
+  group.options[2].components = [{ ...component, itemId: "tapioca" }];
+  expect(withCostingPearls([p], items)).toEqual([p]);
 });
