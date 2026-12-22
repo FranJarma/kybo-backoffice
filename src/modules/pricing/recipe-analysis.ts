@@ -55,6 +55,60 @@ export type CostSnapshot = {
   settings: CostSettings;
   revision: number;
 };
+// Defaults for the costing dashboard only. Never change the POS configuration.
+export function withCostingPearls(
+  products: CostProduct[],
+  items: Ingredient[],
+): CostProduct[] {
+  const pearls = new Set(
+    items.filter((i) => i.pack === "pearls").map((i) => i.id),
+  );
+  const cooked = new Set(
+    items.filter((i) => i.pack === "cooked").map((i) => i.id),
+  );
+  return products.map((product) => {
+    const { recipe } = product;
+    if (
+      product.direct ||
+      product.combo?.length ||
+      recipe?.model !== "configurable" ||
+      recipe.fixed.some((c) => pearls.has(c.itemId) || cooked.has(c.itemId))
+    )
+      return product;
+    const groups = recipe.groups.map((group) => {
+      const current = group.options.find(
+        (o) => o.enabled && o.defaultCount > 0,
+      );
+      if (
+        group.max !== 1 ||
+        current?.kind !== "instruction" ||
+        current.components.length ||
+        Object.values(current.prices).some((price) => price !== "0.00")
+      )
+        return group;
+      const choice = group.options.find(
+        (o) =>
+          o.enabled &&
+          o.maxCount > 0 &&
+          o.kind === "composition" &&
+          o.components.length === 1 &&
+          !o.components[0].archived &&
+          pearls.has(o.components[0].itemId) &&
+          Object.values(o.prices).every((price) => price === "0.00"),
+      );
+      if (!choice) return group;
+      return {
+        ...group,
+        options: group.options.map((o) => ({
+          ...o,
+          defaultCount: o === choice ? 1 : 0,
+        })),
+      };
+    });
+    return { ...product, recipe: { ...recipe, groups } };
+  });
+}
+
 type Rate = {
   value: string | null;
   changed: boolean;
@@ -100,9 +154,8 @@ export function costRecipe(
     if (cache.has(id)) return cache.get(id)!;
     const override = overrides.has(id);
     if (
-      !override &&
-      item.cost !== null &&
-      (item.source === "reference" || unpriced?.has(id))
+      unpriced?.has(id) ||
+      (!override && item.cost !== null && item.source === "reference")
     )
       references.add(item.name);
     let value: Rate = {

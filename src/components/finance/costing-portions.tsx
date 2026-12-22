@@ -59,6 +59,13 @@ export function CostPortions({
   if (!groups.length && !ice && !pearls.length) return null;
   return (
     <div className="min-w-0 space-y-2">
+      {selected > 0 && (
+        <p className="text-sm text-muted">
+          Perlas explosivas seleccionadas en {selected}{" "}
+          {selected === 1 ? "receta" : "recetas"}. Podés cambiar el sabor o
+          elegir «Sin perlas» en cada receta. En caja se elige por pedido.
+        </p>
+      )}
       {!!groups.length && (
         <details className="rounded-[9px] bg-surface px-3 py-2.5">
           <summary className="cursor-pointer text-sm font-semibold">
@@ -89,7 +96,7 @@ export function CostPortions({
                       setCounts(applyChoice(g.bindings, e.target.value, counts))
                     }
                   >
-                    <option value="">Según cada receta</option>
+                    <option value="">Selección inicial del costeo</option>
                     {mixed && (
                       <option disabled value="mixed">
                         Opciones individuales

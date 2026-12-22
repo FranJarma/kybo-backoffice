@@ -35,6 +35,7 @@ export type QuoteLine = {
 };
 export type CostSettings = {
   rate: string;
+  pearlsBobPerKg?: string;
   boxPrice: string;
   target: string;
   pedidosya: string;
@@ -102,6 +103,8 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
   for (const key of ["pedidosya", "ubereats"] as const)
     if (settings[key] && percentInput(settings[key]) === null)
       errors.push("Revisá la comisión del canal.");
+  const convert = (bob: bigint, fx: string) =>
+    roundedDivision(bob * integer(fx), SCALE);
   const unpriced = new Set<string>();
   const index = new Map(purchaseItems(items).map((i) => [i.id, i]));
   const used = new Set<string>(),
@@ -152,8 +155,6 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       errors.push(
         prefix + "el total en Bs requiere cotización y todas las líneas en Bs.",
       );
-    const convert = (bob: bigint, fx: string) =>
-      roundedDivision(bob * integer(fx), SCALE);
     let assigned = 0n;
     const lines = shipment.lines.map((line) => {
       const item = index.get(line.itemId);
@@ -262,27 +263,51 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
           ids.forEach((id) =>
             overrides.set(id, invalid ? null : six(unitCost!)),
           );
+        const perUnit = (value: bigint | null) =>
+          value === null || !valid || !units || !item
+            ? null
+            : six(
+                roundedDivision(
+                  value * 10000n * SCALE * (item.unit === "unit" ? 1n : 1000n),
+                  units,
+                ),
+              );
         return {
           goods: net === null ? null : cents(net),
           shipping: shipping === null ? null : cents(shipping),
-          perUnit:
-            landed === null
-              ? null
-              : six(
-                  roundedDivision(
-                    landed *
-                      10000n *
-                      SCALE *
-                      (item!.unit === "unit" ? 1n : 1000n),
-                    units!,
-                  ),
-                ),
+          goodsPerUnit: perUnit(net),
+          freightPerUnit: perUnit(shipping),
+          perUnit: perUnit(landed),
         };
       }),
     };
   });
+  // A replacement quote must not change the allocation of a previous invoice.
+  let pearlsArsPerKg: string | null = null;
+  const raw = settings.pearlsBobPerKg?.trim();
+  if (raw) {
+    const bob = readAmount(
+      /^\d+\.\d{1,2}$/.test(raw) ? raw.replace(".", ",") : raw,
+      2,
+      true,
+    );
+    const kg = bob && rate ? convert(integer(bob), rate) : 0n;
+    if (kg <= 0n || kg >= 10n ** 14n) {
+      errors.push(
+        "Revisá el precio por kilo de las perlas y la cotización del boliviano.",
+      );
+    } else {
+      pearlsArsPerKg = cents(kg);
+      for (const item of items) {
+        if (item.pack !== "pearls") continue;
+        overrides.set(item.id, six(kg * 10n)); // ARS cents/kg to millionths/g
+        unpriced.add(item.id);
+      }
+    }
+  }
   for (const id of duplicates) overrides.set(id, null);
   return {
+    pearlsArsPerKg,
     shipments: shipments.slice(0, settings.shipments.length),
     overrides,
     unpriced,

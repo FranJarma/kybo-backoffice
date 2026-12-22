@@ -48,6 +48,25 @@ export function CostOrders({ settings, items, change, quote }: Props) {
   };
   return (
     <div className="space-y-4">
+      <section className={panel}>
+        <h2 className="text-lg font-bold">Perlas explosivas</h2>
+        <div className="grid items-end gap-3 sm:grid-cols-2">
+          <CostField
+            label="Precio mayorista (Bs/kg)"
+            value={settings.pearlsBobPerKg ?? ""}
+            onChange={(pearlsBobPerKg) => change({ pearlsBobPerKg })}
+            placeholder="Usar costo del pedido"
+          />
+          <dl>
+            <Stat label="Costo por kg sin flete" value={quote.pearlsArsPerKg} />
+          </dl>
+        </div>
+        <p className="text-sm text-muted">
+          Este precio se aplica a todos los sabores con la cotización actual,
+          sin sumar flete ni modificar los pedidos. Dejalo vacío para volver al
+          costo del pedido o al de Kybo.
+        </p>
+      </section>
       <div className="grid items-end gap-3 sm:grid-cols-[1fr_200px]">
         <p className="text-sm text-muted">
           Ingresá el importe total de cada insumo. Si conocés el flete real,
@@ -148,7 +167,8 @@ export function CostOrders({ settings, items, change, quote }: Props) {
               <p className="rounded-[9px] bg-amber-50 p-3 text-sm text-amber-900">
                 Faltan desglosar {quantity(calc.unassignedBob)} Bs y{" "}
                 {money(calc.unassignedShipping)} de envío. Las líneas sin
-                importe conservan el costo disponible en Kybo.
+                importe usan el precio de reposición disponible o el costo de
+                Kybo.
               </p>
             )}
             {s.lines.map((l, j) => {
@@ -189,11 +209,18 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                   />
                   <div className="text-sm tabular-nums">
                     <p className="text-xs text-muted">
-                      Envío{" "}
+                      Flete de la línea{" "}
                       {value.shipping === null
                         ? "pendiente"
                         : money(value.shipping)}
                     </p>
+                    {value.goodsPerUnit !== null &&
+                      value.freightPerUnit !== null && (
+                        <p className="mt-1 text-xs text-muted">
+                          Por {unit} · Mercadería {money(value.goodsPerUnit)} +
+                          flete {money(value.freightPerUnit)}
+                        </p>
+                      )}
                     <p className="py-2 font-semibold">
                       {value.perUnit
                         ? money(value.perUnit) + " / " + unit
