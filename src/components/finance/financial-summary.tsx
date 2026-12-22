@@ -85,11 +85,10 @@ export function FinancialSummary({
                 />
               </div>
               <p className="text-sm leading-relaxed text-muted">
-                {loss
-                  ? "El aporte de las ventas no llega a cubrir los gastos del mes."
-                  : surplus
-                    ? "El aporte cubre los gastos del mes y deja un excedente."
-                    : "El aporte cubre exactamente los gastos del mes."}
+                Después de los costos variables e impuestos, las ventas dejan{" "}
+                <strong>{money(m.dailyContribution)} por día</strong>. Para
+                cubrir los fijos hacen falta{" "}
+                <strong>{money(m.dailyFixed)}</strong> por día.
               </p>
             </div>
           )}
@@ -133,7 +132,8 @@ export function FinancialSummary({
           <>
             <p className="mt-1 text-sm leading-relaxed">
               Para cubrir los gastos hace falta facturar{" "}
-              <strong>{money(m.revenue)}</strong> al mes.
+              <strong>{money(m.revenue)}</strong> al mes, unos{" "}
+              <strong>{money(m.dailyRevenue)} por día</strong>.
               {loss && (
                 <>
                   {" "}

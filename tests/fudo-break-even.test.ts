@@ -154,7 +154,12 @@ it("pondera los aportes, cubre los fijos una vez y redondea el equilibrio hacia 
       5,
       10,
     ),
-  ).toMatchObject({ revenue: null, monthlyTickets: null, profit: "-1075.00" });
+  ).toMatchObject({
+    revenue: null,
+    dailyRevenue: null,
+    monthlyTickets: null,
+    profit: "-1075.00",
+  });
 });
 
 it("separa el faltante de aporte de la facturación adicional y redondea las metas hacia arriba", () => {
@@ -176,6 +181,9 @@ it("separa el faltante de aporte de la facturación adicional y redondea las met
     coverage: "80.00",
     totalContribution: "400.00",
     profit: "-100.01",
+    dailyContribution: "80.00",
+    dailyFixed: "100.01",
+    dailyRevenue: "250.01",
     revenueGap: "250.03",
     ticketGap: "25.01",
     dailyGap: "1",

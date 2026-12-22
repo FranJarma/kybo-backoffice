@@ -234,6 +234,9 @@ export function projectMonth(
   const headroom =
     goalRate === null ? null : contribution * 10000n - net * goalRate;
   return {
+    dailyContribution: cents(round(gross * contribution, sales * open)),
+    dailyFixed: cents(ceil(target, open)),
+    dailyRevenue: required === null ? null : cents(ceil(required, open)),
     netSales: cents(netSales),
     vat: cents(gross - netSales),
     variables: cents(netSales - earned),

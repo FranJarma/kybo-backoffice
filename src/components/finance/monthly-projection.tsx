@@ -178,7 +178,12 @@ export function MonthlyProjection({
     </div>
   );
   const top = results
-    .map((r) => ({ name: r.product.name, volume: sales.get(r.product.id) }))
+    .map((r) => ({
+      id: r.product.id,
+      name: r.product.name,
+      unit: r.advice.contribution,
+      volume: sales.get(r.product.id),
+    }))
     .filter((r) => Number(r.volume?.total) > 0)
     .sort((a, b) => Number(b.volume?.total) - Number(a.volume?.total))
     .slice(0, 3);
@@ -330,13 +335,13 @@ export function MonthlyProjection({
                   Cantidades vendidas del {displayDate(week.from)} al{" "}
                   {displayDate(week.to)} a precios y costos actuales.
                 </p>
-                {top.map(({ name, volume }) => (
+                {top.map(({ id, name, unit, volume }) => (
                   <p
-                    key={name}
+                    key={id}
                     className="flex flex-wrap justify-between gap-x-3 border-b border-line py-2 text-sm"
                   >
                     <span>
-                      {name} · {volume?.sold} unidades
+                      {name} · {volume?.sold} × {money(unit)} de aporte
                     </span>
                     <strong>{money(volume!.total)}</strong>
                   </p>
