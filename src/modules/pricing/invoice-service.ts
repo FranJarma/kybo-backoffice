@@ -17,7 +17,16 @@ import type { Actor } from "@/lib/access";
 import { AppError } from "@/lib/errors";
 import { costDocuments as docs } from "@/db/cost-document-schema";
 import { locations } from "@/db/branch-schema";
-import { items, suppliers } from "@/db/business-schema";
+import {
+  items,
+  suppliers,
+  purchasePresentations as packs,
+} from "@/db/business-schema";
+import {
+  invoiceLink,
+  supplierScope,
+  type LearnedLink,
+} from "./invoice-matching";
 import {
   purchaseReceipts as receipts,
   purchaseReceiptLines as receiptLines,
@@ -62,6 +71,14 @@ const documentSchema = z
             unit: z.string().max(20),
             quantity: z.string().max(23),
             amount: z.string().max(23),
+            learn: z
+              .object({
+                label: z.string().trim().min(1).max(350),
+                packs: z.string().max(23).optional(),
+                size: z.string().max(23).optional(),
+              })
+              .strict()
+              .optional(),
           })
           .strict(),
       )
@@ -114,7 +131,9 @@ export async function registerDocument(
           ),
         )
     : [];
-  const lines = expense ? [] : invoiceLines(v.lines, catalog, shipping);
+  const lines: Invoice["lines"] = expense
+    ? []
+    : invoiceLines(v.lines, catalog, shipping);
   if (!expense && totalOf(lines, shipping) !== total)
     throw error(
       "La suma de los renglones y el envío debe coincidir con el total.",
@@ -132,6 +151,23 @@ export async function registerDocument(
     vendor = found.name;
   }
   const fingerprint = hash(JSON.stringify([clean(vendor), number]));
+  if (v.lines.some((l) => l.learn)) {
+    const scope =
+      v.kind === "receipt"
+        ? supplierScope([], vendor, v.supplierId)
+        : supplierScope(await activeVendors(db), vendor);
+    const keys = new Set<string>();
+    for (const [index, line] of v.lines.entries()) {
+      if (!line.learn) continue;
+      const link = invoiceLink(line.learn, scope, line);
+      if (keys.has(link.key))
+        throw error(
+          "La misma descripción figura con dos insumos. Desmarcá Recordar en una de las líneas.",
+        );
+      keys.add(link.key);
+      lines[index].link = link;
+    }
+  }
   const branchId = ctx.branchId;
   const photo = v.photo
     ? await normalizePhoto(Buffer.from(v.photo, "base64"))
@@ -242,28 +278,68 @@ export async function documentPhoto(
   if (!file) throw new AppError("NOT_FOUND", "Comprobante no disponible.", 404);
   return file;
 }
+function activeVendors(db: AppDb) {
+  return db
+    .select({ id: suppliers.id, name: suppliers.name })
+    .from(suppliers)
+    .where(isNull(suppliers.archivedAt))
+    .orderBy(asc(suppliers.name));
+}
+
+// The confirmed line is the event of record. Reading only the latest decision
+// per supplier and label keeps corrections atomic with stock and audit history.
+async function learnedLinks(db: AppDb, branchId: string) {
+  const scope = sql`entry.line->'link'->>'scope'`;
+  const key = sql`entry.line->'link'->>'key'`;
+  const rows = await db
+    .selectDistinctOn([scope, key], {
+      link: sql<LearnedLink>`entry.line->'link'`,
+    })
+    .from(docs)
+    .innerJoin(
+      sql`lateral jsonb_array_elements(${docs.lines}) as entry(line)`,
+      sql`true`,
+    )
+    .where(and(eq(docs.branchId, branchId), sql`entry.line ? 'link'`))
+    .orderBy(scope, key, desc(docs.createdAt), desc(docs.id));
+  return rows.map((r) => r.link);
+}
 export async function invoiceOptions(db: AppDb, actor: Actor) {
   const ctx = await requireCostingAdmin(db, actor);
-  const [vendors, places, purchasable] = await Promise.all([
-    db
-      .select({ id: suppliers.id, name: suppliers.name })
-      .from(suppliers)
-      .where(isNull(suppliers.archivedAt))
-      .orderBy(asc(suppliers.name)),
-    db
-      .select({ id: locations.id, name: locations.name })
-      .from(locations)
-      .where(
-        and(eq(locations.branchId, ctx.branchId), isNull(locations.archivedAt)),
-      )
-      .orderBy(asc(locations.name)),
-    db
-      .select({ id: items.id })
-      .from(items)
-      .where(and(isNull(items.archivedAt), eq(items.purchasable, true))),
-  ]);
+  const [vendors, places, purchasable, presentations, links] =
+    await Promise.all([
+      activeVendors(db),
+      db
+        .select({ id: locations.id, name: locations.name })
+        .from(locations)
+        .where(
+          and(
+            eq(locations.branchId, ctx.branchId),
+            isNull(locations.archivedAt),
+          ),
+        )
+        .orderBy(asc(locations.name)),
+      db
+        .select({ id: items.id, name: items.name, unit: items.baseUnit })
+        .from(items)
+        .where(and(isNull(items.archivedAt), eq(items.purchasable, true))),
+      db
+        .select({
+          supplierId: packs.supplierId,
+          itemId: packs.itemId,
+          name: packs.name,
+          baseQuantity: packs.baseQuantity,
+        })
+        .from(packs)
+        .where(isNull(packs.archivedAt))
+        .orderBy(asc(packs.name)),
+      learnedLinks(db, ctx.branchId),
+    ]);
   return {
     vendors,
+    catalog: purchasable,
+    presentations,
+    links,
     locations: places,
     purchasable: purchasable.map((i) => i.id),
     today: businessDate(new Date(), ctx.timeZone),

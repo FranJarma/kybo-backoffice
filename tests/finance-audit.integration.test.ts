@@ -237,3 +237,94 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
   expect(other.purchases).toEqual([]);
   expect(other.revisions).toEqual([]);
 }, 30000);
+
+it("recuerda sólo lo confirmado en la sucursal, corrige sin reescribir compras y protege las vinculaciones", async () => {
+  const { db } = fx;
+  const [supplier] = await db
+    .insert(s.suppliers)
+    .values({ name: "Lácteos del Norte" })
+    .returning();
+  const [item] = await db
+    .insert(s.items)
+    .values({
+      code: "TEST-LEARN",
+      name: "Yogur",
+      baseUnit: "ml",
+      class: "food",
+      purchasable: true,
+      recipeUsable: true,
+    })
+    .returning();
+  await db.insert(s.purchasePresentations).values({
+    supplierId: supplier.id,
+    itemId: item.id,
+    name: "Pack x 6",
+    baseQuantity: "6000.000000",
+  });
+  const [branch] = await db
+    .insert(s.branches)
+    .values({
+      code: "KY-OTHER",
+      name: "Otro local",
+      timeZone: "America/Argentina/Buenos_Aires",
+    })
+    .returning();
+  const entry = (number: string, size: string, quantity: string) => ({
+    id: randomUUID(),
+    kind: "historical",
+    vendor: "LACTEOS DEL NORTE",
+    day: "2026-09-10",
+    number,
+    concept: "",
+    shipping: "",
+    total: "1000",
+    lines: [
+      {
+        itemId: item.id,
+        unit: "ml",
+        amount: "1000",
+        quantity,
+        learn: { label: "2 YOG ENT", packs: "2", size },
+      },
+    ],
+  });
+  await expect(
+    registerDocument(db, actor, entry("M0", "6", "10")),
+  ).rejects.toThrow(/contenido/);
+  await expect(
+    invoiceOptions(db, { ...actor, role: "manager" }),
+  ).rejects.toMatchObject({ status: 403 });
+  expect((await invoiceOptions(db, actor)).links).toEqual([]);
+  await registerDocument(db, actor, entry("M1", "6", "12"));
+  const options = await invoiceOptions(db, actor);
+  expect(options.presentations).toContainEqual(
+    expect.objectContaining({ itemId: item.id, name: "Pack x 6" }),
+  );
+  expect(options.links).toEqual([
+    {
+      scope: "supplier:" + supplier.id,
+      key: "yog ent",
+      itemId: item.id,
+      unit: "ml",
+      size: "6",
+    },
+  ]);
+  await expect(
+    registerDocument(db, actor, entry("M1", "4", "8")),
+  ).rejects.toMatchObject({ status: 409 });
+  expect((await invoiceOptions(db, actor)).links).toEqual(options.links);
+  await registerDocument(db, actor, {
+    ...entry("M2", "4", "8"),
+    kind: "receipt",
+    supplierId: supplier.id,
+    locationId: fx.mapping.initialLocation.id,
+  });
+  expect((await invoiceOptions(db, actor)).links).toMatchObject([
+    { size: "4" },
+  ]);
+  expect(
+    (await invoiceOptions(db, { ...actor, branchId: branch.id })).links,
+  ).toEqual([]);
+  const history = await invoiceHistory(db, actor, "2026-09-10", "2026-09-10");
+  expect(history.find((d) => d.number === "M1")?.lines[0].link?.size).toBe("6");
+});

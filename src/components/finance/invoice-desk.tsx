@@ -35,7 +35,18 @@ import {
   type Invoice,
   type InvoiceLine,
 } from "@/modules/pricing/invoices";
-import { readInvoiceText } from "@/modules/pricing/scan-invoice";
+import {
+  readInvoiceText,
+  reconcileAdjustments,
+  type Adjustment,
+} from "@/modules/pricing/scan-invoice";
+import {
+  resolveLine,
+  supplierScope,
+  teachingFor,
+  type EditableLine,
+} from "@/modules/pricing/invoice-matching";
+import { MatchStatus, PackEditor } from "./invoice-matching";
 import {
   quoteShipments,
   readAmount,
@@ -152,10 +163,24 @@ function PriceCheck({
   );
 }
 export function InvoiceDesk(props: Props) {
-  const { branchId, active, items, quote, settings, review, openHistory } =
-    props;
+  return <BranchInvoices key={props.branchId} {...props} />;
+}
+function BranchInvoices(props: Props) {
+  const { branchId, active, quote, settings, review, openHistory } = props;
   const [options, setOptions] = useState<Options>(),
     [history, setHistory] = useState<Invoice[]>([]);
+  const items = useMemo(() => {
+    const known = new Map(props.items.map((i) => [i.id, i]));
+    for (const item of options?.catalog ?? []) {
+      known.set(item.id, {
+        cost: null,
+        source: "missing",
+        ...known.get(item.id),
+        ...item,
+      });
+    }
+    return Array.from(known.values());
+  }, [props.items, options]);
   const [notice, setNotice] = useState(""),
     [failure, setFailure] = useState(""),
     [refresh, setRefresh] = useState(0),
@@ -232,12 +257,14 @@ export function InvoiceDesk(props: Props) {
         <InvoiceForm
           key={draft}
           {...props}
+          items={items}
           options={options}
           refreshOptions={setOptions}
           cancel={() => resetDraft((v) => v + 1)}
           started={() => setNotice("")}
           saved={(id, day, kind) => {
             resetDraft((v) => v + 1);
+            setOptions(undefined);
             setOpened(id);
             setRange({
               from: day.slice(0, 7) + "-01",
@@ -437,6 +464,17 @@ export function InvoiceDesk(props: Props) {
                             ).toFixed(6),
                           )}{" "}
                           {unitLabel(l.unit)} · {money(l.amount)}
+                          {l.link && (
+                            <p className="mt-1 break-words text-[13px] text-muted">
+                              Vinculación confirmada · {l.link.key}
+                              {l.link.size &&
+                                " · " +
+                                  l.link.size +
+                                  " " +
+                                  unitLabel(l.unit) +
+                                  " por bulto"}
+                            </p>
+                          )}
                           <PriceCheck line={l} items={items} quote={quote} />
                         </div>
                         <div className="flex flex-wrap gap-2">
@@ -535,7 +573,9 @@ function InvoiceForm({
     [concept, setConcept] = useState(""),
     [total, setTotal] = useState(""),
     [shipping, setShipping] = useState("");
-  const [lines, setLines] = useState<DraftLine[]>([blank()]),
+  const [drafts, setLines] = useState<EditableLine[]>([blank()]),
+    [adjustments, setAdjustments] = useState<Adjustment[]>([]),
+    [allocated, setAllocated] = useState(false),
     [photo, setPhoto] = useState(""),
     [original, setOriginal] = useState("");
   const [busy, setBusy] = useState(false),
@@ -557,12 +597,57 @@ function InvoiceForm({
     name: i.name,
     description: unitLabel(i.unit),
   }));
-  const update = (index: number, patch: Partial<DraftLine>) =>
+  const update = (index: number, patch: Partial<EditableLine>) =>
     setLines((old) =>
       old.map((v, j) => (index === j ? { ...v, ...patch } : v)),
     );
   const selected = options.vendors.find((v) => v.id === supplier);
   const seller = receive ? (selected?.name ?? "") : vendor;
+  const scope = supplierScope(
+    options.vendors,
+    seller,
+    receive ? supplier : undefined,
+  );
+  const lines = useMemo(
+    () =>
+      drafts.map((line) =>
+        resolveLine(line, available, {
+          scope,
+          links: options.links ?? [],
+          presentations: options.presentations ?? [],
+        }),
+      ),
+    [drafts, available, scope, options],
+  );
+  const learning = lines.map((line, i) =>
+    drafts[i].skipLearning ? undefined : teachingFor(line),
+  );
+  const remembered = learning.filter(Boolean).length;
+  function choose(index: number, itemId: string) {
+    const old = lines[index];
+    if (old.itemId === itemId) return;
+    const unit = available.find((i) => i.id === itemId)?.unit ?? "";
+    update(index, {
+      itemId,
+      unit,
+      picked: true,
+      size: undefined,
+      packs: undefined,
+      manualQuantity: !old.label && (!old.unit || old.unit === unit),
+      quantity:
+        !old.label && (!old.unit || old.unit === unit) ? old.quantity : "",
+    });
+    setError("");
+  }
+  const allocation =
+    !allocated && purchase
+      ? reconcileAdjustments(lines, adjustments, shipping, total)
+      : null;
+  function refreshCatalog() {
+    void request<Options>(branchId, "?options=1")
+      .then(refreshOptions)
+      .catch((e) => setError(errorText(e)));
+  }
   const freight = readAmount(shipping || "0");
   let preview: InvoiceLine[] = [];
   let reason = "";
@@ -658,19 +743,23 @@ function InvoiceForm({
       const previous = readInvoiceText(original, available);
       setPhoto(url);
       setOriginal("");
+      setAdjustments([]);
+      setAllocated(false);
       prepared = true;
       const result = await recognizePhoto(url, task.signal);
       if (task.signal.aborted) return;
       setOriginal(result);
       const info = readInvoiceText(result, available);
+      setAdjustments(info.adjustments);
       // Keep manual corrections when the user retakes a photo.
       function fill(value: string, old: string, next: string) {
         return !value || value === old ? next : value;
       }
       setVendor((value) => fill(value, previous.vendor, info.vendor));
-      const vendorId = (text: string) =>
-        options.vendors.find((v) => v.name.toLowerCase() === text.toLowerCase())
-          ?.id ?? "";
+      const vendorId = (text: string) => {
+        const id = supplierScope(options.vendors, text);
+        return id.startsWith("supplier:") ? id.slice(9) : "";
+      };
       setSupplier((value) =>
         fill(value, vendorId(previous.vendor), vendorId(info.vendor)),
       );
@@ -698,9 +787,16 @@ function InvoiceForm({
       setMessage(
         info.balanced
           ? "Importes detectados. Revisá los datos con la foto."
-          : result.trim()
-            ? "Lectura parcial. Revisá y completá los campos."
-            : "No se detectó texto. Probá otra foto o completá los datos a mano.",
+          : reconcileAdjustments(
+                info.lines,
+                info.adjustments,
+                info.shipping,
+                info.total,
+              )
+            ? "Hay ajustes que explican la diferencia. Revisalos al pie del detalle."
+            : result.trim()
+              ? "Lectura parcial. Revisá y completá los campos."
+              : "No se detectó texto. Probá otra foto o completá los datos a mano.",
       );
     } catch (e) {
       if (task.signal.aborted) return;
@@ -752,11 +848,12 @@ function InvoiceForm({
         ...(receive ? { supplierId: supplier, locationId: place } : {}),
         ...(photo ? { photo: photo.split(",")[1] } : {}),
         lines: purchase
-          ? lines.map(({ itemId, unit, amount, quantity }) => ({
+          ? lines.map(({ itemId, unit, amount, quantity }, i) => ({
               itemId,
               unit,
               quantity,
               amount,
+              learn: learning[i],
             }))
           : [],
       });
@@ -886,6 +983,7 @@ function InvoiceForm({
                 clear={() => {
                   setPhoto("");
                   setOriginal("");
+                  setAdjustments([]);
                   setMessage("");
                 }}
                 review={review}
@@ -922,10 +1020,24 @@ function InvoiceForm({
                       {purchase &&
                         " Cualquier cambio de reposición requiere otra confirmación."}
                     </p>
+                    {purchase && remembered > 0 && (
+                      <p className="mt-2 font-semibold">
+                        Al confirmar, Kybo recordará{" "}
+                        {remembered === 1
+                          ? "una vinculación"
+                          : remembered + " vinculaciones"}{" "}
+                        de {seller} en esta sucursal.
+                      </p>
+                    )}
+                    {purchase && allocated && (
+                      <p className="mt-2">
+                        Los importes incluyen los ajustes distribuidos.
+                      </p>
+                    )}
                   </section>
                   {purchase && (
                     <div className="divide-y divide-line">
-                      {preview.map((l) => (
+                      {preview.map((l, i) => (
                         <div key={l.itemId} className="space-y-1 py-3">
                           <div className="flex flex-wrap items-baseline justify-between gap-2">
                             <span>
@@ -942,6 +1054,17 @@ function InvoiceForm({
                               {money(l.amount)}
                             </strong>
                           </div>
+                          {learning[i] && (
+                            <p className="break-words text-[13px] text-muted">
+                              {learning[i].label}{" "}
+                              {learning[i].size &&
+                                " · " +
+                                  learning[i].size +
+                                  " " +
+                                  unitLabel(l.unit) +
+                                  " por bulto"}
+                            </p>
+                          )}
                           <PriceCheck line={l} items={items} quote={quote} />
                         </div>
                       ))}
@@ -1017,9 +1140,45 @@ function InvoiceForm({
                           value={supplier}
                           selectedLabel={selected?.name ?? ""}
                           options={options.vendors}
-                          onChange={setSupplier}
+                          onChange={(id) => {
+                            setSupplier(id);
+                            setVendor(
+                              options.vendors.find((v) => v.id === id)?.name ??
+                                "",
+                            );
+                          }}
                           onSearch={() => {}}
                           placeholder="Buscar proveedor"
+                        />
+                      </div>
+                    ) : purchase ? (
+                      <div className={field}>
+                        <label htmlFor="invoice-seller">
+                          Proveedor o comercio
+                        </label>
+                        <SearchCombobox
+                          id="invoice-seller"
+                          label="Proveedor o comercio"
+                          value={supplier || vendor}
+                          selectedLabel={vendor}
+                          options={options.vendors}
+                          maxLength={160}
+                          required
+                          commitOnBlur
+                          onChange={(id) => {
+                            setSupplier(id);
+                            setVendor(
+                              options.vendors.find((v) => v.id === id)?.name ??
+                                "",
+                            );
+                          }}
+                          onSearch={() => {}}
+                          createLabel="Usar este nombre"
+                          onCreate={(name) => {
+                            setVendor(name);
+                            setSupplier("");
+                          }}
+                          placeholder="Buscar o escribir un nombre"
                         />
                       </div>
                     ) : (
@@ -1064,11 +1223,7 @@ function InvoiceForm({
                         <button
                           type="button"
                           className="font-semibold text-blue hover:underline"
-                          onClick={() =>
-                            void request<Options>(branchId, "?options=1")
-                              .then(refreshOptions)
-                              .catch((e) => setError(errorText(e)))
-                          }
+                          onClick={refreshCatalog}
                         >
                           Actualizar lista
                         </button>
@@ -1120,23 +1275,33 @@ function InvoiceForm({
                             Cómo cargar una caja
                           </summary>
                           <p className="mt-2 text-left leading-5 text-muted">
-                            Para 12 leches de 1 litro, ingresá 12 L y el importe
-                            de la caja con descuentos e impuestos. Cargá el
-                            envío una sola vez, al pie. El costo incluye su
-                            parte del flete y conserva el IVA.
+                            Elegí el insumo y cargá los bultos y su contenido.
+                            Dos cajas de 12 litros suman 24 L. También podés
+                            escribir el total directamente. Incluí los
+                            descuentos e impuestos en cada importe y el envío
+                            una sola vez, al pie.
                           </p>
                         </details>
                       </div>
+                      {lines.some((l) => l.label) && (
+                        <p className="text-[13px] leading-5 text-muted">
+                          {scope
+                            ? "Kybo usa las vinculaciones confirmadas de este proveedor. Revisá los bultos y el contenido antes de guardar."
+                            : "Indicá el proveedor para recuperar sus vinculaciones y presentaciones."}
+                        </p>
+                      )}
                       {lines.map((l, i) => (
                         <div
                           key={i}
-                          className="min-w-0 space-y-1.5 border-b border-line pb-3 last-of-type:border-0 last-of-type:pb-0"
+                          className="min-w-0 space-y-1.5 border-b border-line py-2 last-of-type:border-0"
                         >
-                          {l.label && (
-                            <p className="break-words text-xs text-muted">
-                              En la imagen · {l.label}
-                            </p>
-                          )}
+                          <MatchStatus
+                            line={l}
+                            suggestion={
+                              names.find((n) => n.id === l.suggestion)?.name
+                            }
+                            choose={(id) => choose(i, id)}
+                          />
                           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto]">
                             <div
                               className={cn(field, "col-span-3 sm:col-span-1")}
@@ -1155,18 +1320,7 @@ function InvoiceForm({
                                   ""
                                 }
                                 placeholder="Buscar insumo"
-                                onChange={(v) => {
-                                  const item = available.find(
-                                    (x) => x.id === v,
-                                  );
-                                  update(i, {
-                                    itemId: v,
-                                    unit: item?.unit ?? "",
-                                    quantity:
-                                      item?.unit === l.unit ? l.quantity : "",
-                                  });
-                                  setError("");
-                                }}
+                                onChange={(v) => choose(i, v)}
                                 onSearch={() => {}}
                               />
                             </div>
@@ -1181,7 +1335,11 @@ function InvoiceForm({
                                 maxLength={23}
                                 value={l.quantity}
                                 onChange={(e) =>
-                                  update(i, { quantity: e.target.value })
+                                  update(i, {
+                                    quantity: e.target.value,
+                                    manualQuantity: true,
+                                    size: undefined,
+                                  })
                                 }
                               />
                             </label>
@@ -1217,13 +1375,19 @@ function InvoiceForm({
                                 setLines(
                                   lines.length === 1
                                     ? [blank()]
-                                    : lines.filter((_, j) => j !== i),
+                                    : drafts.filter((_, j) => j !== i),
                                 );
                               }}
                             >
                               <Trash2 />
                             </Button>
                           </div>
+                          <PackEditor
+                            line={l}
+                            index={i}
+                            change={(patch) => update(i, patch)}
+                            skipLearning={drafts[i].skipLearning}
+                          />
                           {preview[i] && (
                             <PriceCheck
                               line={preview[i]}
@@ -1233,24 +1397,86 @@ function InvoiceForm({
                           )}
                         </div>
                       ))}
-                      <Button
-                        variant="outline"
-                        className="text-blue"
-                        type="button"
-                        disabled={lines.length >= 30}
-                        onClick={() => {
-                          setLines([...lines, blank()]);
-                          setError("");
-                          requestAnimationFrame(() =>
-                            document
-                              .getElementById("inv-item-" + lines.length)
-                              ?.focus(),
-                          );
-                        }}
-                      >
-                        <Plus />
-                        Agregar insumo
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <Button
+                          variant="outline"
+                          className="text-blue"
+                          type="button"
+                          disabled={lines.length >= 30}
+                          onClick={() => {
+                            setLines([...drafts, blank()]);
+                            setError("");
+                            requestAnimationFrame(() =>
+                              document
+                                .getElementById("inv-item-" + lines.length)
+                                ?.focus(),
+                            );
+                          }}
+                        >
+                          <Plus />
+                          Agregar insumo
+                        </Button>
+                        <Link
+                          className="flex min-h-11 items-center text-[13px] font-semibold text-blue hover:underline"
+                          href="/inventory/items"
+                          target="_blank"
+                          rel="noopener"
+                        >
+                          Crear insumo ↗
+                        </Link>
+                        <button
+                          type="button"
+                          className="min-h-11 text-[13px] font-semibold text-blue hover:underline"
+                          onClick={refreshCatalog}
+                        >
+                          Actualizar insumos
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  {purchase && adjustments.length > 0 && (
+                    <section className="space-y-1.5 rounded-lg bg-surface p-3 text-[13px] leading-5">
+                      <h3 className="font-bold">
+                        Descuentos e impuestos detectados
+                      </h3>
+                      {adjustments.map((a, i) => (
+                        <p key={i} className="break-words tabular-nums">
+                          {a.label}
+                        </p>
+                      ))}
+                      {allocation ? (
+                        <>
+                          <p>
+                            Estos ajustes explican la diferencia. Podés
+                            repartirlos según el importe de cada insumo si
+                            corresponden a toda la compra.
+                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => {
+                              setLines(
+                                drafts.map((l, i) => ({
+                                  ...l,
+                                  amount: allocation[i],
+                                })),
+                              );
+                              setAllocated(true);
+                              setError("");
+                            }}
+                          >
+                            Distribuir ajustes
+                          </Button>
+                        </>
+                      ) : (
+                        <p className="text-muted">
+                          {allocated
+                            ? "Ajustes distribuidos. Revisá los importes finales."
+                            : delta === 0n
+                              ? "Los importes ya coinciden. No se aplican ajustes adicionales."
+                              : "Revisá los importes finales de cada insumo. No se sumaron ajustes automáticamente."}
+                        </p>
+                      )}
                     </section>
                   )}
                   <section className="space-y-2 border-t border-line pt-3">
