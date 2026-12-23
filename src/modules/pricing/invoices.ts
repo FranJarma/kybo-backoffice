@@ -95,6 +95,40 @@ export function landed(line: InvoiceLine) {
     ),
   );
 }
+export function sameReplacement(
+  unit: string,
+  current: string | null,
+  price: string | null,
+) {
+  if (current === null || price === null) return false;
+  return (
+    roundedDivision(integer(current), factor(unit)) ===
+    roundedDivision(integer(price), factor(unit))
+  );
+}
+export function canQuoteLocally(item: Ingredient, settings: CostSettings) {
+  if (
+    item.preparation ||
+    item.pack === "lid" ||
+    item.pack === "cup" ||
+    (item.pack === "pearls" && settings.pearlsBobPerKg?.trim())
+  )
+    return false;
+  return !settings.shipments.some((s) =>
+    s.lines.some(
+      (l) =>
+        (l.itemId === item.id ||
+          (l.itemId === "all-pearls" && item.pack === "pearls")) &&
+        l.amount.trim(),
+    ),
+  );
+}
+export function updateLocalQuote(settings: CostSettings, fresh: QuoteLine) {
+  return [
+    ...(settings.local ?? []).filter((i) => i.itemId !== fresh.itemId),
+    fresh,
+  ];
+}
 export function priceFromInvoice(
   line: InvoiceLine,
   settings: CostSettings,
@@ -103,33 +137,20 @@ export function priceFromInvoice(
   if (
     !item ||
     item.unit !== line.unit ||
-    item.preparation ||
-    item.pack === "lid" ||
-    item.pack === "cup" ||
+    !canQuoteLocally(item, settings) ||
     !line.amount ||
-    line.amount === "0.00"
+    !integer(line.amount) ||
+    integer(line.baseQuantity) <= 0n ||
+    integer(line.baseQuantity) % factor(line.unit)
   )
     return null;
-  if (
-    (item.pack === "pearls" && settings.pearlsBobPerKg) ||
-    settings.shipments.some((s) =>
-      s.lines.some(
-        (l) =>
-          (l.itemId === item.id ||
-            (l.itemId === "all-pearls" && item.pack === "pearls")) &&
-          l.amount.trim(),
-      ),
-    )
-  )
-    return null;
-  if (integer(line.baseQuantity) % factor(line.unit)) return null;
   const fresh: QuoteLine = {
     itemId: item.id,
     quantity: localAmount(six(integer(line.baseQuantity) / factor(line.unit))),
     amount: localAmount(cents(integer(line.amount) + integer(line.freight))),
     currency: "ARS",
   };
-  return [...(settings.local ?? []).filter((i) => i.itemId !== item.id), fresh];
+  return updateLocalQuote(settings, fresh);
 }
 export function totalOf(lines: InvoiceLine[], shipping: string) {
   return cents(

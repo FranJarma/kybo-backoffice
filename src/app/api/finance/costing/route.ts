@@ -5,7 +5,21 @@ import {
   errorResponse,
   requestInput,
 } from "@/modules/catalog/http";
-import { saveCosting } from "@/modules/pricing/costing-service";
+import { previewCosting, saveCosting } from "@/modules/pricing/costing-service";
+export async function POST(request: Request) {
+  try {
+    const actor = await operationalActor(request);
+    return privateJson(
+      await previewCosting(
+        await getDb(),
+        actor,
+        await requestInput(request, 64000),
+      ),
+    );
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
 export async function PUT(request: Request) {
   try {
     const actor = await operationalActor(request);

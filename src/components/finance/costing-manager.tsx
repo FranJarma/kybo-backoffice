@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
 import { CostField } from "./costing-fields";
 import { CostOrders, LocalInputs } from "./costing-orders";
+import { IngredientHistory } from "./ingredient-history";
+import { ReplacementReview } from "./replacement-review";
+import type { PriceReview } from "@/modules/pricing/replacement-impact";
 import { InvoiceDesk } from "./invoice-desk";
 import { CostRecipes } from "./costing-recipes";
 import { OrderFrequency } from "./costing-frequency";
@@ -15,6 +18,7 @@ import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 const views = [
   ["profitability", "Rentabilidad"],
   ["invoices", "Facturas y gastos"],
+  ["history", "Histórico de costos"],
   ["recipes", "Costos por producto"],
   ["fudo", "Ventas de Fudo"],
   ["local", "Costos locales"],
@@ -40,13 +44,57 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
     () => quoteShipments(settings, snapshot.items),
     [settings, snapshot.items],
   );
+  const savedQuote = useMemo(
+    () => quoteShipments(saved.settings, snapshot.items),
+    [saved.settings, snapshot.items],
+  );
   function change(patch: Partial<CostSettings>) {
     setSettings((prev) => ({ ...prev, ...patch }));
     setSuccess("");
     setError("");
   }
+  const [pending, setPending] = useState<{
+    data: PriceReview;
+    proposed: CostSettings;
+    source: string;
+    includesDraft: boolean;
+  }>();
+  async function review(proposed: CostSettings, source: string) {
+    if (busy || pending) return;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch("/api/finance/costing", {
+        method: "POST",
+        headers: {
+          "X-Kybo-Branch-Id": snapshot.branchId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ revision: saved.revision, settings: proposed }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.confirmation) {
+        setError(
+          data.error ?? "No pudimos calcular el impacto. Revisá el costeo.",
+        );
+        return;
+      }
+      setPending({
+        data,
+        proposed,
+        source,
+        includesDraft: dirty && proposed !== settings,
+      });
+    } catch {
+      setError("No pudimos calcular el impacto. El costeo sigue igual.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save() {
-    if (busy || quote.errors.length || !dirty) return;
+    if (busy || !pending) return;
+    const { data, proposed } = pending;
     setBusy(true);
     setError("");
     setSuccess("");
@@ -57,16 +105,21 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           "X-Kybo-Branch-Id": snapshot.branchId,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ revision: saved.revision, settings }),
+        body: JSON.stringify({
+          revision: saved.revision,
+          settings: proposed,
+          confirmation: data.confirmation,
+        }),
       });
       const next = await res.json();
       if (!res.ok) {
         setError(next.error ?? "Revisá la información e intentá de nuevo.");
         return;
       }
+      setSettings(proposed);
       setSaved({
         ...saved,
-        settings,
+        settings: proposed,
         revision: next.revision,
         history: [next, ...saved.history].slice(0, 20),
       });
@@ -76,12 +129,24 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
     } catch {
       setError("No pudimos confirmar el guardado. Conservamos tus cambios.");
     } finally {
+      setPending(undefined);
       setBusy(false);
     }
   }
   const props = { settings, change, quote, items: snapshot.items };
   return (
     <div className="mx-auto min-w-0 max-w-7xl space-y-4 pb-8 text-brand">
+      {pending && (
+        <ReplacementReview
+          review={pending.data}
+          settings={pending.proposed}
+          source={pending.source}
+          includesDraft={pending.includesDraft}
+          busy={busy}
+          cancel={() => setPending(undefined)}
+          confirm={() => void save()}
+        />
+      )}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -89,7 +154,8 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           </h1>
           <p className="mt-1 text-sm text-muted">{snapshot.branchName}</p>
         </div>
-        {((!overview && view !== "invoices") || dirty) && (
+        {((!overview && view !== "invoices" && view !== "history") ||
+          dirty) && (
           <div className="flex flex-wrap items-end gap-2">
             <div className="w-44">
               <CostField
@@ -100,15 +166,23 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
               />
             </div>
             <Button
-              onClick={() => void save()}
+              onClick={() => void review(settings, "Configuración de costeo")}
               disabled={busy || !dirty || quote.errors.length > 0}
             >
-              {busy ? "Guardando…" : "Guardar costeo"}
+              {busy
+                ? pending
+                  ? "Guardando…"
+                  : "Calculando…"
+                : "Guardar costeo"}
             </Button>
           </div>
         )}
       </header>
-      {((view !== "fudo" && !overview && view !== "invoices") || dirty) && (
+      {((view !== "fudo" &&
+        !overview &&
+        view !== "invoices" &&
+        view !== "history") ||
+        dirty) && (
         <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
           <details className="text-muted">
             <summary className="cursor-pointer font-medium">
@@ -165,6 +239,11 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           {quote.errors.join(" ")}
         </p>
       )}
+      {busy && !pending && (
+        <p role="status" className="text-sm text-blue">
+          Calculando el impacto en las fichas y los combos…
+        </p>
+      )}
       {error && (
         <p
           role="alert"
@@ -216,8 +295,23 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           >
             <InvoiceDesk
               {...props}
+              quote={savedQuote}
               branchId={snapshot.branchId}
+              review={review}
+              openHistory={(ingredient) =>
+                updateQuery({ view: "history", ingredient }, "replace")
+              }
               active={view === "invoices"}
+            />
+          </Tabs.Content>
+          <Tabs.Content value="history">
+            <IngredientHistory
+              {...props}
+              branchId={snapshot.branchId}
+              approved={saved.settings}
+              quote={savedQuote}
+              revision={saved.revision}
+              review={review}
             />
           </Tabs.Content>
           <Tabs.Content value="local">
