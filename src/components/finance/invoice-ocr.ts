@@ -14,7 +14,8 @@ export async function prepareInvoice(file: File) {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const data = canvas.toDataURL("image/jpeg", 0.88);
+    let data = canvas.toDataURL("image/jpeg", 0.88);
+    if (data.length > 3350000) data = canvas.toDataURL("image/jpeg", 0.75);
     if (data.length > 3350000)
       throw new Error("Recortá el borde de la foto y volvé a intentar.");
     return data;
@@ -22,8 +23,9 @@ export async function prepareInvoice(file: File) {
     image.close();
   }
 }
-export async function recognizePhoto(url: string) {
+export async function recognizePhoto(url: string, signal: AbortSignal) {
   const { createWorker, OEM, PSM } = await import("tesseract.js");
+  signal.throwIfAborted();
   const base = location.origin + "/ocr-v6";
   const worker = await createWorker("spa", OEM.LSTM_ONLY, {
     workerPath: base + "/worker.min.js",
@@ -32,13 +34,21 @@ export async function recognizePhoto(url: string) {
     workerBlobURL: false,
     errorHandler: () => {},
   });
+  let started = false;
+  const cancel = () => {
+    void worker.terminate();
+  };
   try {
+    signal.throwIfAborted();
+    started = true;
+    signal.addEventListener("abort", cancel, { once: true });
     await worker.setParameters({
       tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
       preserve_interword_spaces: "1",
     });
     return (await worker.recognize(url)).data.text;
   } finally {
-    await worker.terminate();
+    signal.removeEventListener("abort", cancel);
+    if (!signal.aborted || !started) await worker.terminate();
   }
 }

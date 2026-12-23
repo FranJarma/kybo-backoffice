@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useUrlQuery } from "@/components/ui/use-query-state";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
@@ -32,6 +32,17 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
   const view =
     views.find(([id]) => id === query.get("view"))?.[0] ??
     (query.has("product") ? "recipes" : "profitability");
+  const activeTab = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const tab = activeTab.current,
+      list = tab?.parentElement;
+    if (!tab || !list || list.scrollWidth <= list.clientWidth) return;
+    const box = tab.getBoundingClientRect(),
+      bounds = list.getBoundingClientRect();
+    if (box.right > bounds.right || box.left < bounds.left)
+      list.scrollLeft +=
+        box.left - bounds.left - (list.clientWidth - box.width) / 2;
+  }, [view]);
   const overview = view === "profitability";
   const setView = (value: string) => updateQuery({ view: value }, "replace");
   const analyze =
@@ -263,10 +274,14 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       <Tabs.Root value={view} onValueChange={setView}>
         <Tabs.List
           aria-label="Costeo y precios"
-          className="max-w-full flex-wrap gap-x-4 gap-y-0 lg:gap-x-6"
+          className="max-w-full flex-nowrap gap-x-4 gap-y-0 md:flex-wrap lg:gap-x-6"
         >
           {views.map(([id, label]) => (
-            <Tabs.Trigger key={id} value={id}>
+            <Tabs.Trigger
+              key={id}
+              value={id}
+              ref={id === view ? activeTab : undefined}
+            >
               {label}
             </Tabs.Trigger>
           ))}
