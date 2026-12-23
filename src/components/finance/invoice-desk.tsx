@@ -1,7 +1,22 @@
 "use client";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
-import { Camera, Plus, ReceiptText, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  PenLine,
+  Plus,
+  ReceiptText,
+  Trash2,
+  X,
+  ArrowRight,
+  FileCheck2,
+  PackagePlus,
+  Wallet,
+  CircleAlert,
+  ImageIcon,
+  ListFilter,
+} from "lucide-react";
 import { money, quantity } from "@/lib/number-format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +45,15 @@ import {
 } from "@/modules/pricing/shipments";
 import { displayDate } from "./financial-summary";
 import { prepareInvoice, recognizePhoto } from "./invoice-ocr";
-import { CostField } from "./costing-fields";
+import { cn } from "@/lib/utils";
+import { cents, integer } from "@/modules/inventory/decimal";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { DropArea, InvoiceActions, InvoicePhoto } from "./invoice-source";
 const route = "/api/finance/invoices";
 const kinds = {
   receipt: "Compra con ingreso de stock",
@@ -138,7 +161,7 @@ export function InvoiceDesk(props: Props) {
     [refresh, setRefresh] = useState(0),
     [loaded, setLoaded] = useState(false);
   const [range, setRange] = useState<{ from: string; to: string }>(),
-    [form, setForm] = useState(false),
+    [draft, resetDraft] = useState(0),
     [opened, setOpened] = useState("");
   useEffect(() => {
     if (!active || options) return;
@@ -187,41 +210,11 @@ export function InvoiceDesk(props: Props) {
         : money(entries.reduce((a, b) => a + Number(b.total), 0).toFixed(2));
   return (
     <section className="space-y-4 text-sm">
-      <header className={panel}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold">Facturas y gastos</h2>
-            <p className="mt-1 text-muted">
-              Cargá una compra o un gasto en pesos. Podés leer una foto o
-              completar los datos a mano.
-            </p>
-          </div>
-          {!form && (
-            <Button
-              disabled={!options}
-              onClick={() => {
-                setForm(true);
-                setNotice("");
-              }}
-            >
-              <Camera className="size-4" />
-              Nuevo comprobante
-            </Button>
-          )}
+      {!options && !failure && (
+        <div role="status" className={panel}>
+          Preparando la carga de comprobantes…
         </div>
-        <p className="text-xs text-muted">
-          Las recepciones de{" "}
-          <Link
-            className="font-semibold text-blue underline"
-            href="/inventory/purchases?selectedTab=receipts"
-          >
-            Compras
-          </Link>{" "}
-          ya figuran en el historial. Registrá los pagos desde allí. Los gastos
-          generales se guardan como comprobantes y no modifican Caja ni el
-          presupuesto mensual.
-        </p>
-      </header>
+      )}
       {failure && (
         <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-900">
           {failure}{" "}
@@ -235,14 +228,16 @@ export function InvoiceDesk(props: Props) {
           {notice}
         </p>
       )}
-      {form && options && (
+      {options && (
         <InvoiceForm
+          key={draft}
           {...props}
           options={options}
           refreshOptions={setOptions}
-          cancel={() => setForm(false)}
+          cancel={() => resetDraft((v) => v + 1)}
+          started={() => setNotice("")}
           saved={(id, day, kind) => {
-            setForm(false);
+            resetDraft((v) => v + 1);
             setOpened(id);
             setRange({
               from: day.slice(0, 7) + "-01",
@@ -262,13 +257,30 @@ export function InvoiceDesk(props: Props) {
           }}
         />
       )}
-      <div className={panel}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-bold">Historial de la sucursal</h3>
+      <section
+        className="min-w-0 rounded-[13px] border border-line bg-white"
+        aria-label="Historial de comprobantes"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+          <div>
+            <h3 className="text-lg font-extrabold">
+              Historial de comprobantes
+            </h3>
+            <p className="mt-1 text-sm text-muted">
+              Incluye las recepciones de{" "}
+              <Link
+                className="font-semibold text-blue hover:underline"
+                href="/inventory/purchases?selectedTab=receipts"
+              >
+                Compras
+              </Link>
+              . Registrá los pagos desde allí.
+            </p>
+          </div>
           {options && (
             <form
               key={from + "-" + to}
-              className="flex flex-wrap items-end gap-2"
+              className="grid w-full min-w-0 grid-cols-2 items-end gap-2 sm:w-auto sm:grid-cols-[1fr_1fr_auto]"
               onSubmit={(e) => {
                 e.preventDefault();
                 const fd = new FormData(e.currentTarget);
@@ -280,9 +292,10 @@ export function InvoiceDesk(props: Props) {
                 update();
               }}
             >
-              <label>
+              <label className="grid min-w-0 gap-1 text-xs font-semibold text-muted">
                 Desde
                 <Input
+                  className="min-w-0 text-brand"
                   type="date"
                   name="from"
                   required
@@ -290,9 +303,10 @@ export function InvoiceDesk(props: Props) {
                   max={options.today}
                 />
               </label>
-              <label>
+              <label className="grid min-w-0 gap-1 text-xs font-semibold text-muted">
                 Hasta
                 <Input
+                  className="min-w-0 text-brand"
                   type="date"
                   name="to"
                   required
@@ -300,56 +314,93 @@ export function InvoiceDesk(props: Props) {
                   max={options.today}
                 />
               </label>
-              <Button variant="outline" type="submit">
+              <Button
+                variant="outline"
+                className="col-span-2 sm:col-span-1"
+                type="submit"
+              >
+                <ListFilter />
                 Consultar
               </Button>
             </form>
           )}
         </div>
         {!loaded ? (
-          <p className="text-muted">
+          <p className="border-t border-line p-5 text-muted">
             {failure ? "Historial pendiente." : "Buscando comprobantes…"}
           </p>
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {[
-                ["Compras con flete", sum(purchases)],
-                [
-                  "Gastos generales",
-                  sum(history.filter((v) => v.kind === "expense")),
-                ],
-              ].map(([label, value]) => (
-                <div className="rounded-lg bg-surface p-3" key={label}>
-                  {label}
-                  <strong className="mt-1 block text-lg">{value}</strong>
-                </div>
-              ))}
-            </div>
+            {history.length > 0 && (
+              <div className="flex flex-wrap gap-x-10 gap-y-2 border-y border-line bg-surface px-4 py-3 sm:px-5">
+                {[
+                  ["Compras con flete", sum(purchases)],
+                  [
+                    "Gastos generales",
+                    sum(history.filter((v) => v.kind === "expense")),
+                  ],
+                ].map(([label, value]) => (
+                  <div
+                    className="flex flex-wrap items-baseline gap-2 text-sm text-muted"
+                    key={label}
+                  >
+                    {label}
+                    <strong className="text-base font-extrabold tabular-nums text-brand">
+                      {value}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
             {!history.length && (
-              <p className="text-muted">
-                Todavía no hay comprobantes en estas fechas.
-              </p>
+              <div className="grid justify-items-center gap-1 border-t border-line px-5 py-10 text-center sm:py-12">
+                <ReceiptText
+                  className="mb-2 size-8 text-muted"
+                  strokeWidth={1.5}
+                />
+                <p className="text-base font-bold">
+                  Sin comprobantes en este período
+                </p>
+                <p className="text-sm text-muted">
+                  Probá con otras fechas o cargá tu primer comprobante.
+                </p>
+              </div>
             )}
             {history.map((doc) => (
               <details
                 open={opened === doc.id}
                 key={doc.id}
-                className="border-t border-line pt-3"
+                className="group min-w-0 border-b border-line last:border-b-0"
                 onToggle={(e) => {
                   if (e.currentTarget.open) setOpened(doc.id);
                   else setOpened((old) => (old === doc.id ? "" : old));
                 }}
               >
-                <summary className="cursor-pointer font-semibold">
-                  {displayDate(doc.day)} · {doc.vendor} {doc.number} ·{" "}
-                  {money(doc.total)}{" "}
-                  <span className="font-normal text-muted">
-                    {" "}
-                    · {kinds[doc.kind]}
+                <summary className="grid min-h-16 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 p-4 hover:bg-surface focus-visible:outline-2 focus-visible:outline-blue sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] sm:px-5 [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0">
+                    <strong className="flex items-center gap-2 break-words [overflow-wrap:anywhere]">
+                      {doc.vendor}
+                      {doc.photo && (
+                        <ImageIcon
+                          className="size-4 shrink-0 text-blue"
+                          aria-label="Con foto"
+                        />
+                      )}
+                    </strong>
+                    <span className="mt-0.5 block break-words text-xs text-muted">
+                      {displayDate(doc.day)}
+                      {doc.number && " · " + doc.number}
+                    </span>
                   </span>
+                  <span className="col-span-3 row-start-2 text-xs text-muted sm:col-span-1 sm:row-start-auto sm:text-sm">
+                    {kinds[doc.kind]}
+                  </span>
+                  <strong className="text-right tabular-nums">
+                    {money(doc.total)}
+                  </strong>
+                  <ChevronDown className="size-4 text-muted group-open:rotate-180" />
                 </summary>
-                <div className="mt-3 space-y-2">
+                <div className="space-y-2 bg-surface px-4 pb-3 sm:px-5">
                   <div className="flex flex-wrap items-center gap-3">
                     <span>{doc.concept}</span>
                     {Number(doc.shipping) > 0 && (
@@ -442,11 +493,13 @@ export function InvoiceDesk(props: Props) {
             ))}
           </>
         )}
-      </div>
+      </section>
     </section>
   );
 }
 function InvoiceForm({
+  active,
+  started,
   branchId,
   items,
   options,
@@ -455,11 +508,23 @@ function InvoiceForm({
   cancel,
   refreshOptions,
 }: Props & {
+  started: () => void;
   options: Options;
   refreshOptions: (options: Options) => void;
   saved: (id: string, day: string, kind: DocumentKind) => void;
   cancel: () => void;
 }) {
+  const [open, setOpen] = useState(false),
+    [discard, setDiscard] = useState(false);
+  const scanner = useRef<AbortController | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(
+    () => () => {
+      scanner.current?.abort();
+    },
+    [],
+  );
   const [id] = useState(() => crypto.randomUUID());
   const [kind, setKind] = useState<DocumentKind>("historical"),
     [vendor, setVendor] = useState(""),
@@ -511,59 +576,167 @@ function InvoiceForm({
       reason = errorText(e);
     }
   }
-  const sum = preview.length && freight ? totalOf(preview, freight) : null;
-  const matches = !!sum && sum === readAmount(total, 2, true);
+  const typedTotal = readAmount(total, 2, true);
+  const matches =
+    preview.length > 0 && !!freight && totalOf(preview, freight) === typedTotal;
+  const parsed = lines.map((l) => readAmount(l.amount, 2, true));
+  const subtotal = parsed.every(Boolean)
+    ? cents(parsed.reduce((s, x) => s + integer(x!), 0n))
+    : null;
+  const expected =
+    subtotal && freight ? cents(integer(subtotal) + integer(freight)) : null;
+  const delta =
+    expected && typedTotal ? integer(typedTotal) - integer(expected) : null;
+  const dirty = !!(
+    reading ||
+    vendor ||
+    supplier ||
+    place ||
+    number ||
+    concept ||
+    total ||
+    shipping ||
+    photo ||
+    day !== options.today ||
+    kind !== "historical" ||
+    lines.length > 1 ||
+    lines[0].amount ||
+    lines[0].itemId ||
+    lines[0].quantity ||
+    lines[0].label
+  );
+  function edit() {
+    setOpen(true);
+    setDiscard(false);
+    started();
+  }
+  function pause() {
+    if (!busy) {
+      setOpen(false);
+      setDiscard(false);
+      if (!dirty) cancel();
+    }
+  }
+  function go(toReview: boolean) {
+    setReview(toReview);
+    setError("");
+    setDiscard(false);
+    body.current?.scrollTo(0, 0);
+    editor.current?.scrollTo(0, 0);
+    body.current?.focus({ preventScroll: true });
+  }
+  function skip() {
+    scanner.current?.abort();
+    setReading(false);
+    setMessage("Foto adjunta. Completá los datos a mano.");
+  }
   async function read(file: File) {
+    if (busy || reading) return;
+    edit();
+    setReview(false);
     setMessage("");
     setError("");
     setReading(true);
-    setOriginal("");
-    setPhoto("");
+    const task = new AbortController();
+    scanner.current = task;
+    let prepared = false;
+    const timer = window.setTimeout(() => {
+      task.abort();
+      setReading(false);
+      setMessage(
+        prepared
+          ? "La lectura demoró demasiado. La imagen sigue adjunta, podés completar los datos a mano."
+          : "No se pudo abrir el archivo. Probá con una foto más chica.",
+      );
+    }, 65000);
+    task.signal.addEventListener("abort", () => window.clearTimeout(timer), {
+      once: true,
+    });
     try {
       const url = await prepareInvoice(file);
+      if (task.signal.aborted) return;
+      const previous = readInvoiceText(original, available);
       setPhoto(url);
-      const result = await Promise.race([
-        recognizePhoto(url),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Tiempo agotado.")), 65000),
-        ),
-      ]);
+      setOriginal("");
+      prepared = true;
+      const result = await recognizePhoto(url, task.signal);
+      if (task.signal.aborted) return;
       setOriginal(result);
       const info = readInvoiceText(result, available);
-      if (info.vendor && !vendor) setVendor(info.vendor);
-      const guess = options.vendors.find(
-        (v) => v.name.toLowerCase() === info.vendor.toLowerCase(),
+      // Keep manual corrections when the user retakes a photo.
+      function fill(value: string, old: string, next: string) {
+        return !value || value === old ? next : value;
+      }
+      setVendor((value) => fill(value, previous.vendor, info.vendor));
+      const vendorId = (text: string) =>
+        options.vendors.find((v) => v.name.toLowerCase() === text.toLowerCase())
+          ?.id ?? "";
+      setSupplier((value) =>
+        fill(value, vendorId(previous.vendor), vendorId(info.vendor)),
       );
-      if (guess && !supplier) setSupplier(guess.id);
-      if (info.number && !number) setNumber(info.number);
-      if (info.day && info.day <= options.today) setDay(info.day);
-      if (info.total && !total) setTotal(info.total);
-      if (info.shipping && !shipping) setShipping(info.shipping);
-      if (
-        info.lines.length &&
-        lines.length === 1 &&
-        !lines[0].itemId &&
-        !lines[0].amount &&
-        !lines[0].quantity
-      )
-        setLines(info.lines);
+      setNumber((value) => fill(value, previous.number, info.number));
+      setDay((value) =>
+        !value || value === options.today || value === previous.day
+          ? info.day && info.day <= options.today
+            ? info.day
+            : options.today
+          : value,
+      );
+      setTotal((value) => fill(value, previous.total, info.total));
+      setShipping((value) => fill(value, previous.shipping, info.shipping));
+      setLines((old) =>
+        (old.length === 1 &&
+          !old[0].itemId &&
+          !old[0].quantity &&
+          !old[0].amount) ||
+        JSON.stringify(old) === JSON.stringify(previous.lines)
+          ? info.lines.length
+            ? info.lines
+            : [blank()]
+          : old,
+      );
       setMessage(
-        (info.balanced
-          ? "Los importes detectados coinciden con el total. "
-          : "Lectura parcial. ") +
-          "Verificá fecha, cantidades, unidades y total con la foto.",
+        info.balanced
+          ? "Importes detectados. Revisá los datos con la foto."
+          : result.trim()
+            ? "Lectura parcial. Revisá y completá los campos."
+            : "No se detectó texto. Probá otra foto o completá los datos a mano.",
       );
     } catch (e) {
+      if (task.signal.aborted) return;
       setMessage(
-        e instanceof Error && e.message.startsWith("Elegí")
-          ? e.message
-          : "No se pudo leer la foto automáticamente. Revisá la imagen y completá los datos a mano.",
+        prepared
+          ? "No se pudo leer el texto. La imagen sigue adjunta. Podés completar los datos a mano."
+          : (e instanceof Error && !(e instanceof DOMException)
+              ? e.message
+              : "No se pudo abrir la imagen. Elegí un JPG, PNG o WebP.") +
+              (photo ? " Se conservó la foto anterior." : ""),
       );
     } finally {
-      setReading(false);
+      window.clearTimeout(timer);
+      if (!task.signal.aborted) setReading(false);
     }
   }
+  function validate(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (reading || busy) return;
+    if (
+      !seller.trim() ||
+      !number.trim() ||
+      (!purchase && !concept.trim()) ||
+      (receive && (!place || !supplier))
+    )
+      return setError("Completá los datos del comprobante.");
+    if (!typedTotal)
+      return setError("Ingresá el total en pesos. Usá coma para los centavos.");
+    if (purchase && (reason || !matches))
+      return setError(
+        reason || "Revisá el total y el envío antes de continuar.",
+      );
+    go(true);
+  }
   async function confirm() {
+    if (busy || !review || reading) return;
     setBusy(true);
     setError("");
     try {
@@ -591,401 +764,648 @@ function InvoiceForm({
     } catch (e) {
       setError(errorText(e));
       setReview(false);
+      body.current?.scrollTo(0, 0);
+      editor.current?.scrollTo(0, 0);
     } finally {
       setBusy(false);
     }
   }
-  return (
-    <div className={panel}>
-      <h3 className="flex items-center gap-2 text-lg font-bold">
-        <ReceiptText className="size-5" />
-        {review ? "Revisá antes de registrar" : "Nuevo comprobante"}
-      </h3>
-      {error && (
-        <p className="text-red-800" role="alert">
-          {error}
+  const details = receive
+    ? "Sumá la mercadería al stock y dejá el pago pendiente en Compras."
+    : purchase
+      ? "La compra va al histórico. Las existencias y la caja quedan iguales."
+      : "Guardá el gasto sin mover stock, caja ni presupuesto mensual.";
+  const field =
+    "grid min-w-0 content-start gap-1.5 text-sm font-semibold text-ink";
+  const attached = !!photo || !review;
+  const entry = (
+    <div className="flex min-w-0 items-center gap-4">
+      <div className="hidden size-14 shrink-0 items-center justify-center rounded-xl bg-secondary text-blue sm:flex">
+        <ReceiptText strokeWidth={1.65} className="size-7" />
+      </div>
+      <div className="min-w-0">
+        <h2 className="text-xl font-extrabold tracking-tight">
+          {dirty ? "Comprobante en curso" : "Nuevo comprobante"}
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          {dirty
+            ? [seller, number].filter(Boolean).join(" · ") ||
+              "Tenés una carga sin confirmar."
+            : "Kybo lee la imagen y vos revisás los datos antes de guardar."}
         </p>
-      )}
-      {photo && (
-        <details open={!review}>
-          <summary className="cursor-pointer font-semibold">
-            Foto del comprobante
-          </summary>
-          <a download="comprobante.jpg" href={photo}>
-            {/* Local data URLs stay in the browser until confirmation. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              alt="Comprobante para contrastar con la carga"
-              className="mt-2 max-h-80 max-w-full rounded-md object-contain"
-              src={photo}
-            />
-          </a>
-          {original && (
-            <details>
-              <summary className="cursor-pointer text-blue">
-                Texto reconocido
-              </summary>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">
-                {original}
-              </pre>
-            </details>
+      </div>
+    </div>
+  );
+  return (
+    <>
+      {dirty ? (
+        <div
+          className={cn(
+            panel,
+            "flex flex-wrap items-center justify-between gap-4 space-y-0 sm:p-5",
           )}
-          {!review && !reading && (
-            <button
-              type="button"
-              onClick={() => {
-                setPhoto("");
-                setMessage("");
-                setOriginal("");
-              }}
-              className="mt-2 text-sm text-blue underline"
-            >
-              Quitar foto y conservar datos
-            </button>
-          )}
-        </details>
-      )}
-      {review ? (
-        <div className="space-y-3">
-          <p>
-            {displayDate(day)} · {seller} · {number} · {concept}
-          </p>
-          <p className="font-semibold">
-            {kinds[kind]}
-            {receive
-              ? " · " + options.locations.find((o) => o.id === place)?.name
-              : ""}
-          </p>
-          {preview.map((l) => (
-            <div key={l.itemId} className="border-t border-line pt-2">
-              <strong>{l.name}</strong> ·{" "}
-              {quantity(
-                (Number(l.baseQuantity) / Number(factor(l.unit))).toFixed(6),
-              )}{" "}
-              {unitLabel(l.unit)} · {money(l.amount)}
-              <PriceCheck line={l} items={items} quote={quote} />
-            </div>
-          ))}
-          <p className="text-lg font-bold">Total {money(readAmount(total))}</p>
-          <p className="rounded-lg bg-primary-soft p-3">
-            {receive
-              ? "Al confirmar se registra la recepción, aumenta el stock y queda pendiente el pago."
-              : "Este registro no mueve existencias ni caja."}{" "}
-            Los costos de reposición se revisan por separado.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={busy}
-              variant="outline"
-              onClick={() => setReview(false)}
-            >
-              Volver a editar
-            </Button>
-            <Button disabled={busy} onClick={() => void confirm()}>
-              {busy
-                ? "Registrando…"
-                : receive
-                  ? "Confirmar e ingresar stock"
-                  : "Confirmar comprobante"}
-            </Button>
-          </div>
+        >
+          {entry}
+          <Button type="button" onClick={edit}>
+            <PenLine />
+            Continuar carga
+          </Button>
         </div>
       ) : (
-        <form
-          className="space-y-4"
-          onSubmit={(e) => {
+        <DropArea
+          pick={read}
+          className="flex flex-wrap items-center justify-between gap-4 rounded-[13px] border border-line bg-white p-4 sm:p-5"
+        >
+          {entry}
+          {active && !open && (
+            <div className="w-full min-w-0 sm:w-auto">
+              <InvoiceActions pick={read} manual={edit} />
+            </div>
+          )}
+        </DropArea>
+      )}
+      <Dialog
+        open={open && active}
+        onOpenChange={(next) => {
+          if (!next) pause();
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className={cn(
+            "flex max-h-[96dvh] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 text-sm text-brand sm:max-h-[94dvh] sm:max-w-[min(94vw,1120px)] [@media(max-height:440px)]:overflow-y-auto",
+            !attached && "sm:max-w-2xl",
+          )}
+          onInteractOutside={(e) => e.preventDefault()}
+          onOpenAutoFocus={(e) => {
             e.preventDefault();
-            setError("");
-            if (
-              !seller.trim() ||
-              !number.trim() ||
-              !readAmount(total, 2, true) ||
-              (!purchase && !concept.trim()) ||
-              (receive && (!place || !supplier))
-            ) {
-              setError(
-                "Completá el proveedor, el número, el total y los datos del movimiento.",
-              );
-              return;
-            }
-            if (purchase && (reason || !matches)) {
-              setError(
-                reason ||
-                  "Los renglones más el envío deben coincidir con el total.",
-              );
-              return;
-            }
-            setReview(true);
+            body.current?.focus();
           }}
         >
-          <fieldset disabled={reading} className="min-w-0 space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="grid gap-1 font-medium">
-                Tipo de registro
-                <Select
-                  value={kind}
-                  onChange={(e) => {
-                    setKind(e.target.value as DocumentKind);
-                    setError("");
-                  }}
-                >
-                  {Object.entries(kinds).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              {!photo && (
-                <label className="grid gap-1 font-medium">
-                  Foto de factura o ticket
-                  <Input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="h-11"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (file) void read(file);
-                    }}
-                  />
-                </label>
-              )}
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2 sm:px-6 sm:py-2">
+            <div className="flex min-w-0 items-center gap-3">
+              <ReceiptText className="hidden size-6 text-blue sm:block" />
+              <DialogTitle className="text-lg font-extrabold tracking-tight sm:text-xl">
+                {review ? "Revisá el comprobante" : "Nuevo comprobante"}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                Comprobá los datos, los importes y el efecto sobre el stock
+                antes de registrar.
+              </DialogDescription>
             </div>
-            <p className="text-xs leading-relaxed text-muted">
-              La lectura se hace en tu dispositivo. Al confirmar, la foto se
-              guarda en privado para los administradores de esta sucursal. Usá
-              una imagen nítida y sin datos de tarjeta.
-            </p>
-            {(reading || message) && (
-              <p role="status" className="text-sm font-medium text-blue">
-                {reading
-                  ? "Leyendo el comprobante… La primera vez puede demorar un minuto."
-                  : message}
-              </p>
+            <Button
+              type="button"
+              aria-label={dirty ? "Cerrar y conservar borrador" : "Cerrar"}
+              title={dirty ? "Cerrar y conservar borrador" : "Cerrar"}
+              variant="ghost"
+              size="icon"
+              className="-mr-2"
+              onClick={pause}
+              disabled={busy}
+            >
+              <X className="size-5" />
+            </Button>
+          </header>
+          <div
+            tabIndex={-1}
+            ref={body}
+            className={cn(
+              "min-h-0 overflow-y-auto overscroll-contain outline-none [@media(max-height:440px)]:shrink-0",
+              attached &&
+                "lg:grid lg:grid-cols-[minmax(20rem,34%)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden",
             )}
-            {receive && (
-              <p className="text-xs">
-                Si falta el proveedor,{" "}
-                <Link
-                  href="/inventory/suppliers"
-                  target="_blank"
-                  className="text-blue underline"
-                >
-                  crealo en Proveedores
-                </Link>{" "}
-                y{" "}
-                <button
-                  type="button"
-                  className="text-blue underline"
-                  onClick={() => {
-                    void request<Options>(branchId, "?options=1")
-                      .then(refreshOptions)
-                      .catch((e) => setError(errorText(e)));
-                  }}
-                >
-                  actualizá el listado
-                </button>
-                .
-              </p>
+          >
+            {attached && (
+              <InvoicePhoto
+                url={photo}
+                text={original}
+                reading={reading}
+                message={message}
+                pick={read}
+                skip={skip}
+                clear={() => {
+                  setPhoto("");
+                  setOriginal("");
+                  setMessage("");
+                }}
+                review={review}
+              />
             )}
-            <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {receive ? (
-                <div>
-                  <p className="mb-1 font-medium">Proveedor</p>
-                  <SearchCombobox
-                    id="invoice-vendor"
-                    label="Proveedor"
-                    required
-                    value={supplier}
-                    selectedLabel={selected?.name ?? ""}
-                    options={options.vendors}
-                    onChange={setSupplier}
-                    onSearch={() => {}}
-                  />
+            <div
+              ref={editor}
+              className={cn(
+                "min-w-0 space-y-5 p-4 sm:px-6 sm:py-5",
+                attached &&
+                  "lg:overflow-y-auto lg:overscroll-contain lg:scroll-p-5",
+              )}
+            >
+              {review ? (
+                <div className="space-y-5">
+                  <section>
+                    <h3 className="break-words text-xl font-extrabold">
+                      {seller}
+                    </h3>
+                    <p className="mt-1 break-words text-muted">
+                      {displayDate(day)} · {number}
+                    </p>
+                    {concept && <p className="mt-2 break-words">{concept}</p>}
+                  </section>
+                  <section className="rounded-[9px] bg-secondary p-3 leading-5">
+                    <h4 className="font-bold">
+                      {kinds[kind]}
+                      {receive &&
+                        " · " +
+                          options.locations.find((l) => l.id === place)?.name}
+                    </h4>
+                    <p className="mt-1">
+                      {details}
+                      {purchase &&
+                        " Cualquier cambio de reposición requiere otra confirmación."}
+                    </p>
+                  </section>
+                  {purchase && (
+                    <div className="divide-y divide-line">
+                      {preview.map((l) => (
+                        <div key={l.itemId} className="space-y-1 py-3">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span>
+                              <strong>{l.name}</strong> ·{" "}
+                              {quantity(
+                                (
+                                  Number(l.baseQuantity) /
+                                  Number(factor(l.unit))
+                                ).toFixed(6),
+                              )}{" "}
+                              {unitLabel(l.unit)}
+                            </span>
+                            <strong className="tabular-nums">
+                              {money(l.amount)}
+                            </strong>
+                          </div>
+                          <PriceCheck line={l} items={items} quote={quote} />
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between gap-2 pt-3">
+                        <span>Envío</span>
+                        <span className="tabular-nums">{money(freight)}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <label>
-                  Proveedor o comercio
-                  <Input
-                    required
-                    value={vendor}
-                    maxLength={160}
-                    onChange={(e) => setVendor(e.target.value)}
-                  />
-                </label>
-              )}
-              <label>
-                Fecha de {receive ? "recepción" : "comprobante"}
-                <Input
-                  type="date"
-                  value={day}
-                  required
-                  max={options.today}
-                  onChange={(e) => setDay(e.target.value)}
-                />
-              </label>
-              <label>
-                Número o referencia única
-                <Input
-                  maxLength={100}
-                  required
-                  value={number}
-                  onChange={(e) => setNumber(e.target.value)}
-                />
-              </label>
-              {receive && (
-                <label>
-                  Destino del stock
-                  <Select
-                    required
-                    value={place}
-                    onChange={(e) => setPlace(e.target.value)}
-                  >
-                    <option value="">Elegí una ubicación</option>
-                    {options.locations.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              )}
-              <label>
-                {purchase ? "Observaciones" : "Concepto del gasto"}
-                <Input
-                  value={concept}
-                  required={!purchase}
-                  maxLength={180}
-                  placeholder={
-                    purchase ? "Opcional" : "Ej. Electricidad de enero"
-                  }
-                  onChange={(e) => setConcept(e.target.value)}
-                />
-              </label>
-            </div>
-            {purchase && (
-              <>
-                <p className="text-muted">
-                  Usá cantidades totales en kg, litros o unidades. Por ejemplo,
-                  para una caja de 12 leches de un litro, ingresá 12 L y el
-                  importe de toda la caja. Cargá el importe final de cada línea
-                  con descuentos e impuestos, sin flete. Al confirmar la
-                  reposición se tomará ese valor con su parte del envío, sin
-                  descontar IVA automáticamente.
-                </p>
-                {lines.map((l, i) => (
-                  <div key={i} className="space-y-2 border-t border-line pt-3">
-                    {l.label && (
-                      <p className="text-xs text-muted">Lectura · {l.label}</p>
-                    )}
-                    <div className="grid grid-cols-2 items-end gap-2 md:grid-cols-[2fr_1fr_1fr_auto]">
-                      <div className="col-span-2 min-w-0 md:col-span-1">
-                        <p className="mb-1 font-medium">Insumo {i + 1}</p>
+                <form
+                  id="invoice-editor"
+                  className="space-y-4"
+                  onSubmit={validate}
+                  onChange={() => setError("")}
+                >
+                  <fieldset className="min-w-0">
+                    <legend className="mb-2 text-base font-extrabold">
+                      Tipo de registro
+                    </legend>
+                    <div className="grid grid-cols-3 gap-1 rounded-[10px] bg-surface p-1">
+                      {(
+                        [
+                          ["historical", "Ya en stock", FileCheck2],
+                          ["receipt", "Ingresar stock", PackagePlus],
+                          ["expense", "Gasto general", Wallet],
+                        ] as const
+                      ).map(([value, title, Icon]) => (
+                        <label
+                          className={cn(
+                            "relative flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-[8px] px-1 py-1.5 text-center text-xs leading-4 font-bold transition-colors has-focus-visible:outline-2 has-focus-visible:outline-blue sm:flex-row sm:gap-2 sm:text-sm",
+                            kind === value
+                              ? "bg-white text-blue ring-1 ring-blue"
+                              : "text-muted hover:bg-secondary hover:text-brand",
+                          )}
+                          key={value}
+                        >
+                          <input
+                            type="radio"
+                            className="sr-only"
+                            name="kind"
+                            checked={kind === value}
+                            onChange={() => {
+                              setKind(value);
+                              setError("");
+                            }}
+                            value={value}
+                          />
+                          <Icon
+                            aria-hidden="true"
+                            className="size-4 shrink-0"
+                          />
+                          {title}
+                        </label>
+                      ))}
+                    </div>
+                    <p
+                      aria-live="polite"
+                      className="mt-2 text-[13px] leading-5 text-muted"
+                    >
+                      {details}
+                    </p>
+                  </fieldset>
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-2 sm:gap-x-4">
+                    {receive ? (
+                      <div className={field}>
+                        <label htmlFor="invoice-vendor">Proveedor</label>
                         <SearchCombobox
-                          id={"inv-item-" + i}
-                          label={"Insumo " + (i + 1)}
+                          id="invoice-vendor"
+                          label="Proveedor"
                           required
-                          value={l.itemId}
-                          options={names}
-                          selectedLabel={
-                            names.find((n) => n.id === l.itemId)?.name ?? ""
-                          }
-                          onChange={(v) => {
-                            const item = available.find((x) => x.id === v);
-                            update(i, {
-                              itemId: v,
-                              unit: item?.unit ?? "",
-                              quantity: item?.unit === l.unit ? l.quantity : "",
-                            });
-                          }}
+                          value={supplier}
+                          selectedLabel={selected?.name ?? ""}
+                          options={options.vendors}
+                          onChange={setSupplier}
                           onSearch={() => {}}
+                          placeholder="Buscar proveedor"
                         />
                       </div>
-                      <CostField
-                        label={
-                          "Cantidad" +
-                          (l.unit ? " (" + unitLabel(l.unit) + ")" : "")
+                    ) : (
+                      <label className={field}>
+                        Proveedor o comercio
+                        <Input
+                          required
+                          value={vendor}
+                          maxLength={160}
+                          onChange={(e) => setVendor(e.target.value)}
+                          placeholder="Nombre o razón social"
+                        />
+                      </label>
+                    )}
+                    {receive && (
+                      <label className={field}>
+                        Destino del stock
+                        <Select
+                          className="form-control"
+                          required
+                          value={place}
+                          onChange={(e) => setPlace(e.target.value)}
+                        >
+                          <option value="">Elegí una ubicación</option>
+                          {options.locations.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                    )}
+                    {receive && (
+                      <div className="flex flex-wrap items-center gap-x-3 text-[13px] sm:col-span-2">
+                        <Link
+                          href="/inventory/suppliers"
+                          target="_blank"
+                          className="font-semibold text-blue hover:underline"
+                        >
+                          Crear proveedor
+                        </Link>
+                        <button
+                          type="button"
+                          className="font-semibold text-blue hover:underline"
+                          onClick={() =>
+                            void request<Options>(branchId, "?options=1")
+                              .then(refreshOptions)
+                              .catch((e) => setError(errorText(e)))
+                          }
+                        >
+                          Actualizar lista
+                        </button>
+                      </div>
+                    )}
+                    <label className={field}>
+                      Fecha de {receive ? "recepción" : "comprobante"}
+                      <Input
+                        type="date"
+                        value={day}
+                        required
+                        max={options.today}
+                        onChange={(e) => setDay(e.target.value)}
+                      />
+                    </label>
+                    <label className={field}>
+                      Número o referencia única
+                      <Input
+                        maxLength={100}
+                        required
+                        value={number}
+                        placeholder="Ej. 0001-00002418"
+                        onChange={(e) => setNumber(e.target.value)}
+                      />
+                    </label>
+                    <label className={field}>
+                      {purchase
+                        ? "Observaciones (opcional)"
+                        : "Concepto del gasto"}
+                      <Input
+                        value={concept}
+                        required={!purchase}
+                        maxLength={180}
+                        placeholder={
+                          purchase
+                            ? "Agregar una nota"
+                            : "Ej. Electricidad de enero"
                         }
-                        value={l.quantity}
-                        onChange={(quantity) => update(i, { quantity })}
+                        onChange={(e) => setConcept(e.target.value)}
                       />
-                      <CostField
-                        label="Importe de línea ($)"
-                        value={l.amount}
-                        onChange={(amount) => update(i, { amount })}
-                      />
+                    </label>
+                  </div>
+                  {purchase && (
+                    <section className="min-w-0 space-y-2 border-t border-line pt-3">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <h3 className="text-base font-extrabold">Insumos</h3>
+                        <details className="max-w-[75%] text-right text-[13px]">
+                          <summary className="cursor-pointer font-semibold text-blue">
+                            Cómo cargar una caja
+                          </summary>
+                          <p className="mt-2 text-left leading-5 text-muted">
+                            Para 12 leches de 1 litro, ingresá 12 L y el importe
+                            de la caja con descuentos e impuestos. Cargá el
+                            envío una sola vez, al pie. El costo incluye su
+                            parte del flete y conserva el IVA.
+                          </p>
+                        </details>
+                      </div>
+                      {lines.map((l, i) => (
+                        <div
+                          key={i}
+                          className="min-w-0 space-y-1.5 border-b border-line pb-3 last-of-type:border-0 last-of-type:pb-0"
+                        >
+                          {l.label && (
+                            <p className="break-words text-xs text-muted">
+                              En la imagen · {l.label}
+                            </p>
+                          )}
+                          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto]">
+                            <div
+                              className={cn(field, "col-span-3 sm:col-span-1")}
+                            >
+                              <label htmlFor={"inv-item-" + i}>
+                                Insumo {i + 1}
+                              </label>
+                              <SearchCombobox
+                                id={"inv-item-" + i}
+                                label={"Insumo " + (i + 1)}
+                                required
+                                value={l.itemId}
+                                options={names}
+                                selectedLabel={
+                                  names.find((n) => n.id === l.itemId)?.name ??
+                                  ""
+                                }
+                                placeholder="Buscar insumo"
+                                onChange={(v) => {
+                                  const item = available.find(
+                                    (x) => x.id === v,
+                                  );
+                                  update(i, {
+                                    itemId: v,
+                                    unit: item?.unit ?? "",
+                                    quantity:
+                                      item?.unit === l.unit ? l.quantity : "",
+                                  });
+                                  setError("");
+                                }}
+                                onSearch={() => {}}
+                              />
+                            </div>
+                            <label className={field}>
+                              Cantidad
+                              {l.unit ? " (" + unitLabel(l.unit) + ")" : ""}
+                              <Input
+                                inputMode="decimal"
+                                required
+                                className="tabular-nums"
+                                placeholder="0"
+                                maxLength={23}
+                                value={l.quantity}
+                                onChange={(e) =>
+                                  update(i, { quantity: e.target.value })
+                                }
+                              />
+                            </label>
+                            <label className={field}>
+                              Importe ($)
+                              <Input
+                                inputMode="decimal"
+                                required
+                                className="tabular-nums"
+                                placeholder="0,00"
+                                maxLength={23}
+                                value={l.amount}
+                                onChange={(e) =>
+                                  update(i, { amount: e.target.value })
+                                }
+                              />
+                            </label>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              type="button"
+                              aria-label={"Quitar línea " + (i + 1)}
+                              disabled={
+                                lines.length === 1 &&
+                                !l.itemId &&
+                                !l.amount &&
+                                !l.quantity &&
+                                !l.label
+                              }
+                              className="text-muted hover:bg-red-50 hover:text-red-800"
+                              onClick={() => {
+                                setError("");
+                                setLines(
+                                  lines.length === 1
+                                    ? [blank()]
+                                    : lines.filter((_, j) => j !== i),
+                                );
+                              }}
+                            >
+                              <Trash2 />
+                            </Button>
+                          </div>
+                          {preview[i] && (
+                            <PriceCheck
+                              line={preview[i]}
+                              items={items}
+                              quote={quote}
+                            />
+                          )}
+                        </div>
+                      ))}
                       <Button
                         variant="outline"
+                        className="text-blue"
                         type="button"
-                        aria-label={"Quitar línea " + (i + 1)}
-                        onClick={() =>
-                          setLines(
-                            lines.length === 1
-                              ? [blank()]
-                              : lines.filter((_, j) => j !== i),
-                          )
-                        }
+                        disabled={lines.length >= 30}
+                        onClick={() => {
+                          setLines([...lines, blank()]);
+                          setError("");
+                          requestAnimationFrame(() =>
+                            document
+                              .getElementById("inv-item-" + lines.length)
+                              ?.focus(),
+                          );
+                        }}
                       >
-                        <Trash2 className="size-4" />
+                        <Plus />
+                        Agregar insumo
                       </Button>
+                    </section>
+                  )}
+                  <section className="space-y-2 border-t border-line pt-3">
+                    <div className="grid items-end gap-3 sm:grid-cols-2 sm:gap-4">
+                      {purchase && (
+                        <label className={field}>
+                          Envío ($) · opcional
+                          <Input
+                            inputMode="decimal"
+                            className="tabular-nums"
+                            value={shipping}
+                            placeholder="0,00"
+                            maxLength={24}
+                            onChange={(e) => setShipping(e.target.value)}
+                          />
+                        </label>
+                      )}
+                      <label
+                        className={cn(field, !purchase && "sm:col-span-2")}
+                      >
+                        {purchase
+                          ? "Total con envío ($)"
+                          : "Total del gasto ($)"}
+                        <Input
+                          required
+                          inputMode="decimal"
+                          value={total}
+                          maxLength={24}
+                          className="font-bold tabular-nums"
+                          placeholder="0,00"
+                          onChange={(e) => setTotal(e.target.value)}
+                        />
+                      </label>
                     </div>
-                    {preview[i] && (
-                      <PriceCheck
-                        line={preview[i]}
-                        items={items}
-                        quote={quote}
-                      />
-                    )}
-                  </div>
-                ))}
-                <Button
-                  variant="outline"
-                  type="button"
-                  disabled={lines.length >= 30}
-                  onClick={() => setLines([...lines, blank()])}
-                >
-                  <Plus className="size-4" />
-                  Agregar insumo
-                </Button>
-              </>
+                  </section>
+                </form>
+              )}
+            </div>
+          </div>
+          <footer className="shrink-0 space-y-2 border-t border-line bg-white p-3 sm:px-6">
+            {error && (
+              <p
+                role="alert"
+                className="flex items-start gap-2 text-sm font-semibold text-red-800"
+              >
+                <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                {error}
+              </p>
             )}
-            <div className="flex flex-wrap items-end gap-3">
-              {purchase && (
-                <CostField
-                  label="Envío del proveedor ($)"
-                  value={shipping}
-                  placeholder="0"
-                  onChange={setShipping}
-                />
-              )}
-              <CostField
-                label="Total comprobante con envío ($)"
-                value={total}
-                onChange={setTotal}
-              />
-              {purchase && sum && (
-                <p
-                  className={
-                    matches
-                      ? "font-bold text-emerald-800"
-                      : "font-bold text-amber-900"
-                  }
+            {discard ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold">¿Descartar el borrador?</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setDiscard(false)}
+                  >
+                    Seguir editando
+                  </Button>
+                  <Button variant="destructive" type="button" onClick={cancel}>
+                    Descartar
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  className="grid w-full gap-0.5 sm:w-auto"
+                  aria-live="polite"
                 >
-                  Suma con envío {money(sum)} ·{" "}
-                  {matches ? "Coincide" : "Revisar total"}
-                </p>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" type="button" onClick={cancel}>
-                Cancelar
-              </Button>
-              <Button type="submit">Revisar comprobante</Button>
-            </div>
-          </fieldset>
-        </form>
-      )}
-    </div>
+                  <div className="flex items-baseline justify-between gap-3 sm:justify-start">
+                    <span className="text-sm font-semibold text-muted">
+                      {!review && purchase && expected && !typedTotal
+                        ? "Insumos y envío"
+                        : "Total"}
+                    </span>
+                    <strong className="break-all text-lg leading-6 font-extrabold tabular-nums">
+                      {typedTotal
+                        ? money(typedTotal)
+                        : !review && purchase && expected
+                          ? money(expected)
+                          : "—"}
+                    </strong>
+                  </div>
+                  {!review &&
+                    purchase &&
+                    delta !== null &&
+                    (delta === 0n ? (
+                      <strong className="flex items-center gap-1 text-xs text-emerald-800">
+                        <Check className="size-4" />
+                        El total coincide
+                      </strong>
+                    ) : (
+                      <strong className="text-xs text-amber-900">
+                        {delta > 0n ? "Faltan " : "Sobran "}
+                        {money(cents(delta > 0n ? delta : -delta))} en el
+                        detalle
+                      </strong>
+                    ))}
+                </div>{" "}
+                <div
+                  className={cn(
+                    "flex w-full flex-wrap justify-end gap-2 sm:w-auto",
+                    review && "max-sm:[&>button]:w-full",
+                    !review && "max-sm:[&>button]:px-2",
+                  )}
+                >
+                  {review ? (
+                    <>
+                      <Button
+                        type="button"
+                        disabled={busy}
+                        variant="outline"
+                        onClick={() => go(false)}
+                      >
+                        Volver a editar
+                      </Button>
+                      <Button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void confirm()}
+                      >
+                        {busy
+                          ? "Registrando…"
+                          : receive
+                            ? "Confirmar e ingresar stock"
+                            : "Confirmar comprobante"}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => (dirty ? setDiscard(true) : cancel())}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        form="invoice-editor"
+                        type="submit"
+                        disabled={busy || reading}
+                      >
+                        Revisar comprobante
+                        <ArrowRight className="hidden sm:inline" />
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </footer>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
