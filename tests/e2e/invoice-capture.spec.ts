@@ -34,7 +34,7 @@ test.beforeAll(async () => {
           }));
           build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
             contents:
-              'export const PSM={}, OEM={};export async function createWorker(){return {setParameters(){},terminate(){},recognize(){return {data:{text:"Cosalta\\nFACTURA 0001-00002418\\n12 L Leche 20.280,00\\nEnvio 120,00\\nTOTAL 20.400,00"}}}}}',
+              'export const PSM={}, OEM={};export async function createWorker(){return {setParameters(){},terminate(){},recognize(){return {data:{text:window.testReceipt??"Cosalta\\nFACTURA 0001-00002418\\n12 L Leche 20.280,00\\nEnvio 120,00\\nTOTAL 20.400,00"}}}}}',
           }));
         },
       },
@@ -95,7 +95,21 @@ async function setup(page: Page) {
       return route.fulfill({
         json: {
           purchasable: ["milk"],
-          vendors: [{ id: "v", name: "Cosalta" }],
+          vendors: [
+            { id: "v", name: "Cosalta" },
+            { id: "other", name: "Otro" },
+          ],
+          links: posted.length
+            ? [
+                {
+                  scope: "supplier:v",
+                  key: "lch cosalta ent x 12",
+                  itemId: "milk",
+                  unit: "ml",
+                  size: "12",
+                },
+              ]
+            : [],
           locations: [{ id: "l", name: "Local" }],
           today: "2026-12-23",
         },
@@ -185,9 +199,9 @@ test.describe("celular", () => {
     await button("Quitar foto y conservar datos").click();
     await button("Cerrar y conservar borrador").click();
     await button("Continuar carga").click();
-    await expect(page.getByLabel("Proveedor o comercio")).toHaveValue(
-      "Cosalta",
-    );
+    await expect(
+      page.getByRole("combobox", { name: "Proveedor o comercio" }),
+    ).toHaveValue("Cosalta");
     await expect(button("Ampliar comprobante")).toHaveCount(0);
     expect(posted).toEqual([]);
   });
@@ -227,4 +241,110 @@ test("sin permiso de cámara se puede cargar un gasto manual sin insumos", async
     total: "1500",
   });
   expect(posted[0]).not.toHaveProperty("photo");
+});
+
+test("aprende la caja confirmada, recalcula otro pedido y separa al cambiar de proveedor", async ({
+  page,
+}) => {
+  const { button, posted } = await setup(page);
+  async function scan(text: string) {
+    await page.evaluate((receipt) => {
+      Object.assign(window, { testReceipt: receipt });
+    }, text);
+    const [file] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      button("Subir archivo").click(),
+    ]);
+    await file.setFiles({
+      name: "ticket.png",
+      mimeType: "image/png",
+      buffer: await page.screenshot(),
+    });
+  }
+  await scan(
+    "Cosalta\nFactura 0001-00001421\n2 LCH COSALTA ENT X12 40.560,00\nDescuento -560,00\nTOTAL 40.000,00",
+  );
+  await expect(page.getByText("Sugerido", { exact: true })).toBeVisible();
+  await button("Usar Leche").click();
+  await page.getByText("Completar presentación o cantidad").click();
+  await expect(page.getByLabel("Bultos o envases")).toHaveValue("2");
+  await page.getByLabel("Contenido por bulto (L)").fill("12");
+  await expect(page.getByLabel("Cantidad (L)", { exact: true })).toHaveValue(
+    "24",
+  );
+  await button("Distribuir ajustes").click();
+  await expect(page.getByText("El total coincide")).toBeVisible();
+  await button("Revisar comprobante").click();
+  await expect(page.getByText(/recordará una vinculación/)).toBeVisible();
+  expect(posted).toHaveLength(0);
+  await button("Confirmar comprobante").click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toMatchObject({
+    lines: [
+      {
+        quantity: "24",
+        amount: "40000",
+        learn: { label: "2 LCH COSALTA ENT X12", packs: "2", size: "12" },
+      },
+    ],
+  });
+  await scan(
+    "Cosalta\nFactura 0001-00001422\n3 LCH COSALTA ENT X12 63.000,00\nTOTAL 63.000,00",
+  );
+  await expect(page.getByText("Recordado del proveedor")).toBeVisible();
+  await expect(page.getByLabel("Cantidad (L)", { exact: true })).toHaveValue(
+    "36",
+  );
+  await expect(page.getByLabel("Importe ($)", { exact: true })).toHaveValue(
+    "63000,00",
+  );
+  await page.getByRole("combobox", { name: "Proveedor o comercio" }).click();
+  await page.getByRole("option", { name: "Otro" }).click();
+  await expect(page.getByText("Sugerido", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Insumo 1" })).toHaveValue(
+    "",
+  );
+  await page.getByRole("combobox", { name: "Proveedor o comercio" }).click();
+  await page.getByRole("option", { name: "Cosalta" }).click();
+  await page.getByLabel("Recordar insumo y presentación").uncheck();
+  await button("Revisar comprobante").click();
+  await button("Confirmar comprobante").click();
+  await expect.poll(() => posted.length).toBe(2);
+  expect(posted[1]).not.toHaveProperty("lines.0.learn");
+});
+
+test("un nombre de proveedor nuevo y un renglón escrito a mano pueden enseñar una presentación", async ({
+  page,
+}) => {
+  const { button, posted } = await setup(page);
+  await button("Carga manual").click();
+  const vendor = page.getByRole("combobox", { name: "Proveedor o comercio" });
+  await vendor.fill("Distribuidora del Norte");
+  await vendor.press("Tab");
+  await expect(vendor).toHaveValue("Distribuidora del Norte");
+  await page.getByLabel("Número o referencia única").fill("0004-00001230");
+  await page.getByRole("combobox", { name: "Insumo 1" }).click();
+  await page.getByRole("option", { name: /Leche/ }).click();
+  await page.getByText("Cargar por presentación").click();
+  await page.getByLabel(/Descripción en la factura/).fill("LCH ENT X 6");
+  await page.getByLabel("Bultos o envases").fill("3");
+  await page.getByLabel("Contenido por bulto (L)").fill("6");
+  await expect(page.getByLabel("Cantidad (L)", { exact: true })).toHaveValue(
+    "18",
+  );
+  await page.getByLabel("Importe ($)", { exact: true }).fill("30000");
+  await page.getByLabel("Total con envío ($)").fill("30000");
+  await button("Revisar comprobante").click();
+  await button("Confirmar comprobante").click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toMatchObject({
+    vendor: "Distribuidora del Norte",
+    lines: [
+      {
+        quantity: "18",
+        itemId: "milk",
+        learn: { label: "LCH ENT X 6", packs: "3", size: "6" },
+      },
+    ],
+  });
 });

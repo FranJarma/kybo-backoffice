@@ -10,6 +10,7 @@ import {
 import { allocateShipping } from "@/modules/inventory/shipping";
 import { AppError } from "@/lib/errors";
 import type { CostSettings, Ingredient, QuoteLine } from "./shipments";
+import type { LearnedLink, Presentation } from "./invoice-matching";
 
 export type DocumentKind = "receipt" | "historical" | "expense";
 export type DraftLine = {
@@ -20,6 +21,7 @@ export type DraftLine = {
   label?: string;
 };
 export type InvoiceLine = {
+  link?: LearnedLink;
   itemId: string;
   name: string;
   unit: string;
@@ -41,6 +43,9 @@ export type Invoice = {
 };
 export type Options = {
   purchasable: string[];
+  catalog?: Pick<Ingredient, "id" | "name" | "unit">[];
+  links?: LearnedLink[];
+  presentations?: Presentation[];
   vendors: { id: string; name: string }[];
   locations: { id: string; name: string }[];
   today: string;
