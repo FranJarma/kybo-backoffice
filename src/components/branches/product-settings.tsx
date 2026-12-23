@@ -311,9 +311,9 @@ export function BranchProductSettings({
                   <Info aria-hidden="true" />
                   <p>
                     Usá esta opción para artículos comprados listos. Si el
-                    producto se elabora, su composición se configura en Recetas.
-                    Publicar una composición de reventa cambia el modo de
-                    descuento en todos los locales.
+                    producto se elabora, su composición se configura en Fichas
+                    técnicas. Publicar una composición de reventa cambia el modo
+                    de descuento en todos los locales.
                   </p>
                 </div>
                 {!globalReady && !error && (

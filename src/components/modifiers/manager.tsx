@@ -416,7 +416,7 @@ export function ModifiersManager() {
         </div>
         <div className="flex gap-2">
           <Button variant="outline" asChild>
-            <Link href={paths["recipes"]}>Volver a recetas</Link>
+            <Link href={paths["recipes"]}>Volver a fichas técnicas</Link>
           </Button>
           <Button onClick={() => setEditor({})}>
             <Plus size={16} />

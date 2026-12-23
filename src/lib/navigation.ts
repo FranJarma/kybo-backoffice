@@ -140,7 +140,7 @@ export const navigation = [
   {
     id: "recipes",
     area: "Productos",
-    label: "Recetas",
+    label: "Fichas técnicas",
     href: "/products/recipes",
     icon: "ChefHat",
     access: "catalog",

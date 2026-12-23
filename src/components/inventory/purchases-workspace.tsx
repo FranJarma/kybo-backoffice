@@ -15,12 +15,14 @@ import { PurchaseNeeds } from "./purchase-needs";
 import type { PurchaseSeed } from "@/modules/supply-alerts/presentation";
 export function PurchasesWorkspace({
   actorId,
+  canCost = false,
   timeZone,
   initialLines,
   initialConfigurationId,
   initialNotice,
 }: {
   actorId: string;
+  canCost?: boolean;
   timeZone: string;
   initialLines?: PurchaseSeed[];
   initialConfigurationId?: string;
@@ -86,6 +88,13 @@ export function PurchasesWorkspace({
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
+          {canCost && !locked && (
+            <Button variant="outline" asChild>
+              <Link href="/finance/costing?view=invoices">
+                Facturas y gastos
+              </Link>
+            </Button>
+          )}
           {locked ? (
             <Button variant="outline" className="min-h-12" disabled>
               <Settings2 className="size-4" />

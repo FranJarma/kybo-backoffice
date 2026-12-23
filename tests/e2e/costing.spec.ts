@@ -118,6 +118,20 @@ test("admin simulates BOB, local costs and selling price before a single version
           JSON.stringify(snapshot) +
           "</script></body></html>",
       });
+    if (url.pathname === "/api/finance/invoices")
+      return route.fulfill({
+        json: {
+          from: "2026-05-01",
+          to: "2026-05-02",
+          today: "2026-12-23",
+          groups: [],
+          units: 0,
+          links: [],
+          days: 0,
+          invoices: [],
+          counts: [],
+        },
+      });
     if (url.pathname === "/api/finance/fudo") {
       if (url.searchParams.get("projection") === "week")
         return route.fulfill({
@@ -169,6 +183,9 @@ test("admin simulates BOB, local costs and selling price before a single version
   const summary = page.getByRole("region", {
     name: "Rentabilidad del negocio",
   });
+  const audit = page.getByRole("region", { name: "Compras y consumo" });
+  await expect(audit).toContainText("Sin compras registradas");
+  await expect(audit).toContainText("Faltan conteos comparables");
   await expect(summary).toContainText("Pérdida estimada");
   await expect(summary).toContainText("150.000,00");
   await summary.getByRole("button", { name: "Presentar al equipo" }).click();
@@ -179,8 +196,14 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(meeting).toBeHidden();
   await summary.getByLabel("Ticket promedio ($)").fill("12000");
   await expect(summary).toContainText("Ganancia estimada");
-  await page.getByRole("tab", { name: "Recetas y precios" }).click();
+  await page.getByRole("tab", { name: "Costos por producto" }).click();
   const detail = page.getByRole("region", { name: "Análisis de la receta" });
+  await expect(detail).toContainText("Margen $");
+  await expect(detail).toContainText("Margen %");
+  await expect(detail).toContainText("Markup %");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Excel de costos y fichas" }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
   await expect(detail).toContainText("922,54");
   await expect(detail).toContainText("2.300,00");
   await page.getByRole("tab", { name: "Rentabilidad" }).click();
@@ -212,7 +235,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await page.getByRole("tab", { name: "Costos locales" }).click();
   await page.getByLabel("Precio total ($)").fill("3000");
   await page.getByLabel("Contenido (L)").fill("1,5");
-  await page.getByRole("tab", { name: "Recetas y precios" }).click();
+  await page.getByRole("tab", { name: "Costos por producto" }).click();
   await expect(detail).toContainText("1.083,74");
   await page.getByRole("tab", { name: "Frecuencia de compra" }).click();
   await page.getByLabel("Segundo flete ($)").fill("240000");

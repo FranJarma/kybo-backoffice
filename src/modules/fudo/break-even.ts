@@ -147,6 +147,8 @@ type CurrentPrice = {
   price: string | null;
   netPrice: string | null;
   contribution: string | null;
+  iibb?: string | null;
+  commission?: string | null;
 };
 
 export type ProductSales = { sold: number; total: string | null };
@@ -193,6 +195,9 @@ export function projectMonth(
   )
     return null;
   const prices = new Map(quotes.map((q) => [q.id, q]));
+  let tax = 0n,
+    fees = 0n,
+    split = true;
   let units = 0,
     sales = 0n,
     net = 0n,
@@ -211,6 +216,11 @@ export function projectMonth(
     sales += integer(q.price) * n;
     net += integer(q.netPrice) * n;
     contribution += integer(q.contribution) * n;
+    if (q.iibb == null || q.commission == null) split = false;
+    else {
+      tax += integer(q.iibb) * n;
+      fees += integer(q.commission) * n;
+    }
   }
   if (!units || sales <= 0n || net <= 0n) return null;
   const round = (v: bigint, d: bigint) =>
@@ -228,6 +238,8 @@ export function projectMonth(
     contribution > 0n ? ceil(target * BigInt(units), contribution) : null;
   const earned = round(gross * contribution, sales);
   const netSales = round(gross * net, sales);
+  const iibb = round(gross * tax, sales),
+    commission = round(gross * fees, sales);
   const positive = (v: bigint) => (v < 0n ? 0n : v);
   const goalRate = goal === null ? null : integer(goal);
   // The target is a percentage of net sales, not of the VAT-inclusive ticket.
@@ -240,6 +252,13 @@ export function projectMonth(
     netSales: cents(netSales),
     vat: cents(gross - netSales),
     variables: cents(netSales - earned),
+    breakdown: split
+      ? {
+          iibb: cents(iibb),
+          commission: cents(commission),
+          supplies: cents(netSales - earned - iibb - commission),
+        }
+      : null,
     coverage:
       target > 0n
         ? cents(round(gross * contribution * 10000n, sales * target))

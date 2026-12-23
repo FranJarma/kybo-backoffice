@@ -7,8 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "next dev --hostname 0.0.0.0",
-    "build": "next build",
+    "dev": "node scripts/ocr-assets.mjs && next dev --hostname 0.0.0.0",
+    "build": "node scripts/ocr-assets.mjs && next build",
     "start": "next start --hostname 0.0.0.0",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -24,6 +24,7 @@
     "@electric-sql/pglite": "0.5.8",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.0.3",
+    "@tesseract.js-data/spa": "1.0.0",
     "@vercel/blob": "2.8.1",
     "better-auth": "1.7.6",
     "class-variance-authority": "0.7.1",
@@ -42,6 +43,8 @@
     "server-only": "0.0.1",
     "sharp": "0.35.5",
     "tailwind-merge": "3.7.0",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.0.0",
     "web-push": "4.0.0",
     "zod": "4.6.5"
   },

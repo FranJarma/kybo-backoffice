@@ -102,7 +102,13 @@ function requestedEditorKey(query: Pick<URLSearchParams, "get">) {
     directoryKind.parse(query.get("selectedTab")),
   );
 }
-export function RecipesManager({ actorId }: { actorId: string }) {
+export function RecipesManager({
+  actorId,
+  canCost = false,
+}: {
+  actorId: string;
+  canCost?: boolean;
+}) {
   const { query, updateQuery } = useUrlQuery();
   const kind = directoryKind.parse(query.get("selectedTab"));
   const record = workspaceRecord(query.get("record"));
@@ -314,12 +320,20 @@ export function RecipesManager({ actorId }: { actorId: string }) {
     <div>
       <div className="page-heading">
         <div>
-          <h1 className="page-title">Recetas</h1>
+          <h1 className="page-title">Fichas técnicas</h1>
           <p className="page-description">
-            Costos claros para decidir precios y preparar cada producto.
+            Consultá la versión, las cantidades, la merma y el paso a paso de
+            cada receta.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canCost && (
+            <Button variant="outline" asChild>
+              <Link href="/finance/costing?view=recipes">
+                Costos y exportación general
+              </Link>
+            </Button>
+          )}
           <Button variant="outline" asChild>
             <Link href={paths["modifiers"]}>Modificadores</Link>
           </Button>
@@ -328,7 +342,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
               variant="outline"
               onClick={() => openEditor({ configurable: true })}
             >
-              Nueva receta configurable
+              Nueva ficha configurable
             </Button>
           )}
           {detail?.kind === "product" &&
@@ -353,13 +367,13 @@ export function RecipesManager({ actorId }: { actorId: string }) {
             }}
           >
             <Plus />
-            Nueva receta
+            Nueva ficha técnica
           </Button>
         </div>
       </div>
       <div
         className="mb-6 flex gap-3 border-b border-line"
-        aria-label="Tipos de receta"
+        aria-label="Tipos de ficha"
       >
         {(
           [
@@ -387,13 +401,13 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           </button>
         ))}
       </div>
-      <OperationAlert message={success} title="Receta publicada" />
+      <OperationAlert message={success} title="Ficha publicada" />
       <OperationAlert
         message={editorError || error || (!editor ? operation.error : "")}
         eventKey={error ? errorAttempt : operation.errorAttempt}
         title={
           error
-            ? "No pudimos cargar las recetas"
+            ? "No pudimos cargar las fichas"
             : "No se pudo confirmar la publicación"
         }
         tone="error"
@@ -426,8 +440,8 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           <Input
             type="search"
             className="pl-10"
-            aria-label="Buscar receta"
-            placeholder="Buscar receta…"
+            aria-label="Buscar ficha técnica"
+            placeholder="Buscar ficha técnica…"
             value={search}
             onBlur={flushSearch}
             onChange={(e) => {
@@ -440,26 +454,26 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           columns={sortKeys.map((key) => ({ key, label: labels[key] }))}
         />
         <span className="shrink-0 text-xs text-muted">
-          {list.total} recetas
+          {list.total} {list.total === 1 ? "ficha" : "fichas"}
         </span>
       </div>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(350px,0.85fr)]">
         <section
           className="surface-panel min-w-0 overflow-hidden"
-          aria-label="Lista de recetas"
+          aria-label="Lista de fichas técnicas"
           aria-busy={loading}
         >
           {loading ? (
             <p className="p-8 text-sm text-muted" role="status">
-              Cargando recetas…
+              Cargando fichas…
             </p>
           ) : !list.rows.length ? (
             <div className="flex min-h-72 flex-col items-center justify-center gap-3 p-8 text-center">
               <BookOpen className="size-9 text-blue-500" />
               <h2 className="text-lg font-bold">
                 {search
-                  ? "No encontramos esa receta"
-                  : "Empezá con tu primera receta"}
+                  ? "No encontramos esa ficha"
+                  : "Empezá con tu primera ficha"}
               </h2>
               <p className="max-w-xs text-sm text-muted">
                 Elegí un{" "}
@@ -471,7 +485,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
                 disabled={operation.locked}
                 onClick={() => openEditor({})}
               >
-                Crear receta
+                Crear ficha técnica
               </Button>
             </div>
           ) : (
@@ -485,7 +499,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
                     <button
                       type="button"
                       className="w-full p-4 text-left"
-                      aria-label={`Ver receta de ${row.name}`}
+                      aria-label={`Ver ficha de ${row.name}`}
                       onClick={() => select(row.id)}
                     >
                       <span className="flex items-center gap-3">
@@ -572,7 +586,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
                           <button
                             type="button"
                             className="flex min-h-12 w-full items-center gap-3 text-left font-semibold text-brand"
-                            aria-label={`Ver receta de ${row.name}`}
+                            aria-label={`Ver ficha de ${row.name}`}
                             onClick={() => select(row.id)}
                           >
                             <span
@@ -658,7 +672,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
           <div className="surface-panel flex min-h-64 flex-col items-center justify-center gap-3 p-8 text-center text-muted">
             <BookOpen size={30} />
             <p className="text-sm">
-              Seleccioná una receta para ver sus ingredientes y comparar costos.
+              Elegí una ficha para ver la preparación, los insumos y los costos.
             </p>
           </div>
         )}
@@ -675,7 +689,7 @@ export function RecipesManager({ actorId }: { actorId: string }) {
         >
           <DialogHeader className="gap-3 border-b border-line pb-6 pr-6 text-left">
             <DialogTitle className="text-2xl">
-              {editor?.recipe ? "Editar receta" : "Nueva receta"}
+              {editor?.recipe ? "Editar ficha técnica" : "Nueva ficha técnica"}
             </DialogTitle>
             <DialogDescription>
               {editor?.kind === "product"
@@ -774,11 +788,8 @@ function RecipePanel({
   return (
     <section
       className="surface-panel min-w-0 p-5 sm:p-6"
-      aria-label="Detalle de receta"
+      aria-label="Detalle de ficha técnica"
     >
-      {recipe.configuration && (
-        <CostSimulator key={recipe.versionId} recipe={recipe} />
-      )}
       <div className="mb-6 flex items-start gap-4">
         <span className="icon-tile icon-tile-warm">
           {recipe.kind === "product" ? (
@@ -797,6 +808,50 @@ function RecipePanel({
           </p>
         </div>
       </div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold">
+          Rinde {quantity(recipe.yieldQuantity, recipe.baseUnit)}
+          {recipe.preparation?.estimatedMinutes
+            ? " · " + recipe.preparation.estimatedMinutes + " min"
+            : ""}
+        </p>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            const x = await import("@/modules/pricing/excel");
+            x.exportRecipe(recipe);
+          }}
+        >
+          Exportar ficha a Excel
+        </Button>
+      </div>
+      <section className="mb-5 rounded-xl bg-surface p-4 text-sm">
+        <h3 className="mb-2 font-bold">Preparación</h3>
+        {recipe.preparation?.steps.length ? (
+          <ol className="list-decimal space-y-2 pl-5">
+            {recipe.preparation.steps.map((step, i) => (
+              <li key={i} className="whitespace-pre-wrap break-words">
+                {step}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-muted">
+            Faltan los pasos de preparación.
+            {!old && !recipe.archived
+              ? " Podés completarlos al editar la ficha."
+              : ""}
+          </p>
+        )}
+        {recipe.preparation?.observations && (
+          <p className="mt-2 whitespace-pre-wrap break-words">
+            {recipe.preparation.observations}
+          </p>
+        )}
+      </section>
+      {recipe.configuration && (
+        <CostSimulator key={recipe.versionId} recipe={recipe} />
+      )}
       {old && (
         <div className="mb-4">
           <Notice>
@@ -948,7 +1003,7 @@ function RecipePanel({
           onClick={onEdit}
         >
           <Pencil />
-          Editar receta
+          Editar ficha técnica
         </Button>
         {recipe.kind === "preparation" && !old && !recipe.archived && (
           <Button asChild>

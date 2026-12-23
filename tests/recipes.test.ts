@@ -1,17 +1,24 @@
 import { randomUUID as uid } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createTestDb } from "./helpers/database";
-import { user, items, products } from "@/db/schema";
+import { createDataModelTestContext } from "./helpers/data-model-database";
+import {
+  user,
+  operationalUsers,
+  branchMemberships,
+  items,
+  products,
+} from "@/db/schema";
 import { createRecipeService } from "@/modules/recipes/service";
 import { createCatalogService } from "@/modules/catalog/service";
 import type { Actor } from "@/lib/access";
 
 const actor: Actor = { id: "recipe-admin", role: "admin" };
-let ctx: Awaited<ReturnType<typeof createTestDb>>;
+let ctx: Awaited<ReturnType<typeof createDataModelTestContext>>;
 let service: ReturnType<typeof createRecipeService>;
 beforeAll(async () => {
-  ctx = await createTestDb();
+  ctx = await createDataModelTestContext();
+  actor.branchId = ctx.mapping.initialBranch.id;
   service = createRecipeService(ctx.db);
   await ctx.db.insert(user).values({
     id: actor.id,
@@ -21,7 +28,10 @@ beforeAll(async () => {
     createdAt: new Date(),
     updatedAt: new Date(),
   });
-});
+  await ctx.db
+    .insert(operationalUsers)
+    .values({ userId: actor.id, role: "admin" });
+}, 60000);
 afterAll(async () => {
   await ctx?.close();
 });
@@ -29,7 +39,7 @@ async function item(name: string, cost: string | null = "2", baseUnit = "g") {
   const [row] = await ctx.db
     .insert(items)
     .values({
-      code: crypto.randomUUID(),
+      code: "REC-" + uid().slice(0, 8).toUpperCase(),
       class: "food",
       purchasable: true,
       recipeUsable: true,
@@ -217,6 +227,11 @@ describe("versioned recipes", () => {
         catalog.updateRecord(actor, "items", row.id, {
           revision: 1,
           name: row.name,
+          code: row.code,
+          class: row.class,
+          stockTracked: row.stockTracked,
+          recipeUsable: row.recipeUsable,
+          purchasable: row.purchasable,
           baseUnit: "ml",
           unitCost: "2",
         }),
@@ -243,8 +258,24 @@ describe("versioned recipes", () => {
         revision: 1,
       }),
     ).rejects.toMatchObject({ status: 409 });
-    await expect(
-      service.list({ ...actor, role: "staff" }),
-    ).rejects.toMatchObject({ status: 403 });
+    const staff: Actor = {
+      id: "recipe-staff",
+      role: "staff",
+      branchId: actor.branchId,
+    };
+    await ctx.db
+      .insert(user)
+      .values({ id: staff.id, name: "Equipo", email: "staff@example.invalid" });
+    await ctx.db
+      .insert(operationalUsers)
+      .values({ userId: staff.id, role: "staff" });
+    await ctx.db
+      .insert(branchMemberships)
+      .values({
+        userId: staff.id,
+        branchId: ctx.mapping.initialBranch.id,
+        role: "staff",
+      });
+    await expect(service.list(staff)).rejects.toMatchObject({ status: 403 });
   });
 });

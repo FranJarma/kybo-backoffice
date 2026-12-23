@@ -1,0 +1,154 @@
+import {
+  cents,
+  decimal,
+  integer,
+  roundedDivision,
+  six,
+  SCALE,
+  safeQuantity,
+} from "@/modules/inventory/decimal";
+import { allocateShipping } from "@/modules/inventory/shipping";
+import { AppError } from "@/lib/errors";
+import type { CostSettings, Ingredient, QuoteLine } from "./shipments";
+
+export type DocumentKind = "receipt" | "historical" | "expense";
+export type DraftLine = {
+  itemId: string;
+  unit: string;
+  quantity: string;
+  amount: string;
+  label?: string;
+};
+export type InvoiceLine = {
+  itemId: string;
+  name: string;
+  unit: string;
+  baseQuantity: string;
+  amount: string | null;
+  freight: string;
+};
+export type Invoice = {
+  id: string;
+  kind: DocumentKind;
+  day: string;
+  vendor: string;
+  number: string;
+  concept: string;
+  total: string | null;
+  shipping: string;
+  photo: boolean;
+  lines: InvoiceLine[];
+};
+export type Options = {
+  purchasable: string[];
+  vendors: { id: string; name: string }[];
+  locations: { id: string; name: string }[];
+  today: string;
+};
+export const localAmount = (v: string) =>
+  v
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "")
+    .replace(".", ",");
+export const factor = (u: string) => (u === "g" || u === "ml" ? 1000n : 1n);
+export function invoiceLines(
+  draft: DraftLine[],
+  items: Pick<Ingredient, "id" | "name" | "unit">[],
+  freight: string,
+) {
+  const costs = draft.map((l) => decimal(l.amount, 2, true, true)!);
+  const pieces = allocateShipping(integer(freight), costs.map(integer));
+  return draft.map((l, i) => {
+    const item = items.find((x) => x.id === l.itemId);
+    if (!item || item.unit !== l.unit)
+      throw new AppError(
+        "VALIDATION",
+        "Revisá el insumo y la unidad de cada renglón.",
+        400,
+      );
+    const qty = integer(decimal(l.quantity, 6, true, true)!) * factor(l.unit);
+    if (l.unit === "unit" && qty % SCALE)
+      throw new AppError(
+        "VALIDATION",
+        "Ingresá unidades enteras para " + item.name + ".",
+        400,
+      );
+    return {
+      itemId: item.id,
+      name: item.name,
+      unit: l.unit,
+      baseQuantity: safeQuantity(qty),
+      amount: costs[i],
+      freight: cents(pieces[i]),
+    };
+  });
+}
+export function landed(line: InvoiceLine) {
+  if (line.amount === null || integer(line.baseQuantity) <= 0n) return null;
+  return six(
+    roundedDivision(
+      (integer(line.amount) + integer(line.freight)) *
+        SCALE *
+        10000n *
+        factor(line.unit),
+      integer(line.baseQuantity),
+    ),
+  );
+}
+export function priceFromInvoice(
+  line: InvoiceLine,
+  settings: CostSettings,
+  item?: Ingredient,
+) {
+  if (
+    !item ||
+    item.unit !== line.unit ||
+    item.preparation ||
+    item.pack === "lid" ||
+    item.pack === "cup" ||
+    !line.amount ||
+    line.amount === "0.00"
+  )
+    return null;
+  if (
+    (item.pack === "pearls" && settings.pearlsBobPerKg) ||
+    settings.shipments.some((s) =>
+      s.lines.some(
+        (l) =>
+          (l.itemId === item.id ||
+            (l.itemId === "all-pearls" && item.pack === "pearls")) &&
+          l.amount.trim(),
+      ),
+    )
+  )
+    return null;
+  if (integer(line.baseQuantity) % factor(line.unit)) return null;
+  const fresh: QuoteLine = {
+    itemId: item.id,
+    quantity: localAmount(six(integer(line.baseQuantity) / factor(line.unit))),
+    amount: localAmount(cents(integer(line.amount) + integer(line.freight))),
+    currency: "ARS",
+  };
+  return [...(settings.local ?? []).filter((i) => i.itemId !== item.id), fresh];
+}
+export function totalOf(lines: InvoiceLine[], shipping: string) {
+  return cents(
+    lines.reduce((n, l) => n + integer(l.amount!), integer(shipping)),
+  );
+}
+export function toReceiptLine(l: InvoiceLine) {
+  const qty = integer(l.baseQuantity),
+    expected = integer(l.amount!);
+  const unit = roundedDivision(expected * 10n ** 10n, qty);
+  if (roundedDivision(qty * unit, 10n ** 10n) !== expected)
+    throw new AppError(
+      "VALIDATION",
+      "El precio por unidad requiere más decimales. Recibí esa presentación desde Compras.",
+      400,
+    );
+  return {
+    itemId: l.itemId,
+    quantity: localAmount(l.baseQuantity),
+    unitPrice: localAmount(six(unit)),
+  };
+}

@@ -16,3 +16,5 @@ test-results/
 /docker.env.local
 /docs/superpowers/plans/2026-10-28-kybo-manual-equipo.md
 /docs/superpowers/plans/2026-10-29-kybo-manual-speech.md
+
+/public/ocr-v6/

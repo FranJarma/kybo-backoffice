@@ -1,6 +1,6 @@
 "use client";
 import { Input } from "@/components/ui/input";
-import { money } from "@/lib/number-format";
+import { money, quantity } from "@/lib/number-format";
 export function CostField({
   label,
   value,
@@ -35,10 +35,12 @@ export function Stat({
   label,
   value,
   highlight = false,
+  percent = false,
 }: {
   label: string;
   value: string | null;
   highlight?: boolean;
+  percent?: boolean;
 }) {
   return (
     <div
@@ -51,7 +53,7 @@ export function Stat({
         {label}
       </dt>
       <dd className="mt-1 break-words text-lg font-bold tabular-nums">
-        {money(value)}
+        {percent && value !== null ? quantity(value) + " %" : money(value)}
       </dd>
     </div>
   );

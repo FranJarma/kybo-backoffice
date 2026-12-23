@@ -41,7 +41,13 @@ export function FinancialSummary({
   const entries = [
     ["Facturación con IVA", m.gross],
     ["IVA incluido", m.vat],
-    ["Insumos, envases, IIBB y comisiones", m.variables],
+    ...(m.breakdown
+      ? [
+          ["Insumos y envases estimados", m.breakdown.supplies],
+          ["IIBB estimado", m.breakdown.iibb],
+          ["Comisiones estimadas", m.breakdown.commission],
+        ]
+      : [["Insumos, envases, IIBB y comisiones", m.variables]]),
     ["Aporte de las ventas", m.totalContribution],
     ["Gastos fijos", budget],
   ];
@@ -99,7 +105,7 @@ export function FinancialSummary({
               key={label}
               className={
                 "flex flex-wrap items-baseline justify-between gap-x-3 py-2 " +
-                (i === 3
+                (i === entries.length - 2
                   ? "border-y border-line font-bold"
                   : i === 0
                     ? "font-semibold"
@@ -108,7 +114,9 @@ export function FinancialSummary({
             >
               <dt>{label}</dt>
               <dd className="ml-auto text-right">
-                {i !== 0 && i !== 3 && Number(value) > 0 ? "− " : ""}
+                {i !== 0 && i !== entries.length - 2 && Number(value) > 0
+                  ? "− "
+                  : ""}
                 {money(value)}
               </dd>
             </div>
@@ -206,7 +214,8 @@ export function FinancialSummary({
         por día × {money(ticket)} × {days} días. {assumptions}. Precios y costos
         actuales para {quantity(String(m.units))} de{" "}
         {quantity(String(week.units))} productos vendidos del{" "}
-        {displayDate(week.from)} al {displayDate(week.to)}. Incluye costos
+        {displayDate(week.from)} al {displayDate(week.to)}. Al subir el ticket
+        se proyecta más consumo en la misma proporción. Incluye costos
         provisorios.
       </p>
     </div>

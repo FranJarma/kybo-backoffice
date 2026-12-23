@@ -20,6 +20,9 @@ const allColumns: [SortColumn, string][] = [
   ["contribution", "Por unidad"],
   ["price", "Precio final"],
   ["cost", "Costo"],
+  ["grossMargin", "Margen $"],
+  ["grossMarginPercent", "Margen %"],
+  ["markupPercent", "Markup %"],
   ["contributionPercent", "Margen de aporte"],
   ["margin", "Ganancia con reparto"],
   ["marginPercent", "Margen con reparto"],
@@ -96,6 +99,10 @@ export function CostComparison({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Aporte por producto</h2>
+          <p className="mt-1 text-sm text-muted">
+            El margen bruto es la venta sin IVA menos el costo. El margen % se
+            calcula sobre esa venta y el markup % sobre el costo.
+          </p>
           <p className="mt-1 text-sm text-muted" role="status">
             {count} de {results.length} con costo · {references} provisorios
           </p>
@@ -294,7 +301,9 @@ export function CostComparison({
                                 </div>
                               )}
                             </div>
-                          ) : key === "marginPercent" ||
+                          ) : key === "grossMarginPercent" ||
+                            key === "markupPercent" ||
+                            key === "marginPercent" ||
                             key === "contributionPercent" ? (
                             quantity(value) + " %"
                           ) : (

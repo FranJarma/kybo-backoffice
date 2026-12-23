@@ -61,7 +61,22 @@ export function recommendPrice(
       ? ["Margen objetivo menor al 100 %"]
       : []),
   ];
+  // Compare the selling price excluding VAT with the replacement cost.
+  // Keep the cost at six decimals for both denominators.
+  const baseCost = cost === null ? null : integer(cost);
+  const baseSale = netPrice === null ? null : integer(netPrice) * 10000n;
+  const gross =
+    baseCost === null || baseSale === null ? null : baseSale - baseCost;
   const result = {
+    grossMargin: gross === null ? null : rounded(gross, 10000n),
+    grossMarginPercent:
+      gross !== null && baseSale !== null && baseSale > 0n
+        ? rounded(gross * 10000n, baseSale)
+        : null,
+    markupPercent:
+      gross !== null && baseCost !== null && baseCost > 0n
+        ? rounded(gross * 10000n, baseCost)
+        : null,
     price,
     cost,
     overhead,
