@@ -47,12 +47,14 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
   ).row;
   await page.goto("/products/recipes");
   await expect(
-    page.getByRole("heading", { name: "Recetas", exact: true }),
+    page.getByRole("heading", { name: "Fichas técnicas", exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Preparaciones base", exact: true })
     .click();
-  await page.getByRole("button", { name: "Nueva receta", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Nueva ficha técnica", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog
     .getByRole("combobox", { name: "Preparado a ingresar" })
@@ -71,7 +73,7 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
   ).toBeVisible();
   await page
     .getByRole("button", {
-      name: "Ver receta de Tapioca cocida · prueba",
+      name: "Ver ficha de Tapioca cocida · prueba",
       exact: true,
     })
     .click();
@@ -79,7 +81,7 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
     page.getByRole("heading", { name: "Tapioca cocida · prueba", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "Editar receta", exact: true })
+    .getByRole("button", { name: "Editar ficha técnica", exact: true })
     .click();
   await dialog.getByRole("textbox", { name: "Rendimiento base" }).fill("240");
   await dialog
@@ -89,7 +91,7 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
   await expect(
     page
       .getByRole("button", {
-        name: "Ver receta de Tapioca cocida · prueba",
+        name: "Ver ficha de Tapioca cocida · prueba",
         exact: true,
       })
       .getByText("Versión 2", { exact: true }),
@@ -216,7 +218,9 @@ test("compares optional alternatives without editing the recipe and fits mobile"
     })
   ).row;
   await page.goto("/products/recipes");
-  await page.getByRole("button", { name: "Nueva receta", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Nueva ficha técnica", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog
     .getByRole("combobox", { name: "Producto", exact: true })
@@ -237,7 +241,7 @@ test("compares optional alternatives without editing the recipe and fits mobile"
     .getByRole("button", { name: "Guardar receta", exact: true })
     .click();
   await expect(dialog).not.toBeVisible();
-  const panel = page.getByRole("region", { name: "Detalle de receta" });
+  const panel = page.getByRole("region", { name: "Detalle de ficha técnica" });
   await expect(panel.getByText(/\$\s?20,00/)).toBeVisible();
   await panel
     .getByRole("combobox", { name: "Alternativa 1", exact: true })

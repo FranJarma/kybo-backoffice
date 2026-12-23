@@ -123,9 +123,11 @@ test("costs configurations, sells separate rows and retains kitchen history", as
     ],
   });
   await page.reload();
-  await page.getByRole("textbox", { name: "Buscar receta" }).fill(product.name);
   await page
-    .getByRole("button", { name: `Ver receta de ${product.name}`, exact: true })
+    .getByRole("searchbox", { name: "Buscar ficha técnica" })
+    .fill(product.name);
+  await page
+    .getByRole("button", { name: `Ver ficha de ${product.name}`, exact: true })
     .first()
     .click();
   await expect(page.getByText("Comparar combinaciones")).toBeVisible();

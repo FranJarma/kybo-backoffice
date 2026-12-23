@@ -28,9 +28,11 @@ describe("navegación renderizada", () => {
     expect(html).not.toContain('href="/products/recipes"');
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html.indexOf("Inicio")).toBeLessThan(html.indexOf("Productos"));
-    expect(html.indexOf("Productos")).toBeLessThan(html.indexOf("Recetas"));
+    expect(html.indexOf("Productos")).toBeLessThan(
+      html.indexOf("Fichas técnicas"),
+    );
   });
-  it("marca sólo Recetas como enlace activo y conserva acceso al menú móvil", () => {
+  it("marca sólo Fichas técnicas como enlace activo y conserva acceso al menú móvil", () => {
     const props = {
       role: "admin",
       name: "Prueba",

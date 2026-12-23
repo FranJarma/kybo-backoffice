@@ -183,6 +183,9 @@ test("admin simulates BOB, local costs and selling price before a single version
   const summary = page.getByRole("region", {
     name: "Rentabilidad del negocio",
   });
+  const audit = page.getByRole("region", { name: "Compras y consumo" });
+  await expect(audit).toContainText("Sin compras registradas");
+  await expect(audit).toContainText("Faltan conteos comparables");
   await expect(summary).toContainText("Pérdida estimada");
   await expect(summary).toContainText("150.000,00");
   await summary.getByRole("button", { name: "Presentar al equipo" }).click();
@@ -195,6 +198,12 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(summary).toContainText("Ganancia estimada");
   await page.getByRole("tab", { name: "Costos por producto" }).click();
   const detail = page.getByRole("region", { name: "Análisis de la receta" });
+  await expect(detail).toContainText("Margen $");
+  await expect(detail).toContainText("Margen %");
+  await expect(detail).toContainText("Markup %");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Excel de costos y fichas" }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);
   await expect(detail).toContainText("922,54");
   await expect(detail).toContainText("2.300,00");
   await page.getByRole("tab", { name: "Rentabilidad" }).click();

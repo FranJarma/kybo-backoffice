@@ -373,7 +373,7 @@ export function RecipesManager({
       </div>
       <div
         className="mb-6 flex gap-3 border-b border-line"
-        aria-label="Tipos de receta"
+        aria-label="Tipos de ficha"
       >
         {(
           [
@@ -401,13 +401,13 @@ export function RecipesManager({
           </button>
         ))}
       </div>
-      <OperationAlert message={success} title="Receta publicada" />
+      <OperationAlert message={success} title="Ficha publicada" />
       <OperationAlert
         message={editorError || error || (!editor ? operation.error : "")}
         eventKey={error ? errorAttempt : operation.errorAttempt}
         title={
           error
-            ? "No pudimos cargar las recetas"
+            ? "No pudimos cargar las fichas"
             : "No se pudo confirmar la publicación"
         }
         tone="error"
@@ -440,8 +440,8 @@ export function RecipesManager({
           <Input
             type="search"
             className="pl-10"
-            aria-label="Buscar receta"
-            placeholder="Buscar receta…"
+            aria-label="Buscar ficha técnica"
+            placeholder="Buscar ficha técnica…"
             value={search}
             onBlur={flushSearch}
             onChange={(e) => {
@@ -454,26 +454,26 @@ export function RecipesManager({
           columns={sortKeys.map((key) => ({ key, label: labels[key] }))}
         />
         <span className="shrink-0 text-xs text-muted">
-          {list.total} recetas
+          {list.total} {list.total === 1 ? "ficha" : "fichas"}
         </span>
       </div>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(350px,0.85fr)]">
         <section
           className="surface-panel min-w-0 overflow-hidden"
-          aria-label="Lista de recetas"
+          aria-label="Lista de fichas técnicas"
           aria-busy={loading}
         >
           {loading ? (
             <p className="p-8 text-sm text-muted" role="status">
-              Cargando recetas…
+              Cargando fichas…
             </p>
           ) : !list.rows.length ? (
             <div className="flex min-h-72 flex-col items-center justify-center gap-3 p-8 text-center">
               <BookOpen className="size-9 text-blue-500" />
               <h2 className="text-lg font-bold">
                 {search
-                  ? "No encontramos esa receta"
-                  : "Empezá con tu primera receta"}
+                  ? "No encontramos esa ficha"
+                  : "Empezá con tu primera ficha"}
               </h2>
               <p className="max-w-xs text-sm text-muted">
                 Elegí un{" "}
@@ -485,7 +485,7 @@ export function RecipesManager({
                 disabled={operation.locked}
                 onClick={() => openEditor({})}
               >
-                Crear receta
+                Crear ficha técnica
               </Button>
             </div>
           ) : (
@@ -499,7 +499,7 @@ export function RecipesManager({
                     <button
                       type="button"
                       className="w-full p-4 text-left"
-                      aria-label={`Ver receta de ${row.name}`}
+                      aria-label={`Ver ficha de ${row.name}`}
                       onClick={() => select(row.id)}
                     >
                       <span className="flex items-center gap-3">
@@ -586,7 +586,7 @@ export function RecipesManager({
                           <button
                             type="button"
                             className="flex min-h-12 w-full items-center gap-3 text-left font-semibold text-brand"
-                            aria-label={`Ver receta de ${row.name}`}
+                            aria-label={`Ver ficha de ${row.name}`}
                             onClick={() => select(row.id)}
                           >
                             <span
@@ -672,7 +672,7 @@ export function RecipesManager({
           <div className="surface-panel flex min-h-64 flex-col items-center justify-center gap-3 p-8 text-center text-muted">
             <BookOpen size={30} />
             <p className="text-sm">
-              Seleccioná una receta para ver sus ingredientes y comparar costos.
+              Elegí una ficha para ver la preparación, los insumos y los costos.
             </p>
           </div>
         )}
@@ -788,7 +788,7 @@ function RecipePanel({
   return (
     <section
       className="surface-panel min-w-0 p-5 sm:p-6"
-      aria-label="Detalle de receta"
+      aria-label="Detalle de ficha técnica"
     >
       <div className="mb-6 flex items-start gap-4">
         <span className="icon-tile icon-tile-warm">

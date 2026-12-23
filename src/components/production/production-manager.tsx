@@ -174,7 +174,7 @@ export function ProductionManager({
         <div className={styles.headingActions}>
           <Button variant="outline" asChild>
             <Link href={paths["recipes"]}>
-              <BookOpen size={17} /> Ver recetas
+              <BookOpen size={17} /> Ver fichas técnicas
             </Link>
           </Button>
           <Button
