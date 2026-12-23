@@ -43,3 +43,4 @@ export * from "./password-recovery-schema";
 export * from "./daily-inventory-schema";
 export * from "./costing-schema";
 export * from "./fudo-schema";
+export * from "./cost-document-schema";

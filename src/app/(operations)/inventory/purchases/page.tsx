@@ -28,6 +28,7 @@ export default async function PurchasesPage({
     <PurchasesWorkspace
       key={`${actor.id}:${actor.branchId}`}
       actorId={actor.id}
+      canCost={actor.role === "admin" && actor.accountKind !== "store"}
       timeZone={actor.timeZone!}
       initialLines={lines.length ? lines : undefined}
       initialConfigurationId={

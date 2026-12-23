@@ -93,6 +93,8 @@ async function catalog(tx: Tx, branchId: string): Promise<CostProduct[]> {
         id: recipeVersions.id,
         version: recipeVersions.version,
         compositionModel: recipeVersions.compositionModel,
+        preparation: recipeVersions.preparation,
+        notes: recipeVersions.notes,
         yieldQuantity: recipeVersions.yieldQuantity,
       },
     })
@@ -175,6 +177,8 @@ async function catalog(tx: Tx, branchId: string): Promise<CostProduct[]> {
             (price) => price.productId === row.id && price.channel === id,
           )?.amount ?? null,
       })),
+      guide: row.version?.preparation,
+      notes: row.version?.notes,
       recipe: row.version ? configs.get(row.version.id) : undefined,
       direct:
         row.itemId && row.qty

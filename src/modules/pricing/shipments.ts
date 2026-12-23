@@ -175,6 +175,9 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
           ? items.filter((i) => i.pack === "pearls").map((i) => i.id)
           : [line.itemId];
       for (const id of ids) {
+        // An unpriced historical shipment line must not block a later local quote.
+        if (invoice && !line.amount && local.some((l) => l.itemId === id))
+          continue;
         if (used.has(id)) {
           duplicates.add(id);
           errors.push(
@@ -316,6 +319,9 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       }
     }
   }
+  for (const l of local)
+    if (overrides.get(l.itemId) && !duplicates.has(l.itemId))
+      unpriced.delete(l.itemId);
   for (const id of duplicates) overrides.set(id, null);
   return {
     pearlsArsPerKg,

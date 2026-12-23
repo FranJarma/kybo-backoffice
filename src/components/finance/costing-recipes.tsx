@@ -18,6 +18,7 @@ import {
 } from "@/modules/pricing/shipments";
 import type { SaleChannel } from "@/modules/sales/types";
 import { FudoReports } from "./fudo-reports";
+import { InventoryAudit } from "./inventory-audit";
 import { MonthlyProjection } from "./monthly-projection";
 import { CostPortions } from "./costing-portions";
 import { emptyPortions, simulatePortions } from "@/modules/pricing/portions";
@@ -377,6 +378,35 @@ export function CostRecipes({
   return (
     <div className="space-y-4">
       {!fudo && !compare && controls}
+      {!fudo && !blocked && results.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted">
+            {results.length} productos y combos · {scenario}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {!compare && selected && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  const m = await import("@/modules/pricing/excel");
+                  m.exportCosts([selected], scenario);
+                }}
+              >
+                Exportar producto
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={async () => {
+                const m = await import("@/modules/pricing/excel");
+                m.exportCosts(results, scenario);
+              }}
+            >
+              Excel de costos y fichas
+            </Button>
+          </div>
+        </div>
+      )}
       <MonthlyProjection
         key={weekRevision}
         active={compare}
@@ -388,6 +418,15 @@ export function CostRecipes({
         goal={percentInput(settings.target)}
         openRecipe={openRecipe}
       >
+        {compare && (
+          <InventoryAudit
+            branchId={snapshot.branchId}
+            results={results}
+            items={snapshot.items}
+            rates={simulation.overrides}
+            blocked={blocked}
+          />
+        )}
         <details className={panel} key="assumptions">
           <summary className="cursor-pointer text-sm font-semibold">
             Ajustar gastos, impuestos, canal y margen objetivo
@@ -669,7 +708,16 @@ export function CostRecipes({
                     value={a.contribution}
                     highlight
                   />
+                  <Stat label="Margen $" value={a.grossMargin} />
+                  <Stat label="Margen %" value={a.grossMarginPercent} percent />
+                  <Stat label="Markup %" value={a.markupPercent} percent />
                 </dl>
+                <p className="text-sm text-muted">
+                  Venta sin IVA {money(a.netPrice)} menos costo de reposición da
+                  el margen bruto. Dividilo por la venta sin IVA para obtener el
+                  margen % o por el costo para obtener el markup %. El aporte
+                  descuenta además IIBB y comisiones.
+                </p>
                 <p className="text-sm text-muted">
                   {a.contribution === null
                     ? "Faltan datos para saber cuánto deja esta venta."

@@ -35,6 +35,8 @@ export type CostProduct = {
   channels: ProfitabilityData["channels"];
   direct?: Part;
   recipe?: Configuration;
+  guide?: import("@/modules/recipes/preparation-guide").PreparationGuide | null;
+  notes?: string | null;
   combo?: ComboGroup[];
 };
 export type CostRevision = {

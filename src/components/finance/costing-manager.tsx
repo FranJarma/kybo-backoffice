@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
 import { CostField } from "./costing-fields";
 import { CostOrders, LocalInputs } from "./costing-orders";
+import { InvoiceDesk } from "./invoice-desk";
 import { CostRecipes } from "./costing-recipes";
 import { OrderFrequency } from "./costing-frequency";
 import { quoteShipments, type CostSettings } from "@/modules/pricing/shipments";
@@ -13,7 +14,8 @@ import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 
 const views = [
   ["profitability", "Rentabilidad"],
-  ["recipes", "Recetas y precios"],
+  ["invoices", "Facturas y gastos"],
+  ["recipes", "Costos por producto"],
   ["fudo", "Ventas de Fudo"],
   ["local", "Costos locales"],
   ["imports", "Pedidos de Bolivia"],
@@ -87,7 +89,7 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           </h1>
           <p className="mt-1 text-sm text-muted">{snapshot.branchName}</p>
         </div>
-        {(!overview || dirty) && (
+        {((!overview && view !== "invoices") || dirty) && (
           <div className="flex flex-wrap items-end gap-2">
             <div className="w-44">
               <CostField
@@ -106,7 +108,7 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
           </div>
         )}
       </header>
-      {((view !== "fudo" && !overview) || dirty) && (
+      {((view !== "fudo" && !overview && view !== "invoices") || dirty) && (
         <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
           <details className="text-muted">
             <summary className="cursor-pointer font-medium">
@@ -204,6 +206,18 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
               settings={settings}
               change={change}
               quote={quote}
+            />
+          </Tabs.Content>
+          <Tabs.Content
+            value="invoices"
+            forceMount
+            hidden={view !== "invoices"}
+            className={view === "invoices" ? "" : "hidden"}
+          >
+            <InvoiceDesk
+              {...props}
+              branchId={snapshot.branchId}
+              active={view === "invoices"}
             />
           </Tabs.Content>
           <Tabs.Content value="local">

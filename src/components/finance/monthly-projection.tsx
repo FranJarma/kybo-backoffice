@@ -84,6 +84,8 @@ export function MonthlyProjection({
     price: advice.price,
     netPrice: advice.netPrice,
     contribution: advice.contribution,
+    iibb: advice.iibb,
+    commission: advice.commission,
   }));
   const sales = salesByProduct(groups, quotes);
   const table = !blocked && (
