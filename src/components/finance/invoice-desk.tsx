@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import {
   factor,
+  sameReplacement,
   invoiceLines,
   landed,
   priceFromInvoice,
@@ -46,7 +47,8 @@ type Props = {
   branchId: string;
   items: Ingredient[];
   settings: CostSettings;
-  change: (patch: Partial<CostSettings>) => void;
+  review: (settings: CostSettings, source: string) => void;
+  openHistory: (id: string) => void;
   quote: ReturnType<typeof quoteShipments>;
   active: boolean;
 };
@@ -127,7 +129,8 @@ function PriceCheck({
   );
 }
 export function InvoiceDesk(props: Props) {
-  const { branchId, active, items, quote, settings, change } = props;
+  const { branchId, active, items, quote, settings, review, openHistory } =
+    props;
   const [options, setOptions] = useState<Options>(),
     [history, setHistory] = useState<Invoice[]>([]);
   const [notice, setNotice] = useState(""),
@@ -182,25 +185,6 @@ export function InvoiceDesk(props: Props) {
       : entries.some((d) => d.total === null)
         ? "Importes pendientes"
         : money(entries.reduce((a, b) => a + Number(b.total), 0).toFixed(2));
-  function apply(line: InvoiceLine) {
-    const local = priceFromInvoice(
-      line,
-      settings,
-      items.find((i) => i.id === line.itemId),
-    );
-    if (!local) return;
-    const errors = quoteShipments({ ...settings, local }, items).errors;
-    if (errors.length) {
-      setFailure(errors[0]);
-      return;
-    }
-    change({ local });
-    setFailure("");
-    setNotice(
-      line.name +
-        " actualizado en la simulación. Revisá el cambio y pulsá Guardar costeo para compartirlo.",
-    );
-  }
   return (
     <section className="space-y-4 text-sm">
       <header className={panel}>
@@ -269,8 +253,10 @@ export function InvoiceDesk(props: Props) {
             });
             setNotice(
               kind === "receipt"
-                ? "Compra registrada con ingreso de stock. El pago queda pendiente en Compras. Revisá la reposición abajo y recargá al terminar para actualizar el promedio de inventario."
-                : "Comprobante registrado sin movimientos de stock ni de caja.",
+                ? "Compra registrada en stock y en el histórico. El pago queda pendiente en Compras. Revisá el impacto antes de actualizar la reposición."
+                : kind === "historical"
+                  ? "Compra incorporada al histórico sin modificar stock, caja ni reposición."
+                  : "Gasto registrado sin movimientos de stock ni de caja.",
             );
             update();
           }}
@@ -402,25 +388,52 @@ export function InvoiceDesk(props: Props) {
                           {unitLabel(l.unit)} · {money(l.amount)}
                           <PriceCheck line={l} items={items} quote={quote} />
                         </div>
-                        {repeated ? (
-                          <span>Agrupá las cantidades en Costos locales.</span>
-                        ) : local ? (
-                          <Button
-                            size="sm"
-                            disabled={!next || before === next}
-                            variant="outline"
-                            onClick={() => apply(l)}
-                          >
-                            {before === next
-                              ? "Costo vigente"
-                              : "Usar en costeo"}
-                          </Button>
-                        ) : (
-                          <span className="text-xs text-muted">
-                            Revisá la cotización o el importe en Costos locales
-                            o Pedidos de Bolivia.
-                          </span>
-                        )}
+                        <div className="flex flex-wrap gap-2">
+                          {item && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openHistory(l.itemId)}
+                            >
+                              Ver histórico
+                            </Button>
+                          )}
+                          {repeated ? (
+                            <span>
+                              Revisá el precio unificado en el histórico.
+                            </span>
+                          ) : local ? (
+                            <Button
+                              size="sm"
+                              disabled={
+                                !next ||
+                                (quote.overrides.has(l.itemId) &&
+                                  sameReplacement(l.unit, before, next))
+                              }
+                              variant="outline"
+                              onClick={() =>
+                                review(
+                                  { ...settings, local },
+                                  doc.vendor +
+                                    " · " +
+                                    displayDate(doc.day) +
+                                    " · " +
+                                    doc.number,
+                                )
+                              }
+                            >
+                              {quote.overrides.has(l.itemId) &&
+                              sameReplacement(l.unit, before, next)
+                                ? "Costo vigente"
+                                : "Ver impacto"}
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted">
+                              Revisá la cotización o el importe en Costos
+                              locales o Pedidos de Bolivia.
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -857,8 +870,8 @@ function InvoiceForm({
                   Usá cantidades totales en kg, litros o unidades. Por ejemplo,
                   para una caja de 12 leches de un litro, ingresá 12 L y el
                   importe de toda la caja. Cargá el importe final de cada línea
-                  con descuentos e impuestos, sin flete. Si elegís «Usar en
-                  costeo» se tomará ese valor con su parte del envío, sin
+                  con descuentos e impuestos, sin flete. Al confirmar la
+                  reposición se tomará ese valor con su parte del envío, sin
                   descontar IVA automáticamente.
                 </p>
                 {lines.map((l, i) => (

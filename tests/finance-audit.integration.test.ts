@@ -1,3 +1,10 @@
+import { ingredientHistory } from "@/modules/pricing/price-history";
+import {
+  readCosting,
+  previewCosting,
+  saveCosting,
+} from "@/modules/pricing/costing-service";
+import { createInventoryService } from "@/modules/inventory/service";
 import { it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -20,6 +27,9 @@ beforeAll(async () => {
   const journal = JSON.parse(
     await readFile("drizzle/meta/_journal.json", "utf8"),
   );
+  await fx.client.exec(
+    await readFile("drizzle/0011_item_sourcing.sql", "utf8"),
+  );
   for (const row of journal.entries.slice(38, 51))
     await fx.client.exec(await readFile("drizzle/" + row.tag + ".sql", "utf8"));
   actor.branchId = fx.mapping.initialBranch.id;
@@ -41,6 +51,7 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
     .insert(s.items)
     .values({
       code: "TEST-MILK",
+      unitCost: "1.35",
       name: "Leche",
       baseUnit: "ml",
       class: "food",
@@ -137,4 +148,92 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
   const audit = await auditPeriod(db, actor, day, day);
   expect(audit.invoices.filter((i) => i.kind === "receipt")).toHaveLength(1);
   expect(audit.groups).toEqual([]);
+  const history = await ingredientHistory(db, actor, item.id);
+  expect(history.average).toBe("1700.000000");
+  expect(history.purchases).toHaveLength(2);
+  expect(history.purchases.find((x) => x.historical)?.photoId).toBe(archive.id);
+  expect(history.purchases.every((p) => p.price === "1700.000000")).toBe(true);
+  await expect(
+    ingredientHistory(db, { ...actor, role: "manager" }, item.id),
+  ).rejects.toMatchObject({ status: 403 });
+  const snapshot = await readCosting(db, actor);
+  expect(snapshot.items.find((i) => i.id === item.id)?.cost).toBe("1.350000");
+  const proposal = {
+    revision: snapshot.revision,
+    settings: {
+      ...snapshot.settings,
+      local: [
+        { itemId: item.id, currency: "ARS", amount: "20400", quantity: "12" },
+      ],
+    },
+  };
+  const preview = await previewCosting(db, actor, proposal);
+  expect(preview.changes).toMatchObject([
+    { name: "Leche", before: "1350.000000", after: "1700.000000" },
+  ]);
+  expect((await ingredientHistory(db, actor, item.id)).revisions).toHaveLength(
+    0,
+  );
+  await expect(saveCosting(db, actor, proposal)).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(
+    saveCosting(db, actor, {
+      ...proposal,
+      confirmation: preview.confirmation,
+      settings: {
+        ...proposal.settings,
+        local: [{ ...proposal.settings.local[0], amount: "30000" }],
+      },
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    previewCosting(db, { ...actor, role: "staff" }, proposal),
+  ).rejects.toMatchObject({ status: 403 });
+  const commit = { ...proposal, confirmation: preview.confirmation };
+  await saveCosting(db, actor, commit);
+  await expect(saveCosting(db, actor, commit)).rejects.toMatchObject({
+    status: 409,
+  });
+  const standard = {
+    requestId: randomUUID(),
+    receivedOn: day,
+    documentNumber: "P-02",
+    supplierId: vendor.id,
+    locationId: input.locationId,
+    lines: [
+      { itemId: item.id, quantity: "1000", unitPrice: "2" },
+      { itemId: item.id, quantity: "1000", unitPrice: "1,8" },
+    ],
+  };
+  const service = createInventoryService(db);
+  await service.receive(actor, standard);
+  await service.receive(actor, standard);
+  const fresh = await ingredientHistory(db, actor, item.id);
+  expect(fresh.purchases).toHaveLength(3);
+  expect(fresh.purchases.find((p) => p.number === "P-02")?.price).toBe(
+    "1900.000000",
+  );
+  expect(fresh.revisions).toMatchObject([
+    { revision: 1, price: "1700.000000" },
+  ]);
+  expect(fresh.average).toBe("1728.571429");
+  expect(
+    (await readCosting(db, actor)).items.find((i) => i.id === item.id)?.cost,
+  ).toEqual("1.350000");
+  const [second] = await db
+    .insert(s.branches)
+    .values({
+      code: "KY-ALT",
+      name: "Sucursal alternativa",
+      timeZone: "America/Argentina/Buenos_Aires",
+    })
+    .returning();
+  const other = await ingredientHistory(
+    db,
+    { ...actor, branchId: second.id },
+    item.id,
+  );
+  expect(other.purchases).toEqual([]);
+  expect(other.revisions).toEqual([]);
 }, 30000);

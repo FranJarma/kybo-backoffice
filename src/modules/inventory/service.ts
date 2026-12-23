@@ -9,7 +9,7 @@ import { postMovement } from "./ledger";
 import { stockDocuments } from "@/db/inventory-document-schema";
 import { businessDate as branchBusinessDate } from "../operations/business-date";
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
 import { requireCatalogAccess } from "@/lib/access";
@@ -42,7 +42,7 @@ import {
 } from "./decimal";
 import { parsePayment, parseReceive } from "./validation";
 import { allocateShipping } from "./shipping";
-import { stockOperations } from "@/db/stock-schema";
+import { inventoryValuations, stockOperations } from "@/db/stock-schema";
 import { purchaseOrders, purchaseOrderReceipts } from "@/db/procurement-schema";
 import {
   applyPurchaseAdvances,
@@ -604,6 +604,23 @@ export function createInventoryService(
             invalid("Elegí artículos clasificados y habilitados para compras.");
           locked.set(id, { row });
         }
+        // Record the locked balance before any line moves stock. The first
+        // receipt preserves the previous costing fallback until explicit approval.
+        const balances = await tx
+          .select()
+          .from(inventoryValuations)
+          .where(
+            and(
+              eq(inventoryValuations.branchId, ctx.branchId),
+              inArray(inventoryValuations.itemId, [...locked.keys()]),
+            ),
+          );
+        const stockBefore = Object.fromEntries(
+          balances.map((b) => [
+            b.itemId,
+            { quantity: b.quantity, value: b.value },
+          ]),
+        );
         const prepared = input.lines.map((line, position) => {
           const orderLine = line.orderLineId
             ? orderReference?.byId.get(line.orderLineId)
@@ -788,6 +805,7 @@ export function createInventoryService(
         if (orderReference)
           await applyPurchaseAdvances(tx, ctx, r.id, orderReference.order.id);
         await audit(tx, actor, "purchase_receipts", r.id, "receive", {
+          stockBefore,
           purchaseOrderId: input.purchaseOrderId ?? null,
           totalAmount: total === null ? null : cents(total),
           shippingAmount: cents(freight),

@@ -1,3 +1,4 @@
+import { replacementImpact } from "../../src/modules/pricing/replacement-impact";
 import { strToU8, zipSync } from "fflate";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
@@ -118,6 +119,60 @@ test("admin simulates BOB, local costs and selling price before a single version
           JSON.stringify(snapshot) +
           "</script></body></html>",
       });
+    if (url.pathname === "/api/finance/invoices") {
+      const purchase = {
+        id: "milk-receipt",
+        day: "2026-12-20",
+        vendor: "Lechería",
+        number: "A-01",
+        historical: false,
+        photoId: null,
+        price: "1700.000000",
+        line: {
+          itemId: "milk",
+          name: "Leche",
+          baseQuantity: "12000.000000",
+          unit: "ml",
+          freight: "120.00",
+          amount: "20280.00",
+        },
+      };
+      if (url.searchParams.has("options"))
+        return route.fulfill({
+          json: {
+            today: "2026-12-23",
+            vendors: [],
+            locations: [],
+            purchasable: ["milk"],
+          },
+        });
+      if (url.searchParams.has("history"))
+        return route.fulfill({
+          json: [
+            {
+              ...purchase,
+              kind: "receipt",
+              total: "20400.00",
+              shipping: "120.00",
+              lines: [purchase.line],
+            },
+          ],
+        });
+      if (url.searchParams.has("ingredient"))
+        return route.fulfill({
+          json: {
+            id: url.searchParams.get("ingredient"),
+            unit: "ml",
+            revision: 1,
+            month: "2026-12",
+            purchases: [purchase],
+            average: "1700.000000",
+            stock: "12000.000000",
+            quotes: [],
+            revisions: [],
+          },
+        });
+    }
     if (url.pathname === "/api/finance/invoices")
       return route.fulfill({
         json: {
@@ -171,6 +226,13 @@ test("admin simulates BOB, local costs and selling price before a single version
         },
       });
     }
+    if (url.pathname === "/api/finance/costing" && req.method() === "POST")
+      return route.fulfill({
+        json: {
+          ...replacementImpact(snapshot, req.postDataJSON().settings),
+          confirmation: "a".repeat(64),
+        },
+      });
     if (url.pathname !== "/api/finance/costing" || req.method() !== "PUT")
       return route.abort();
     writes.push(req.postDataJSON());
@@ -194,6 +256,43 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(meeting.getByRole("textbox")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(meeting).toBeHidden();
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await tab("Facturas y gastos").click();
+  await page.locator("summary").filter({ hasText: "Lechería" }).click();
+  await page.getByRole("button", { name: "Ver impacto", exact: true }).click();
+  const preview = page.getByRole("dialog", {
+    name: "Impacto en la rentabilidad",
+  });
+  await expect(preview).toContainText("1.700,00");
+  await preview.getByRole("button", { name: "Cancelar" }).click();
+  await expect(preview).toBeHidden();
+  expect(writes).toHaveLength(0);
+  await page.getByRole("button", { name: "Ver histórico" }).click();
+  const history = page.getByRole("region", {
+    name: "Histórico de costos por insumo",
+  });
+  await expect(history).toContainText("1.700,00");
+  await expect(history).toContainText("1.350,00");
+  await history.getByLabel("Probar costo por L con envío ($)").fill("1.750,50");
+  await history.getByRole("button", { name: "Ver impacto del precio" }).click();
+  await expect(preview).toContainText("1.750,50");
+  await expect(preview).toContainText("80,10");
+  await preview.getByRole("button", { name: "Cancelar" }).click();
+  await expect(preview).toBeHidden();
+  expect(writes).toHaveLength(0);
+  await history
+    .getByRole("button", { name: "Ver impacto", exact: true })
+    .click();
+  const approval = page.getByRole("dialog", {
+    name: "Impacto en la rentabilidad",
+  });
+  await expect(approval).toContainText("Latte");
+  await expect(approval).toContainText("992,54");
+  await expect(approval).toContainText("70,00");
+  await approval.getByRole("button", { name: "Cancelar" }).click();
+  await expect(approval).toBeHidden();
+  expect(writes).toHaveLength(0);
+  await tab("Rentabilidad").click();
   await summary.getByLabel("Ticket promedio ($)").fill("12000");
   await expect(summary).toContainText("Ganancia estimada");
   await page.getByRole("tab", { name: "Costos por producto" }).click();
@@ -243,9 +342,13 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(page.getByText(/600.000,00/)).toBeVisible();
   expect(writes).toHaveLength(0);
   await page.getByRole("button", { name: "Guardar costeo" }).click();
+  await expect(approval).toContainText("1.083,74");
+  expect(writes).toHaveLength(0);
+  await approval.getByRole("button", { name: "Confirmar y guardar" }).click();
   await expect(page.getByText(/Costeo guardado/)).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({
+    confirmation: "a".repeat(64),
     revision: 1,
     settings: {
       rate: "180",
@@ -328,7 +431,10 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(page.getByText(/Hay costo para 3 de 3/)).toBeVisible();
   await expect(milk).toContainText("0,6 L");
   await expect(milk).toContainText("0,1 L");
-  await page.getByLabel("Desde", { exact: true }).fill("2026-05-02");
+  await page
+    .getByLabel("Desde", { exact: true })
+    .filter({ visible: true })
+    .fill("2026-05-02");
   await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
   await expect(page.getByLabel("Tickets de caja del período")).toHaveValue("");
   await expect(page.getByLabel("Compras (L)")).toHaveValue("");

@@ -208,6 +208,7 @@ async function loadCostContext(
   branchId?: string,
   currentGraph?: Awaited<ReturnType<typeof graph>>,
   inventory?: (typeof items.$inferSelect)[],
+  initialBalances?: (typeof inventoryValuations.$inferSelect)[],
 ) {
   const stock = new Map(
     (inventory ?? (await db.select().from(items))).map((i) => [i.id, i]),
@@ -221,6 +222,8 @@ async function loadCostContext(
       : []
     ).map((v) => [v.itemId, v]),
   );
+  for (const balance of initialBalances ?? [])
+    valuations.set(balance.itemId, balance);
   const prepared = new Map(
     (currentGraph ?? (await graph(db, true)))
       .filter((r) => r.recipe.kind === "preparation")
@@ -322,13 +325,23 @@ async function loadCostContext(
   return estimate;
 }
 // One inventory snapshot for the whole costing screen, including intermediate recipes.
-export async function costingInputs(db: ReadDb, branchId: string) {
+export async function costingInputs(
+  db: ReadDb,
+  branchId: string,
+  initialBalances?: (typeof inventoryValuations.$inferSelect)[],
+) {
   const inventory = await db.select().from(items);
   const prepared = await graph(db, true);
   const recipesByItem = new Map(
     prepared.map((row) => [row.recipe.outputItemId!, row]),
   );
-  const estimate = await loadCostContext(db, branchId, prepared, inventory);
+  const estimate = await loadCostContext(
+    db,
+    branchId,
+    prepared,
+    inventory,
+    initialBalances,
+  );
   return inventory
     .filter((i) => !i.archivedAt)
     .map((item) => {

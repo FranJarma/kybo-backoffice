@@ -1,10 +1,21 @@
+import { createHash } from "node:crypto";
+import { replacementImpact } from "./replacement-impact";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Tx } from "@/db/types";
 import { costingProfiles as profiles } from "@/db/costing-schema";
 import { branchProducts, branches } from "@/db/branch-schema";
-import { products, productPrices, paymentMethods } from "@/db/business-schema";
+import {
+  purchaseReceipts as receipts,
+  purchaseReceiptLines as lines,
+} from "@/db/inventory-schema";
+import {
+  auditEvents,
+  products,
+  productPrices,
+  paymentMethods,
+} from "@/db/business-schema";
 import {
   productFulfillments as current,
   productFulfillmentVersions as versions,
@@ -47,7 +58,7 @@ export async function requireCostingAdmin(db: AppDb | Tx, actor: Actor) {
     );
   return ctx;
 }
-function ingredientPack(
+export function ingredientPack(
   code: string | null | undefined,
   unit: string,
 ): Ingredient["pack"] {
@@ -63,10 +74,44 @@ function ingredientPack(
 }
 
 async function readInputs(tx: Tx, branchId: string): Promise<Ingredient[]> {
-  return (await costingInputs(tx, branchId)).map(({ code, ...item }) => ({
-    ...item,
-    pack: ingredientPack(code, item.unit),
-  }));
+  // A receipt revalues accounting stock, never the unapproved fallback used
+  // for pricing. Select the original balance once per item, in posting order.
+  const balance = sql`${auditEvents.after}->'stockBefore'->(${lines.itemId}::text)`;
+  const opening = await tx
+    .selectDistinctOn([lines.itemId], {
+      itemId: lines.itemId,
+      branchId: receipts.branchId,
+      quantity: sql<string>`${balance}->>'quantity'`,
+      value: sql<string | null>`${balance}->>'value'`,
+    })
+    .from(lines)
+    .innerJoin(receipts, eq(receipts.id, lines.receiptId))
+    .innerJoin(
+      auditEvents,
+      and(
+        eq(auditEvents.entity, "purchase_receipts"),
+        eq(auditEvents.action, "receive"),
+        eq(auditEvents.recordId, receipts.id),
+      ),
+    )
+    .where(
+      and(
+        eq(receipts.branchId, branchId),
+        sql`${balance}->>'quantity' is not null`,
+      ),
+    )
+    .orderBy(lines.itemId, asc(receipts.createdAt), asc(receipts.id));
+  const held = new Set(opening.map((i) => i.itemId));
+  return (await costingInputs(tx, branchId, opening)).map(
+    ({ code, ...item }) => ({
+      ...item,
+      source:
+        held.has(item.id) && item.source === "inventory"
+          ? "reference"
+          : item.source,
+      pack: ingredientPack(code, item.unit),
+    }),
+  );
 }
 const empty: CostSettings = {
   rate: "",
@@ -217,60 +262,65 @@ export async function readCosting(
   const period = expenseMonth.parse(
     month ?? businessDate(new Date(), ctx.timeZone).slice(0, 7),
   );
-  return db.transaction(
-    async (tx) => {
-      const [branch] = await tx
-        .select({ name: branches.name })
-        .from(branches)
-        .where(eq(branches.id, branchId));
-      const [last] = await tx
-        .select()
-        .from(profiles)
-        .where(eq(profiles.branchId, branchId))
-        .orderBy(desc(profiles.revision))
-        .limit(1);
-      const history = await tx
-        .select({
-          revision: profiles.revision,
-          rate: sql<string>`${profiles.settings}->>'rate'`,
-          updatedAt: profiles.updatedAt,
-        })
-        .from(profiles)
-        .where(eq(profiles.branchId, branchId))
-        .orderBy(desc(profiles.revision))
-        .limit(20);
-      const methods = await tx
-        .select({
-          id: paymentMethods.id,
-          name: paymentMethods.name,
-          percent: paymentMethods.commissionPercent,
-        })
-        .from(paymentMethods)
-        .where(isNull(paymentMethods.archivedAt))
-        .orderBy(nameOrderKeySql(paymentMethods.name));
-      const { budgetTotal, expectedUnits, iibbRate } = await budgetBasis(
-        tx,
-        branchId,
-        period,
-      );
-      const items = await readInputs(tx, branchId);
-      return {
-        branchId,
-        branchName: branch.name,
-        revision: last?.revision ?? 0,
-        settings: last?.settings ?? empty,
-        history: history.map((row) => ({
-          ...row,
-          updatedAt: row.updatedAt.toISOString(),
-        })),
-        overhead: { month: period, budgetTotal, expectedUnits, iibbRate },
-        methods,
-        products: withCostingPearls(await catalog(tx, branchId), items),
-        items,
-      };
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
+  return db.transaction((tx) => costSnapshot(tx, branchId, period), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
+}
+async function costSnapshot(
+  tx: Tx,
+  branchId: string,
+  period: string,
+): Promise<CostSnapshot> {
+  const [branch] = await tx
+    .select({ name: branches.name })
+    .from(branches)
+    .where(eq(branches.id, branchId));
+  const [last] = await tx
+    .select()
+    .from(profiles)
+    .where(eq(profiles.branchId, branchId))
+    .orderBy(desc(profiles.revision))
+    .limit(1);
+  const history = await tx
+    .select({
+      revision: profiles.revision,
+      rate: sql<string>`${profiles.settings}->>'rate'`,
+      updatedAt: profiles.updatedAt,
+    })
+    .from(profiles)
+    .where(eq(profiles.branchId, branchId))
+    .orderBy(desc(profiles.revision))
+    .limit(20);
+  const methods = await tx
+    .select({
+      id: paymentMethods.id,
+      name: paymentMethods.name,
+      percent: paymentMethods.commissionPercent,
+    })
+    .from(paymentMethods)
+    .where(isNull(paymentMethods.archivedAt))
+    .orderBy(nameOrderKeySql(paymentMethods.name));
+  const { budgetTotal, expectedUnits, iibbRate } = await budgetBasis(
+    tx,
+    branchId,
+    period,
   );
+  const items = await readInputs(tx, branchId);
+  return {
+    branchId,
+    branchName: branch.name,
+    revision: last?.revision ?? 0,
+    settings: last?.settings ?? empty,
+    history: history.map((row) => ({
+      ...row,
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+    overhead: { month: period, budgetTotal, expectedUnits, iibbRate },
+    methods,
+    products: withCostingPearls(await catalog(tx, branchId), items),
+    items,
+  };
 }
 const amount = z.string().trim().max(24);
 const saveInput = z
@@ -332,40 +382,74 @@ const saveInput = z
       .strict(),
   })
   .strict();
-export async function saveCosting(db: AppDb, actor: Actor, raw: unknown) {
-  const { settings, revision } = saveInput.parse(raw);
-  return db.transaction(async (tx) => {
-    const { branchId } = await requireCostingAdmin(tx, actor);
-    const { errors } = quoteShipments(settings, await readInputs(tx, branchId));
-    if (errors.length) throw new AppError("VALIDATION", errors[0], 400);
-    const [last] = await tx
-      .select({ revision: profiles.revision })
-      .from(profiles)
-      .where(eq(profiles.branchId, branchId))
-      .orderBy(desc(profiles.revision))
-      .limit(1);
-    const conflict = () =>
-      new AppError(
-        "CONFLICT",
-        "Otro administrador actualizó el costeo. Recargá antes de guardar.",
-        409,
-      );
-    if ((last?.revision ?? 0) !== revision) throw conflict();
-    const [saved] = await tx
-      .insert(profiles)
-      .values({
-        branchId,
-        settings,
-        revision: revision + 1,
-        updatedBy: actor.id,
-      })
-      .onConflictDoNothing()
-      .returning();
-    if (!saved) throw conflict();
-    return {
-      revision: saved.revision,
-      updatedAt: saved.updatedAt.toISOString(),
-      rate: saved.settings.rate,
-    };
+
+const conflict = () =>
+  new AppError(
+    "CONFLICT",
+    "Otro administrador actualizó el costeo. Recargá antes de guardar.",
+    409,
+  );
+async function review(
+  tx: Tx,
+  actor: Actor,
+  request: z.infer<typeof saveInput>,
+) {
+  const ctx = await requireCostingAdmin(tx, actor);
+  const period = expenseMonth.parse(
+    businessDate(new Date(), ctx.timeZone).slice(0, 7),
+  );
+  const snapshot = await costSnapshot(tx, ctx.branchId, period);
+  if (request.revision !== snapshot.revision) throw conflict();
+  const { errors } = quoteShipments(request.settings, snapshot.items);
+  if (errors.length) throw new AppError("VALIDATION", errors[0], 400);
+  const impact = replacementImpact(snapshot, request.settings);
+  // Bind the reviewed numbers to this admin, branch and exact proposal.
+  const confirmation = createHash("sha256")
+    .update(JSON.stringify([ctx.branchId, actor.id, request, impact]))
+    .digest("hex");
+  return { ...impact, confirmation };
+}
+export async function previewCosting(db: AppDb, actor: Actor, raw: unknown) {
+  const request = saveInput.parse(raw);
+  return db.transaction((tx) => review(tx, actor, request), {
+    isolationLevel: "repeatable read",
   });
+}
+const confirmInput = saveInput.extend({
+  confirmation: z.string().length(64).optional(),
+});
+export async function saveCosting(db: AppDb, actor: Actor, raw: unknown) {
+  const { settings, revision, confirmation } = confirmInput.parse(raw);
+  return db.transaction(
+    async (tx) => {
+      const checked = await review(tx, actor, { revision, settings });
+      if (
+        (checked.changes.length || confirmation) &&
+        checked.confirmation !== confirmation
+      )
+        throw new AppError(
+          "CONFLICT",
+          "Revisá el impacto actualizado y confirmá el cambio de reposición.",
+          409,
+        );
+      const branchId = actor.branchId!;
+      const [saved] = await tx
+        .insert(profiles)
+        .values({
+          branchId,
+          settings,
+          revision: revision + 1,
+          updatedBy: actor.id,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!saved) throw conflict();
+      return {
+        revision: saved.revision,
+        updatedAt: saved.updatedAt.toISOString(),
+        rate: saved.settings.rate,
+      };
+    },
+    { isolationLevel: "repeatable read" },
+  );
 }
