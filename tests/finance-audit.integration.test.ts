@@ -1,4 +1,5 @@
 import { ingredientHistory } from "@/modules/pricing/price-history";
+import { eq } from "drizzle-orm";
 import {
   readCosting,
   previewCosting,
@@ -328,3 +329,219 @@ it("recuerda sólo lo confirmado en la sucursal, corrige sin reescribir compras 
   const history = await invoiceHistory(db, actor, "2026-09-10", "2026-09-10");
   expect(history.find((d) => d.number === "M1")?.lines[0].link?.size).toBe("6");
 });
+
+it("guarda la compra, el pago y el saldo juntos y evita pagos duplicados o desactualizados", async () => {
+  const { db } = fx;
+  const [vendor] = await db
+    .insert(s.suppliers)
+    .values({ name: "Mayorista pagos" })
+    .returning();
+  const [item] = await db
+    .insert(s.items)
+    .values({
+      name: "Lata test",
+      code: "LATA-PAY",
+      baseUnit: "unit",
+      class: "beverage",
+      purchasable: true,
+      recipeUsable: true,
+    })
+    .returning();
+  const [external, cash, archived] = await db
+    .insert(s.paymentMethods)
+    .values([
+      { name: "Transferencia test", kind: "other" },
+      { name: "Efectivo test", kind: "cash" },
+      { name: "Método inactivo", kind: "other", archivedAt: new Date() },
+    ])
+    .returning();
+  const options = await invoiceOptions(db, actor);
+  expect(options.paymentMethods).toContainEqual({
+    id: external.id,
+    name: external.name,
+    kind: "other",
+  });
+  expect(options.paymentMethods.some((m) => m.id === archived.id)).toBe(false);
+  const day = options.today;
+  const payment = {
+    status: "partial",
+    amount: "500,20",
+    source: "external",
+    paymentMethodId: external.id,
+    paidOn: day,
+    reference: " Transferencia 902 ",
+  };
+  const order = (number: string) => ({
+    id: randomUUID(),
+    day,
+    kind: "receipt",
+    vendor: vendor.name,
+    supplierId: vendor.id,
+    locationId: fx.mapping.initialLocation.id,
+    number,
+    concept: "",
+    total: "1620,50",
+    shipping: "20,50",
+    lines: [{ itemId: item.id, unit: "unit", quantity: "2", amount: "1600" }],
+  });
+  const list = async () =>
+    (await invoiceHistory(db, actor, day, day)).filter(
+      (x) => x.vendor === vendor.name,
+    );
+  const partial = { ...order("PART"), payment };
+  await registerDocument(db, actor, partial);
+  const [first] = await list();
+  expect(first).toMatchObject({
+    paidAmount: "500.20",
+    total: "1620.50",
+    receiptId: expect.any(String),
+  });
+  const payments = () =>
+    db
+      .select()
+      .from(s.purchasePayments)
+      .where(eq(s.purchasePayments.receiptId, first.receiptId!));
+  expect(await payments()).toMatchObject([
+    {
+      source: "external",
+      target: "supplier",
+      amount: "500.20",
+      reference: "Transferencia 902",
+    },
+  ]);
+  await expect(registerDocument(db, actor, partial)).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(await payments()).toHaveLength(1);
+  const service = createInventoryService(db);
+  const rest = {
+    requestId: randomUUID(),
+    amount: "1120,30",
+    expectedBalance: "1120,30",
+    source: "external",
+    paymentMethodId: external.id,
+    paidOn: day,
+  };
+  await expect(
+    service.pay(actor, first.receiptId!, { ...rest, expectedBalance: "1200" }),
+  ).rejects.toMatchObject({ status: 409 });
+  await service.pay(actor, first.receiptId!, rest);
+  await service.pay(actor, first.receiptId!, rest);
+  expect(await payments()).toHaveLength(2);
+  expect((await list())[0].paidAmount).toBe("1620.50");
+  const paid = {
+    ...order("FULL"),
+    payment: { ...payment, status: "paid", amount: "1620,50" },
+  };
+  await registerDocument(db, actor, paid);
+  await registerDocument(db, actor, order("PEND"));
+  expect((await list()).find((x) => x.number === "FULL")?.paidAmount).toBe(
+    "1620.50",
+  );
+  expect((await list()).find((x) => x.number === "PEND")?.paidAmount).toBe(
+    "0.00",
+  );
+  for (const change of [
+    { amount: "0" },
+    { amount: "1620,50" },
+    { amount: "1621" },
+    { status: "paid" },
+    { paidOn: "2099-01-01" },
+    { paymentMethodId: archived.id },
+    { source: "cash" },
+  ]) {
+    await expect(
+      registerDocument(db, actor, {
+        ...order("INVALID"),
+        payment: { ...payment, ...change },
+      }),
+    ).rejects.toThrow();
+  }
+  await expect(
+    registerDocument(db, actor, {
+      ...order("HIST"),
+      kind: "historical",
+      payment,
+    }),
+  ).rejects.toThrow();
+  await expect(
+    registerDocument(db, actor, {
+      ...order("EXP"),
+      kind: "expense",
+      shipping: "",
+      lines: [],
+      concept: "Luz",
+      payment,
+    }),
+  ).rejects.toThrow();
+  await expect(
+    registerDocument(
+      db,
+      { ...actor, role: "staff" },
+      { ...order("DENY"), payment },
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(await list()).toHaveLength(3);
+  const branchId = actor.branchId!;
+  const drawer = { ...payment, source: "cash", paymentMethodId: cash.id };
+  await db
+    .insert(s.cashSettings)
+    .values({ branchId, activatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: s.cashSettings.branchId,
+      set: { activatedAt: new Date() },
+    });
+  const purchase = { ...order("DRAWER"), payment: drawer };
+  await expect(registerDocument(db, actor, purchase)).rejects.toMatchObject({
+    code: "CASH_CLOSED",
+  });
+  const [session] = await db
+    .insert(s.cashSessions)
+    .values({
+      branchId,
+      openedBy: actor.id,
+      businessDate: day,
+      openingCash: "1000.00",
+      timeZone: "America/Argentina/Buenos_Aires",
+      closeTime: "23:00",
+    })
+    .returning();
+  await db.insert(s.cashMovements).values({
+    branchId,
+    sessionId: session.id,
+    actorId: actor.id,
+    amount: "1000.00",
+    kind: "opening",
+    concept: "Fondo",
+    methodName: "Efectivo",
+    methodKind: "cash",
+    sourceType: "opening",
+    sourceId: session.id,
+  });
+  const stock = async () =>
+    (
+      await db
+        .select()
+        .from(s.inventoryValuations)
+        .where(eq(s.inventoryValuations.itemId, item.id))
+    )[0].quantity;
+  await expect(
+    registerDocument(db, actor, {
+      ...purchase,
+      payment: { ...drawer, amount: "1200" },
+    }),
+  ).rejects.toMatchObject({ code: "CASH_INSUFFICIENT" });
+  expect(await stock()).toBe("6.000000");
+  expect(await list()).toHaveLength(3);
+  await registerDocument(db, actor, purchase);
+  await expect(registerDocument(db, actor, purchase)).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(await stock()).toBe("8.000000");
+  expect(
+    await db
+      .select()
+      .from(s.cashMovements)
+      .where(eq(s.cashMovements.sourceType, "purchase-payment")),
+  ).toMatchObject([{ amount: "-500.20", kind: "supplier" }]);
+}, 30000);

@@ -24,6 +24,7 @@ import { Select } from "@/components/ui/select";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import {
   factor,
+  invoiceBalance,
   sameReplacement,
   invoiceLines,
   landed,
@@ -65,6 +66,13 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { DropArea, InvoiceActions, InvoicePhoto } from "./invoice-source";
+import {
+  BalanceDialog,
+  blankPayment,
+  PaymentFields,
+  PaymentReview,
+  paymentPreview,
+} from "./invoice-payment";
 const route = "/api/finance/invoices";
 const kinds = {
   receipt: "Compra con ingreso de stock",
@@ -169,6 +177,7 @@ function BranchInvoices(props: Props) {
   const { branchId, active, quote, settings, review, openHistory } = props;
   const [options, setOptions] = useState<Options>(),
     [history, setHistory] = useState<Invoice[]>([]);
+  const [paying, setPaying] = useState<{ doc: Invoice; balance: string }>();
   const items = useMemo(() => {
     const known = new Map(props.items.map((i) => [i.id, i]));
     for (const item of options?.catalog ?? []) {
@@ -262,7 +271,7 @@ function BranchInvoices(props: Props) {
           refreshOptions={setOptions}
           cancel={() => resetDraft((v) => v + 1)}
           started={() => setNotice("")}
-          saved={(id, day, kind) => {
+          saved={(id, day, kind, paymentNotice) => {
             resetDraft((v) => v + 1);
             setOptions(undefined);
             setOpened(id);
@@ -275,11 +284,30 @@ function BranchInvoices(props: Props) {
             });
             setNotice(
               kind === "receipt"
-                ? "Compra registrada en stock y en el histórico. El pago queda pendiente en Compras. Revisá el impacto antes de actualizar la reposición."
+                ? "Compra registrada en Compras y stock actualizado. " +
+                    paymentNotice
                 : kind === "historical"
                   ? "Compra incorporada al histórico sin modificar stock, caja ni reposición."
                   : "Gasto registrado sin movimientos de stock ni de caja.",
             );
+            update();
+          }}
+        />
+      )}
+      {paying && options && active && (
+        <BalanceDialog
+          {...paying}
+          branchId={branchId}
+          options={options}
+          close={() => {
+            setPaying(undefined);
+            update();
+          }}
+          saved={() => {
+            setNotice(
+              "Pago registrado en Compras. El stock se mantiene sin cambios.",
+            );
+            setPaying(undefined);
             update();
           }}
         />
@@ -301,7 +329,7 @@ function BranchInvoices(props: Props) {
               >
                 Compras
               </Link>
-              . Registrá los pagos desde allí.
+              . Abrí la compra para consultar el saldo o registrar un pago.
             </p>
           </div>
           {options && (
@@ -393,142 +421,194 @@ function BranchInvoices(props: Props) {
                 </p>
               </div>
             )}
-            {history.map((doc) => (
-              <details
-                open={opened === doc.id}
-                key={doc.id}
-                className="group min-w-0 border-b border-line last:border-b-0"
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setOpened(doc.id);
-                  else setOpened((old) => (old === doc.id ? "" : old));
-                }}
-              >
-                <summary className="grid min-h-16 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 p-4 hover:bg-surface focus-visible:outline-2 focus-visible:outline-blue sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] sm:px-5 [&::-webkit-details-marker]:hidden">
-                  <span className="min-w-0">
-                    <strong className="flex items-center gap-2 break-words [overflow-wrap:anywhere]">
-                      {doc.vendor}
-                      {doc.photo && (
-                        <ImageIcon
-                          className="size-4 shrink-0 text-blue"
-                          aria-label="Con foto"
-                        />
-                      )}
-                    </strong>
-                    <span className="mt-0.5 block break-words text-xs text-muted">
-                      {displayDate(doc.day)}
-                      {doc.number && " · " + doc.number}
+            {history.map((doc) => {
+              const balance =
+                doc.kind === "receipt" && doc.total && doc.paidAmount
+                  ? invoiceBalance(doc.total, doc.paidAmount)
+                  : null;
+              const settled = balance === "0.00";
+              return (
+                <details
+                  open={opened === doc.id}
+                  key={doc.id}
+                  className="group min-w-0 border-b border-line last:border-b-0"
+                  onToggle={(e) => {
+                    if (e.currentTarget.open) setOpened(doc.id);
+                    else setOpened((old) => (old === doc.id ? "" : old));
+                  }}
+                >
+                  <summary className="grid min-h-16 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 p-4 hover:bg-surface focus-visible:outline-2 focus-visible:outline-blue sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] sm:px-5 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0">
+                      <strong className="flex items-center gap-2 break-words [overflow-wrap:anywhere]">
+                        {doc.vendor}
+                        {doc.photo && (
+                          <ImageIcon
+                            className="size-4 shrink-0 text-blue"
+                            aria-label="Con foto"
+                          />
+                        )}
+                      </strong>
+                      <span className="mt-0.5 block break-words text-xs text-muted">
+                        {displayDate(doc.day)}
+                        {doc.number && " · " + doc.number}
+                      </span>
                     </span>
-                  </span>
-                  <span className="col-span-3 row-start-2 text-xs text-muted sm:col-span-1 sm:row-start-auto sm:text-sm">
-                    {kinds[doc.kind]}
-                  </span>
-                  <strong className="text-right tabular-nums">
-                    {money(doc.total)}
-                  </strong>
-                  <ChevronDown className="size-4 text-muted group-open:rotate-180" />
-                </summary>
-                <div className="space-y-2 bg-surface px-4 pb-3 sm:px-5">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>{doc.concept}</span>
-                    {Number(doc.shipping) > 0 && (
-                      <span>Envío incluido {money(doc.shipping)}</span>
-                    )}
-                    {doc.photo && (
-                      <a
-                        className="font-bold text-blue underline"
-                        href={route + "?photo=" + doc.id}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Ver comprobante
-                      </a>
-                    )}
-                  </div>
-                  {doc.lines.map((l, i) => {
-                    const item = items.find((k) => k.id === l.itemId),
-                      next = landed(l),
-                      before = currentUnit(l, items, quote);
-                    const local = priceFromInvoice(l, settings, item);
-                    const repeated =
-                      doc.lines.filter((k) => k.itemId === l.itemId).length > 1;
-                    return (
-                      <div
-                        key={i}
-                        className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2"
-                      >
-                        <div>
-                          <strong>{l.name}</strong> ·{" "}
-                          {quantity(
-                            (
-                              Number(l.baseQuantity) / Number(factor(l.unit))
-                            ).toFixed(6),
-                          )}{" "}
-                          {unitLabel(l.unit)} · {money(l.amount)}
-                          {l.link && (
-                            <p className="mt-1 break-words text-[13px] text-muted">
-                              Vinculación confirmada · {l.link.key}
-                              {l.link.size &&
-                                " · " +
-                                  l.link.size +
-                                  " " +
-                                  unitLabel(l.unit) +
-                                  " por bulto"}
-                            </p>
+                    <span className="col-span-3 row-start-2 text-xs text-muted sm:col-span-1 sm:row-start-auto sm:text-sm">
+                      {kinds[doc.kind]}
+                      {balance !== null && (
+                        <span
+                          className={cn(
+                            "mt-0.5 block text-[13px] font-bold",
+                            settled ? "text-emerald-800" : "text-amber-900",
                           )}
-                          <PriceCheck line={l} items={items} quote={quote} />
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {item && (
+                        >
+                          {settled
+                            ? "Pagada"
+                            : doc.paidAmount === "0.00"
+                              ? "Pendiente"
+                              : "Parcialmente pagada"}
+                          {!settled && " · Saldo " + money(balance)}
+                        </span>
+                      )}
+                    </span>
+                    <strong className="text-right tabular-nums">
+                      {money(doc.total)}
+                    </strong>
+                    <ChevronDown className="size-4 text-muted group-open:rotate-180" />
+                  </summary>
+                  <div className="space-y-2 bg-surface px-4 pb-3 sm:px-5">
+                    {balance !== null && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-3">
+                        <span className="tabular-nums">
+                          Pagado{" "}
+                          <strong>{money(doc.paidAmount ?? null)}</strong> ·
+                          Saldo <strong>{money(balance)}</strong>
+                        </span>
+                        {!settled &&
+                          (doc.receiptId ? (
                             <Button
-                              size="sm"
+                              type="button"
                               variant="outline"
-                              onClick={() => openHistory(l.itemId)}
+                              onClick={() => {
+                                setPaying({ doc, balance });
+                                setNotice("");
+                              }}
                             >
-                              Ver histórico
-                            </Button>
-                          )}
-                          {repeated ? (
-                            <span>
-                              Revisá el precio unificado en el histórico.
-                            </span>
-                          ) : local ? (
-                            <Button
-                              size="sm"
-                              disabled={
-                                !next ||
-                                (quote.overrides.has(l.itemId) &&
-                                  sameReplacement(l.unit, before, next))
-                              }
-                              variant="outline"
-                              onClick={() =>
-                                review(
-                                  { ...settings, local },
-                                  doc.vendor +
-                                    " · " +
-                                    displayDate(doc.day) +
-                                    " · " +
-                                    doc.number,
-                                )
-                              }
-                            >
-                              {quote.overrides.has(l.itemId) &&
-                              sameReplacement(l.unit, before, next)
-                                ? "Costo vigente"
-                                : "Ver impacto"}
+                              Registrar pago
                             </Button>
                           ) : (
-                            <span className="text-xs text-muted">
-                              Revisá la cotización o el importe en Costos
-                              locales o Pedidos de Bolivia.
-                            </span>
-                          )}
-                        </div>
+                            <Link
+                              href="/inventory/purchases?selectedTab=receipts"
+                              className="text-blue underline"
+                            >
+                              Ver proveedor y transportista en Compras
+                            </Link>
+                          ))}
                       </div>
-                    );
-                  })}
-                </div>
-              </details>
-            ))}
+                    )}
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span>{doc.concept}</span>
+                      {Number(doc.shipping) > 0 && (
+                        <span>Envío incluido {money(doc.shipping)}</span>
+                      )}
+                      {doc.photo && (
+                        <a
+                          className="font-bold text-blue underline"
+                          href={route + "?photo=" + doc.id}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Ver comprobante
+                        </a>
+                      )}
+                    </div>
+                    {doc.lines.map((l, i) => {
+                      const item = items.find((k) => k.id === l.itemId),
+                        next = landed(l),
+                        before = currentUnit(l, items, quote);
+                      const local = priceFromInvoice(l, settings, item);
+                      const repeated =
+                        doc.lines.filter((k) => k.itemId === l.itemId).length >
+                        1;
+                      return (
+                        <div
+                          key={i}
+                          className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2"
+                        >
+                          <div>
+                            <strong>{l.name}</strong> ·{" "}
+                            {quantity(
+                              (
+                                Number(l.baseQuantity) / Number(factor(l.unit))
+                              ).toFixed(6),
+                            )}{" "}
+                            {unitLabel(l.unit)} · {money(l.amount)}
+                            {l.link && (
+                              <p className="mt-1 break-words text-[13px] text-muted">
+                                Vinculación confirmada · {l.link.key}
+                                {l.link.size &&
+                                  " · " +
+                                    l.link.size +
+                                    " " +
+                                    unitLabel(l.unit) +
+                                    " por bulto"}
+                              </p>
+                            )}
+                            <PriceCheck line={l} items={items} quote={quote} />
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {item && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openHistory(l.itemId)}
+                              >
+                                Ver histórico
+                              </Button>
+                            )}
+                            {repeated ? (
+                              <span>
+                                Revisá el precio unificado en el histórico.
+                              </span>
+                            ) : local ? (
+                              <Button
+                                size="sm"
+                                disabled={
+                                  !next ||
+                                  (quote.overrides.has(l.itemId) &&
+                                    sameReplacement(l.unit, before, next))
+                                }
+                                variant="outline"
+                                onClick={() =>
+                                  review(
+                                    { ...settings, local },
+                                    doc.vendor +
+                                      " · " +
+                                      displayDate(doc.day) +
+                                      " · " +
+                                      doc.number,
+                                  )
+                                }
+                              >
+                                {quote.overrides.has(l.itemId) &&
+                                sameReplacement(l.unit, before, next)
+                                  ? "Costo vigente"
+                                  : "Ver impacto"}
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted">
+                                Revisá la cotización o el importe en Costos
+                                locales o Pedidos de Bolivia.
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })}
           </>
         )}
       </section>
@@ -549,7 +629,12 @@ function InvoiceForm({
   started: () => void;
   options: Options;
   refreshOptions: (options: Options) => void;
-  saved: (id: string, day: string, kind: DocumentKind) => void;
+  saved: (
+    id: string,
+    day: string,
+    kind: DocumentKind,
+    paymentNotice: string,
+  ) => void;
   cancel: () => void;
 }) {
   const [open, setOpen] = useState(false),
@@ -564,6 +649,7 @@ function InvoiceForm({
     [],
   );
   const [id] = useState(() => crypto.randomUUID());
+  const [payment, setPayment] = useState(() => blankPayment(options.today));
   const [kind, setKind] = useState<DocumentKind>("historical"),
     [vendor, setVendor] = useState(""),
     [supplier, setSupplier] = useState(""),
@@ -662,6 +748,7 @@ function InvoiceForm({
     }
   }
   const typedTotal = readAmount(total, 2, true);
+  const settlement = paymentPreview(payment, typedTotal, options);
   const matches =
     preview.length > 0 && !!freight && totalOf(preview, freight) === typedTotal;
   const parsed = lines.map((l) => readAmount(l.amount, 2, true));
@@ -829,6 +916,7 @@ function InvoiceForm({
       return setError(
         reason || "Revisá el total y el envío antes de continuar.",
       );
+    if (receive && settlement.error) return setError(settlement.error);
     go(true);
   }
   async function confirm() {
@@ -845,7 +933,13 @@ function InvoiceForm({
         concept,
         shipping: purchase ? shipping : "",
         total,
-        ...(receive ? { supplierId: supplier, locationId: place } : {}),
+        ...(receive
+          ? {
+              supplierId: supplier,
+              locationId: place,
+              payment: settlement.payment,
+            }
+          : {}),
         ...(photo ? { photo: photo.split(",")[1] } : {}),
         lines: purchase
           ? lines.map(({ itemId, unit, amount, quantity }, i) => ({
@@ -857,7 +951,18 @@ function InvoiceForm({
             }))
           : [],
       });
-      saved(doc.id, day, kind);
+      saved(
+        doc.id,
+        day,
+        kind,
+        settlement.payment
+          ? "Pago registrado por " +
+              money(settlement.paid) +
+              ". Saldo pendiente " +
+              money(settlement.balance) +
+              "."
+          : "Pago pendiente por " + money(typedTotal) + ".",
+      );
     } catch (e) {
       setError(errorText(e));
       setReview(false);
@@ -868,9 +973,9 @@ function InvoiceForm({
     }
   }
   const details = receive
-    ? "Sumá la mercadería al stock y dejá el pago pendiente en Compras."
+    ? "Se registrará la compra y se sumará la mercadería al stock. Indicá el estado del pago debajo del total."
     : purchase
-      ? "La compra va al histórico. Las existencias y la caja quedan iguales."
+      ? "La compra va al histórico. Para registrar una compra nueva y su pago, elegí Ingresar stock."
       : "Guardá el gasto sin mover stock, caja ni presupuesto mensual.";
   const field =
     "grid min-w-0 content-start gap-1.5 text-sm font-semibold text-ink";
@@ -1016,7 +1121,9 @@ function InvoiceForm({
                           options.locations.find((l) => l.id === place)?.name}
                     </h4>
                     <p className="mt-1">
-                      {details}
+                      {receive
+                        ? "La mercadería se sumará al stock al confirmar."
+                        : details}
                       {purchase &&
                         " Cualquier cambio de reposición requiere otra confirmación."}
                     </p>
@@ -1035,6 +1142,7 @@ function InvoiceForm({
                       </p>
                     )}
                   </section>
+                  {receive && <PaymentReview preview={settlement} />}
                   {purchase && (
                     <div className="divide-y divide-line">
                       {preview.map((l, i) => (
@@ -1109,6 +1217,7 @@ function InvoiceForm({
                             name="kind"
                             checked={kind === value}
                             onChange={() => {
+                              setPayment(blankPayment(options.today));
                               setKind(value);
                               setError("");
                             }}
@@ -1512,6 +1621,17 @@ function InvoiceForm({
                       </label>
                     </div>
                   </section>
+                  {receive && (
+                    <PaymentFields
+                      value={payment}
+                      set={(value) => {
+                        setPayment(value);
+                        setError("");
+                      }}
+                      preview={settlement}
+                      today={options.today}
+                    />
+                  )}
                 </form>
               )}
             </div>
@@ -1603,7 +1723,9 @@ function InvoiceForm({
                         {busy
                           ? "Registrando…"
                           : receive
-                            ? "Confirmar e ingresar stock"
+                            ? settlement.payment
+                              ? "Confirmar compra y pago"
+                              : "Confirmar e ingresar stock"
                             : "Confirmar comprobante"}
                       </Button>
                     </>

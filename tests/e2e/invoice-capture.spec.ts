@@ -75,6 +75,8 @@ async function setup(page: Page) {
     products: [],
   };
   const posted: unknown[] = [];
+  const payments: unknown[] = [];
+  let paidAmount: string | undefined;
   await page.route("**/*", (route) => {
     const req = route.request(),
       url = new URL(req.url());
@@ -86,15 +88,32 @@ async function setup(page: Page) {
           JSON.stringify(snapshot) +
           "</script></body></html>",
       });
+    if (
+      url.pathname === "/api/purchases/receipt-1/payments" &&
+      req.method() === "POST"
+    ) {
+      payments.push(req.postDataJSON());
+      paidAmount = "20400.00";
+      return route.fulfill({ json: { receipt: { id: "receipt-1" } } });
+    }
     if (url.pathname !== "/api/finance/invoices") return route.abort();
     if (req.method() === "POST") {
-      posted.push(req.postDataJSON());
+      const content = req.postDataJSON();
+      posted.push(content);
+      if (content.kind === "receipt")
+        paidAmount = Number(
+          (content.payment?.amount ?? "0").replace(",", "."),
+        ).toFixed(2);
       return route.fulfill({ json: { id: "test" } });
     }
     if (url.searchParams.has("options"))
       return route.fulfill({
         json: {
           purchasable: ["milk"],
+          paymentMethods: [
+            { id: "cash", name: "Efectivo", kind: "cash" },
+            { id: "bank", name: "Transferencia", kind: "other" },
+          ],
           vendors: [
             { id: "v", name: "Cosalta" },
             { id: "other", name: "Otro" },
@@ -114,12 +133,33 @@ async function setup(page: Page) {
           today: "2026-12-23",
         },
       });
-    return route.fulfill({ json: [] });
+    return route.fulfill({
+      json:
+        paidAmount === undefined
+          ? []
+          : [
+              {
+                id: "test",
+                day: "2026-12-23",
+                number: "0001-00002418",
+                kind: "receipt",
+                vendor: "Cosalta",
+                receiptId: "receipt-1",
+                paidAmount,
+                shipping: "120.00",
+                total: "20400.00",
+                concept: "",
+                lines: [],
+                photo: false,
+              },
+            ],
+    });
   });
   await page.goto("/__invoice?view=invoices");
   await page.addScriptTag({ content: bundle });
   return {
     posted,
+    payments,
     button: (name: string) => page.getByRole("button", { name, exact: true }),
   };
 }
@@ -241,6 +281,7 @@ test("sin permiso de cámara se puede cargar un gasto manual sin insumos", async
     total: "1500",
   });
   expect(posted[0]).not.toHaveProperty("photo");
+  expect(posted[0]).not.toHaveProperty("payment");
 });
 
 test("aprende la caja confirmada, recalcula otro pedido y separa al cambiar de proveedor", async ({
@@ -311,6 +352,119 @@ test("aprende la caja confirmada, recalcula otro pedido y separa al cambiar de p
   await button("Confirmar comprobante").click();
   await expect.poll(() => posted.length).toBe(2);
   expect(posted[1]).not.toHaveProperty("lines.0.learn");
+});
+
+async function scannedPurchase(page: Page) {
+  const ui = await setup(page);
+  const [file] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    ui.button("Subir archivo").click(),
+  ]);
+  await file.setFiles({
+    name: "leche.png",
+    mimeType: "image/png",
+    buffer: await page.screenshot(),
+  });
+  await expect(page.getByText("El total coincide")).toBeVisible();
+  await expect(page.getByText("Estado del pago")).toHaveCount(0);
+  await page.getByText("Ingresar stock", { exact: true }).click();
+  await page.getByLabel("Destino del stock").selectOption("l");
+  await expect(
+    page.getByRole("radio", { name: "Pendiente", exact: true }),
+  ).toBeChecked();
+  return ui;
+}
+test("mantiene pendiente por defecto y descarta el pago al cambiar de tipo", async ({
+  page,
+}) => {
+  const { posted, button } = await scannedPurchase(page);
+  await page.getByText("Pagada", { exact: true }).click();
+  await page.getByLabel("Origen del dinero").selectOption("cash");
+  await page.getByText("Ya en stock", { exact: true }).click();
+  await expect(page.getByText("Estado del pago")).toHaveCount(0);
+  await page.getByText("Ingresar stock", { exact: true }).click();
+  await expect(
+    page.getByRole("radio", { name: "Pendiente", exact: true }),
+  ).toBeChecked();
+  await button("Revisar comprobante").click();
+  await button("Confirmar e ingresar stock").click();
+  await expect(button("Registrar pago")).toBeVisible();
+  expect(posted[0]).not.toHaveProperty("payment");
+});
+test("incluye el envío en el pago total y muestra el egreso del cajón antes de confirmar", async ({
+  page,
+}) => {
+  const { posted, button } = await scannedPurchase(page);
+  await page.getByText("Pagada", { exact: true }).click();
+  await page.getByLabel("Origen del dinero").selectOption("cash");
+  await expect(
+    page.getByRole("combobox", { name: "Medio de pago" }),
+  ).toHaveValue("Efectivo");
+  await expect(page.getByLabel("Importe pagado ($)")).toHaveCount(0);
+  await button("Revisar comprobante").click();
+  await expect(page.getByText(/Se descontarán.*20.400,00/)).toBeVisible();
+  expect(posted).toEqual([]);
+  await button("Confirmar compra y pago").click();
+  await expect(page.getByText("Pagada", { exact: true })).toBeVisible();
+  expect(posted).toMatchObject([
+    {
+      kind: "receipt",
+      payment: {
+        status: "paid",
+        paymentMethodId: "cash",
+        amount: "20400",
+        source: "cash",
+      },
+    },
+  ]);
+  await expect(button("Registrar pago")).toHaveCount(0);
+});
+test("registra un pago parcial y salda desde el historial sin otra recepción", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { posted, button, payments } = await scannedPurchase(page);
+  await page.getByText("Parcialmente pagada", { exact: true }).click();
+  const method = page.getByRole("combobox", { name: "Medio de pago" });
+  await method.click();
+  await page.getByRole("option", { name: "Transferencia" }).click();
+  const amount = page.getByLabel("Importe pagado ($)");
+  await amount.fill("20401");
+  await button("Revisar comprobante").click();
+  await expect(page.getByRole("alert")).toContainText("no superar el saldo");
+  await amount.fill("5000,25");
+  await page.getByLabel("Referencia del pago (opcional)").fill("OP 0123");
+  await button("Revisar comprobante").click();
+  await expect(page.getByRole("dialog")).toContainText("15.399,75");
+  await expect(page.getByRole("dialog")).toContainText("OP 0123");
+  await button("Confirmar compra y pago").click();
+  await button("Registrar pago").click();
+  expect(posted).toMatchObject([
+    {
+      payment: {
+        status: "partial",
+        source: "external",
+        amount: "5000,25",
+        reference: "OP 0123",
+        paymentMethodId: "bank",
+        paidOn: "2026-12-23",
+      },
+    },
+  ]);
+  await method.click();
+  await page.getByRole("option", { name: "Transferencia" }).click();
+  await button("Confirmar pago").click();
+  await expect(page.getByText("Pagada", { exact: true })).toBeVisible();
+  expect(payments).toMatchObject([
+    {
+      amount: "15399,75",
+      expectedBalance: "15399,75",
+      paymentMethodId: "bank",
+      source: "external",
+      target: "supplier",
+    },
+  ]);
+  expect(posted).toHaveLength(1);
 });
 
 test("un nombre de proveedor nuevo y un renglón escrito a mano pueden enseñar una presentación", async ({

@@ -72,6 +72,11 @@ const receive = z
 const payment = z
   .object({
     requestId,
+    expectedBalance: z
+      .string()
+      .max(25)
+      .transform((v) => decimal(v, 2, true, true)!)
+      .optional(),
     target: z.enum(["supplier", "shipping"]).optional(),
     source: z.enum(["cash", "external"]).optional(),
     paymentMethodId: id,

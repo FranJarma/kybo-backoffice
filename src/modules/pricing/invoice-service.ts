@@ -19,6 +19,7 @@ import { costDocuments as docs } from "@/db/cost-document-schema";
 import { locations } from "@/db/branch-schema";
 import {
   items,
+  paymentMethods,
   suppliers,
   purchasePresentations as packs,
 } from "@/db/business-schema";
@@ -38,12 +39,14 @@ import {
 } from "@/db/daily-inventory-schema";
 import { businessDate } from "@/modules/operations/business-date";
 import { createInventoryService } from "@/modules/inventory/service";
+import { lockCashSession } from "@/modules/cash/integration";
 import { cents, decimal, integer } from "@/modules/inventory/decimal";
 import { summarizeReport } from "@/modules/fudo/report";
 import { normalizePhoto } from "@/modules/media/image";
 import { photoStorage, type PhotoStorage } from "@/modules/media/storage";
 import { requireCostingAdmin } from "./costing-service";
 import {
+  checkInvoicePayment,
   invoiceLines,
   localAmount,
   toReceiptLine,
@@ -62,6 +65,17 @@ const documentSchema = z
     concept: z.string().trim().max(180),
     total: z.string().max(25),
     shipping: z.string().max(25),
+    payment: z
+      .object({
+        status: z.enum(["paid", "partial"]),
+        amount: z.string().max(25),
+        paymentMethodId: z.uuid(),
+        source: z.enum(["cash", "external"]),
+        paidOn: z.iso.date(),
+        reference: z.string().trim().max(160).optional(),
+      })
+      .strict()
+      .optional(),
     photo: z.string().max(3350000).optional(),
     lines: z
       .array(
@@ -108,6 +122,20 @@ export async function registerDocument(
   const total = decimal(v.total, 2, true, true)!,
     shipping = decimal(v.shipping || "0", 2)!;
   const expense = v.kind === "expense";
+  if (v.payment) {
+    if (v.kind !== "receipt")
+      throw error(
+        "Solo podés registrar pagos en una compra con ingreso de stock.",
+      );
+    const invalid = checkInvoicePayment(
+      total,
+      v.payment.status,
+      decimal(v.payment.amount, 2, true, true)!,
+    );
+    if (invalid) throw error(invalid);
+    if (v.payment.paidOn > businessDate(new Date(), ctx.timeZone))
+      throw error("La fecha de pago no puede ser futura.");
+  }
   if (
     expense
       ? v.lines.length || !v.concept || integer(shipping) > 0n
@@ -182,7 +210,7 @@ export async function registerDocument(
   }
   try {
     const result = await db.transaction(async (tx) => {
-      await requireCostingAdmin(tx, actor);
+      const current = await requireCostingAdmin(tx, actor);
       const [known] = await tx
         .select({ id: docs.id })
         .from(docs)
@@ -205,30 +233,30 @@ export async function registerDocument(
           .limit(1);
         if (old) throw duplicate();
       }
-      // The inventory service uses a nested savepoint. Stock and the invoice commit together.
+      // Take the cash lock before inventory locks, as in the other cash operations.
+      if (v.payment?.source === "cash" && !(await lockCashSession(tx, current)))
+        throw error("Abrí la caja para registrar una salida de efectivo.");
+      const inventory = createInventoryService(tx as unknown as AppDb);
       const receipt =
         v.kind === "receipt"
-          ? await createInventoryService(tx as unknown as AppDb).receive(
-              actor,
-              {
-                requestId: v.id,
-                receivedOn: v.day,
-                documentNumber: number,
-                supplierId: v.supplierId,
-                locationId: v.locationId,
-                notes: v.concept || null,
-                lines: lines.map(toReceiptLine),
-                ...(integer(shipping) > 0n
-                  ? {
-                      shipping: {
-                        amount: localAmount(shipping),
-                        supplierId: v.supplierId,
-                        allocation: "value",
-                      },
-                    }
-                  : {}),
-              },
-            )
+          ? await inventory.receive(actor, {
+              requestId: v.id,
+              receivedOn: v.day,
+              documentNumber: number,
+              supplierId: v.supplierId,
+              locationId: v.locationId,
+              notes: v.concept || null,
+              lines: lines.map(toReceiptLine),
+              ...(integer(shipping) > 0n
+                ? {
+                    shipping: {
+                      amount: localAmount(shipping),
+                      supplierId: v.supplierId,
+                      allocation: "value",
+                    },
+                  }
+                : {}),
+            })
           : null;
       if (receipt && receipt.landedAmount !== total)
         throw error("Revisá el importe de la recepción.");
@@ -254,6 +282,21 @@ export async function registerDocument(
         .onConflictDoNothing()
         .returning({ id: docs.id });
       if (!inserted) throw duplicate();
+      // Only the winning document insert can charge a payment. Both inventory
+      // operations use savepoints inside this same transaction.
+      if (receipt && v.payment) {
+        const payment = v.payment;
+        await inventory.pay(actor, receipt.id, {
+          requestId: randomUUID(),
+          target: "supplier",
+          expectedBalance: localAmount(total),
+          paymentMethodId: payment.paymentMethodId,
+          paidOn: payment.paidOn,
+          source: payment.source,
+          reference: payment.reference,
+          amount: payment.amount,
+        });
+      }
       return inserted;
     });
     saved = true;
@@ -306,7 +349,7 @@ async function learnedLinks(db: AppDb, branchId: string) {
 }
 export async function invoiceOptions(db: AppDb, actor: Actor) {
   const ctx = await requireCostingAdmin(db, actor);
-  const [vendors, places, purchasable, presentations, links] =
+  const [vendors, places, purchasable, presentations, links, methods] =
     await Promise.all([
       activeVendors(db),
       db
@@ -334,9 +377,19 @@ export async function invoiceOptions(db: AppDb, actor: Actor) {
         .where(isNull(packs.archivedAt))
         .orderBy(asc(packs.name)),
       learnedLinks(db, ctx.branchId),
+      db
+        .select({
+          id: paymentMethods.id,
+          name: paymentMethods.name,
+          kind: paymentMethods.kind,
+        })
+        .from(paymentMethods)
+        .where(isNull(paymentMethods.archivedAt))
+        .orderBy(asc(paymentMethods.name)),
     ]);
   return {
     vendors,
+    paymentMethods: methods,
     catalog: purchasable,
     presentations,
     links,
@@ -365,6 +418,8 @@ export async function invoiceHistory(
         .select({
           id: docs.id,
           kind: docs.kind,
+          receiptId: docs.receiptId,
+          paidAmount: receipts.paidAmount,
           day: docs.day,
           number: docs.number,
           vendor: docs.vendor,
@@ -375,6 +430,13 @@ export async function invoiceHistory(
           photo: sql<boolean>`${docs.photoKey} is not null`,
         })
         .from(docs)
+        .leftJoin(
+          receipts,
+          and(
+            eq(receipts.id, docs.receiptId),
+            eq(receipts.branchId, docs.branchId),
+          ),
+        )
         .where(and(eq(docs.branchId, branchId), between(docs.day, from, to)))
         .orderBy(desc(docs.createdAt));
       const standard = await tx
@@ -384,6 +446,9 @@ export async function invoiceHistory(
           number: receipts.documentNumber,
           vendor: receipts.supplierName,
           goods: receipts.totalAmount,
+          paid: receipts.paidAmount,
+          freightPaid: receipts.shippingPaidAmount,
+          separateFreight: sql<boolean>`${receipts.shippingSupplierId} is not null and ${receipts.shippingSupplierId} <> ${receipts.supplierId}`,
           shipping: receipts.shippingAmount,
           itemId: receiptLines.itemId,
           unit: receiptLines.baseUnit,
@@ -413,6 +478,9 @@ export async function invoiceHistory(
         number,
         vendor,
         goods,
+        paid,
+        freightPaid,
+        separateFreight,
         shipping,
         ...line
       } of standard) {
@@ -422,6 +490,8 @@ export async function invoiceHistory(
             id,
             day,
             kind: "receipt",
+            receiptId: separateFreight ? null : id,
+            paidAmount: cents(integer(paid) + integer(freightPaid)),
             vendor,
             number: number ?? "",
             concept: "Recepción de Compras",
