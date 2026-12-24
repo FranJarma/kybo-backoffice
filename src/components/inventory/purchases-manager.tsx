@@ -1469,6 +1469,13 @@ export function PurchasesManager({
                   Registrar un pago deja constancia administrativa; no procesa
                   el cobro ni cambia el stock.
                 </p>
+                {detail.appliedCredits?.map((c, i) => (
+                  <p key={i} className="rounded-lg bg-blue-soft p-3 text-sm">
+                    Crédito aplicado {money(c.amount)} · {date(c.day)} ·{" "}
+                    {c.target === "shipping" ? "Envío" : "Proveedor"}{" "}
+                    {c.reference}
+                  </p>
+                ))}
                 {!!detail.advanceApplications?.length && (
                   <div className="space-y-3 rounded-lg bg-blue-50 p-4 text-sm">
                     <p className="font-semibold">
@@ -1553,7 +1560,13 @@ export function PurchasesManager({
                     </dd>
                   </div>
                   <div className="flex justify-between gap-4 py-4">
-                    <dt className="text-muted">Pagado al proveedor</dt>
+                    <dt className="text-muted">
+                      {detail.appliedCredits?.some(
+                        (c) => c.target === "supplier",
+                      )
+                        ? "Pagos y créditos aplicados"
+                        : "Pagado al proveedor"}
+                    </dt>
                     <dd className="font-semibold text-brand tabular-nums">
                       {money(detail.paidAmount)}
                     </dd>
@@ -1586,7 +1599,11 @@ export function PurchasesManager({
                     {detail.shippingSupplierId !== detail.supplierId ? (
                       <>
                         <p>
-                          Pagado al transportista:{" "}
+                          {detail.appliedCredits?.some(
+                            (c) => c.target === "shipping",
+                          )
+                            ? "Pagos y créditos del transportista"
+                            : "Pagado al transportista"}{" "}
                           {money(detail.shippingPaidAmount)}
                         </p>
                         <p>
