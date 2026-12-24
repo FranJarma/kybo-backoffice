@@ -13,6 +13,32 @@ import type { CostSettings, Ingredient, QuoteLine } from "./shipments";
 import type { LearnedLink, Presentation } from "./invoice-matching";
 
 export type DocumentKind = "receipt" | "historical" | "expense";
+export type InvoicePayment = {
+  status: "paid" | "partial";
+  amount: string;
+  paymentMethodId: string;
+  source: "cash" | "external";
+  paidOn: string;
+  reference: string;
+};
+export function invoiceBalance(total: string, paidAmount: string) {
+  return cents(integer(total) - integer(paidAmount));
+}
+export function checkInvoicePayment(
+  total: string,
+  status: InvoicePayment["status"],
+  amount: string,
+) {
+  const paid = integer(amount),
+    due = integer(total);
+  if (paid <= 0n || paid > due)
+    return "El importe pagado debe ser positivo y no superar el saldo.";
+  if (status === "partial" && paid === due)
+    return "El importe cubre todo el saldo. Elegí el pago total.";
+  if (status === "paid" && paid !== due)
+    return "El pago total debe cubrir el saldo completo.";
+  return "";
+}
 export type DraftLine = {
   itemId: string;
   unit: string;
@@ -31,6 +57,8 @@ export type InvoiceLine = {
 };
 export type Invoice = {
   id: string;
+  receiptId?: string | null;
+  paidAmount?: string | null;
   kind: DocumentKind;
   day: string;
   vendor: string;
@@ -43,6 +71,7 @@ export type Invoice = {
 };
 export type Options = {
   purchasable: string[];
+  paymentMethods: { id: string; name: string; kind: string }[];
   catalog?: Pick<Ingredient, "id" | "name" | "unit">[];
   links?: LearnedLink[];
   presentations?: Presentation[];

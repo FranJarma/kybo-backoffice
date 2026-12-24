@@ -855,7 +855,11 @@ export function createInventoryService(
         const source =
           input.source ?? (previewMethod.kind === "cash" ? "cash" : "external");
         const hasPaymentSource = await purchasePaymentSourcesAvailable(tx);
-        if (source === "cash") await lockCashSession(tx, ctx);
+        if (source === "cash") {
+          const session = await lockCashSession(tx, ctx);
+          if (input.expectedBalance !== undefined && !session)
+            conflict("Abrí la caja para registrar una salida de efectivo.");
+        }
         // Match receipt and advance registration: order before receipt.
         const [allocation] = await tx
           .select({ orderId: purchaseOrderReceipts.orderId })
@@ -917,10 +921,17 @@ export function createInventoryService(
           conflict(
             "El total está pendiente; completá el costo antes de pagar.",
           );
-        const newPaid =
-          integer(
-            shippingPayment ? receipt.shippingPaidAmount : receipt.paidAmount,
-          ) + integer(input.amount!);
+        const alreadyPaid = integer(
+          shippingPayment ? receipt.shippingPaidAmount : receipt.paidAmount,
+        );
+        if (
+          input.expectedBalance !== undefined &&
+          integer(input.expectedBalance) !== integer(payable!) - alreadyPaid
+        )
+          conflict(
+            "El saldo cambió. Revisá los pagos registrados antes de continuar.",
+          );
+        const newPaid = alreadyPaid + integer(input.amount!);
         if (newPaid > integer(payable!))
           conflict("El pago supera el saldo pendiente.");
         const payment = {
