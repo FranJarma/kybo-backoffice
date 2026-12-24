@@ -391,3 +391,221 @@ test("item configuration belongs to manager catalog tab and is a separate form",
   ).toHaveCount(0);
   expect(settingsReads).toBe(reads);
 });
+
+test("cuentas por proveedor en tablet y celular, pago múltiple, apertura y exportación", async ({
+  page,
+}) => {
+  const supplier = {
+    id: "aa41c4ed-ffe3-4bb9-875e-bdec66eb3d77",
+    name: "Cosalta",
+    archived: false,
+    days: 7,
+    hasOpening: false,
+    unknown: 0,
+    undated: 0,
+    bought: "201000.00",
+    paid: "30000.00",
+    available: "0.00",
+    net: "171000.00",
+    due: "171000.00",
+    overdue: "70500.00",
+    soon: "100500.00",
+    credits: [],
+    bills: [
+      {
+        id: "rec1",
+        target: "supplier",
+        label: "Compra F-213",
+        day: "2026-12-12",
+        due: "2026-12-19",
+        total: "100500.00",
+        balance: "70500.00",
+      },
+      {
+        id: "rec2",
+        target: "supplier",
+        label: "Compra F-214",
+        day: "2026-12-18",
+        due: "2026-12-25",
+        total: "100500.00",
+        balance: "100500.00",
+      },
+    ],
+    movements: [
+      {
+        id: "r1",
+        created: "1",
+        day: "2026-12-12",
+        label: "Compra F-213",
+        detail: "",
+        debit: "100500.00",
+        credit: null,
+        balance: "100500.00",
+      },
+      {
+        id: "r2",
+        created: "2",
+        day: "2026-12-18",
+        label: "Compra F-214",
+        detail: "",
+        debit: "100500.00",
+        credit: null,
+        balance: "201000.00",
+      },
+      {
+        id: "p1",
+        created: "3",
+        day: "2026-12-23",
+        label: "Pago",
+        detail: "Transferencia · Fuera de caja · OP 91",
+        debit: null,
+        credit: "30000.00",
+        balance: "171000.00",
+        canAttach: true,
+      },
+    ],
+  };
+  const blank = {
+    ...supplier,
+    id: "v2",
+    name: "Helatuc",
+    days: null,
+    bills: [],
+    movements: [],
+    bought: "0.00",
+    due: "0.00",
+    overdue: "0.00",
+    soon: "0.00",
+    paid: "0.00",
+    net: "0.00",
+  };
+  const sent: Record<string, unknown>[] = [];
+  await page.route("**/__unified**", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<html lang="es"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${stylesheet}</style></head><body></body></html>`,
+    }),
+  );
+  await page.route("**/api/purchases/accounts", async (r) => {
+    if (r.request().method() === "POST") {
+      sent.push(r.request().postDataJSON());
+      return r.fulfill({ json: { id: "saved" } });
+    }
+    return r.fulfill({
+      json: {
+        branchId: "local",
+        today: "2026-12-24",
+        accounts: [supplier, blank],
+        methods: [
+          { id: "ef", name: "Efectivo", kind: "cash" },
+          { id: "mp", name: "Transferencia", kind: "transfer" },
+        ],
+      },
+    });
+  });
+  await page.goto("/__unified?selectedTab=accounts");
+  await page.addScriptTag({ path: ".next-e2e/unified-purchases-ui.js" });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await expect(button("Ver cuenta de Cosalta")).toBeVisible();
+  for (const width of [1280, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const tabs = page.getByRole("tablist", { name: "Compras" });
+    expect(
+      await tabs.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: `.next-e2e/accounts-${width}.png`,
+      fullPage: true,
+    });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Ver cuenta de Cosalta").click();
+  await expect(button("Registrar pago")).toBeVisible();
+  await page.screenshot({
+    path: ".next-e2e/accounts-detail.png",
+    fullPage: true,
+  });
+  await button("Movimientos").click();
+  await expect(button("Adjuntar comprobante")).toBeVisible();
+  const file = page.waitForEvent("download");
+  await button("Exportar Excel").click();
+  expect((await file).suggestedFilename()).toMatch(/\.xlsx$/);
+  await button("Registrar pago").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Importe ($)", { exact: true }).fill("190000");
+  await expect(button("Revisar")).toBeDisabled();
+  await dialog.getByLabel("Importe ($)", { exact: true }).fill("95500,12");
+  await dialog.getByRole("combobox", { name: "Medio de pago" }).click();
+  await page.getByRole("option", { name: "Transferencia" }).click();
+  await page.screenshot({ path: ".next-e2e/accounts-pay.png" });
+  await button("Revisar").click();
+  await expect(dialog).toContainText("75.499,88");
+  expect(sent).toHaveLength(0);
+  await page.screenshot({ path: ".next-e2e/accounts-review.png" });
+  await button("Confirmar pago").click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent[0]).toMatchObject({
+    kind: "payment",
+    amount: "95500.12",
+    parts: [
+      { id: "rec1", amount: "70500.00" },
+      { id: "rec2", amount: "25000.12" },
+    ],
+  });
+  await button("Proveedores").click();
+  await button("Ver cuenta de Helatuc").click();
+  await button("Saldo inicial").click();
+  await dialog.getByLabel("Importe ($)", { exact: true }).fill("62000");
+  await button("Revisar").click();
+  await expect(dialog).toContainText("No modifica stock ni caja");
+  await button("Confirmar").click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent[1]).toMatchObject({
+    kind: "opening",
+    amount: "62000.00",
+    supplierId: "v2",
+  });
+  await button("Configurar plazo de pago").click();
+  await dialog.getByLabel("Días para pagar").fill("15");
+  await button("Revisar").click();
+  await expect(dialog).toContainText("15 días");
+  await button("Confirmar").click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent[2]).toMatchObject({ kind: "terms", days: 15 });
+  await button("Proveedores").click();
+  await button("Ver cuenta de Cosalta").click();
+  await button("19/12/2026").click();
+  await dialog.getByLabel("Fecha de vencimiento").fill("2026-12-31");
+  await button("Revisar").click();
+  await button("Confirmar").click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent[3]).toMatchObject({
+    kind: "due",
+    targetId: "rec1",
+    dueOn: "2026-12-31",
+  });
+  await button("Movimientos").click();
+  await button("Adjuntar comprobante").click();
+  await dialog
+    .getByLabel("Adjuntar imagen")
+    .setInputFiles({
+      name: "pago.png",
+      mimeType: "image/png",
+      buffer: await page.screenshot(),
+    });
+  await expect(dialog).toContainText("pago.png");
+  await button("Revisar").click();
+  await button("Confirmar").click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent[4]).toMatchObject({
+    kind: "proof",
+    targetId: "p1",
+    photo: expect.any(String),
+  });
+});

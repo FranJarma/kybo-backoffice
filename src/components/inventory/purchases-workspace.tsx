@@ -12,9 +12,11 @@ import { Tabs } from "@/components/ui/tabs";
 import { PurchaseOrdersManager } from "./purchase-orders-manager";
 import { PurchasesManager } from "./purchases-manager";
 import { PurchaseNeeds } from "./purchase-needs";
+import { SupplierAccounts } from "./supplier-accounts";
 import type { PurchaseSeed } from "@/modules/supply-alerts/presentation";
 export function PurchasesWorkspace({
   actorId,
+  branchId,
   canCost = false,
   timeZone,
   initialLines,
@@ -22,6 +24,7 @@ export function PurchasesWorkspace({
   initialNotice,
 }: {
   actorId: string;
+  branchId?: string;
   canCost?: boolean;
   timeZone: string;
   initialLines?: PurchaseSeed[];
@@ -34,7 +37,7 @@ export function PurchasesWorkspace({
   const [requestedTab, setTab] = useQueryState(
       "selectedTab",
       queryEnum<string>(
-        ["needs", "orders", "receipts"],
+        ["needs", "orders", "receipts", "accounts"],
         requestedOrder ||
           initialLines?.some((line) => line.itemId === query.get("item"))
           ? "orders"
@@ -47,6 +50,7 @@ export function PurchasesWorkspace({
       needs: false,
       orders: false,
       receipts: false,
+      accounts: false,
     });
   const locked = Object.values(busy).some(Boolean);
   const tab = useGuardedSelection(requestedTab, locked);
@@ -67,6 +71,13 @@ export function PurchasesWorkspace({
     (value: boolean) =>
       setBusy((old) =>
         old.receipts === value ? old : { ...old, receipts: value },
+      ),
+    [],
+  );
+  const accountBusy = useCallback(
+    (value: boolean) =>
+      setBusy((old) =>
+        old.accounts === value ? old : { ...old, accounts: value },
       ),
     [],
   );
@@ -126,13 +137,22 @@ export function PurchasesWorkspace({
           setTab(id);
         }}
       >
-        <Tabs.List aria-label="Compras">
+        <Tabs.List
+          aria-label="Compras"
+          className="max-sm:grid max-sm:grid-cols-2 max-sm:gap-x-2 max-sm:gap-y-0"
+        >
           {[
             ["needs", "Para comprar"],
             ["orders", "Pedidos"],
             ["receipts", "Recepciones"],
+            ["accounts", "Cuentas corrientes"],
           ].map(([id, label]) => (
-            <Tabs.Trigger key={id} value={id} disabled={locked}>
+            <Tabs.Trigger
+              key={id}
+              value={id}
+              disabled={locked}
+              className="max-sm:justify-center max-sm:whitespace-normal max-sm:text-center max-sm:text-xs"
+            >
               {label}
             </Tabs.Trigger>
           ))}
@@ -175,6 +195,16 @@ export function PurchasesWorkspace({
               seedLines={initialLines}
               embedded
               onBusy={ordersBusy}
+            />
+          </Tabs.Content>
+        )}
+        {visited.has("accounts") && (
+          <Tabs.Content value="accounts" forceMount hidden={tab !== "accounts"}>
+            <SupplierAccounts
+              key={branchId}
+              branchId={branchId}
+              active={tab === "accounts"}
+              onBusy={accountBusy}
             />
           </Tabs.Content>
         )}

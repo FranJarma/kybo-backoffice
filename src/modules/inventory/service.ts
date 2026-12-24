@@ -405,8 +405,29 @@ async function detail(
     .where(eq(purchasePayments.receiptId, id))
     .orderBy(asc(purchasePayments.createdAt), asc(purchasePayments.id));
   const advanceApplications = await receiptAdvanceApplications(db as Tx, id);
+  // Databases still on the previous migration have no account credits.
+  const hasAccounts = (
+    await db.execute(
+      sql`select to_regclass('public.supplier_account_allocations') as name`,
+    )
+  ).rows[0]?.name;
+  const appliedCredits = hasAccounts
+    ? (
+        await db.execute<{
+          amount: string;
+          day: string;
+          reference: string | null;
+          target: string;
+        }>(sql`
+    select a.amount::text as amount, e.day::text as day, e.reference, a.target
+    from supplier_account_allocations a join supplier_account_entries e on e.id=a.entry_id
+    where a.document_id=${id} and a.branch_id=${branchId} and e.kind='apply' order by e.created_at
+  `)
+      ).rows
+    : [];
   return {
     ...summary(row, lines.length),
+    appliedCredits,
     advanceApplications,
     advanceAppliedAmount: cents(
       advanceApplications.reduce((n, a) => n + integer(a.amount), 0n),
@@ -445,6 +466,96 @@ async function detail(
       createdAt: iso(p.createdAt),
     })),
   };
+}
+
+// Supplier statements and individual payments share the same locking and settlement rules.
+export async function lockReceiptForSettlement(
+  tx: Tx,
+  ctx: OperationalContext,
+  receiptId: string,
+) {
+  // Match receipt and advance registration: order before receipt.
+  const [allocation] = await tx
+    .select({ orderId: purchaseOrderReceipts.orderId })
+    .from(purchaseOrderReceipts)
+    .innerJoin(
+      purchaseReceiptLines,
+      eq(purchaseReceiptLines.id, purchaseOrderReceipts.receiptLineId),
+    )
+    .where(eq(purchaseReceiptLines.receiptId, receiptId))
+    .limit(1);
+  if (allocation) {
+    const [order] = await tx
+      .select()
+      .from(purchaseOrders)
+      .where(
+        and(
+          eq(purchaseOrders.id, allocation.orderId),
+          eq(purchaseOrders.branchId, ctx.branchId),
+        ),
+      )
+      .for("update");
+    if (!order) notFound();
+    await applyPurchaseAdvances(tx, ctx, receiptId, order.id);
+  }
+  const [receipt] = await tx
+    .select()
+    .from(purchaseReceipts)
+    .where(
+      and(
+        eq(purchaseReceipts.id, receiptId),
+        eq(purchaseReceipts.branchId, ctx.branchId),
+      ),
+    )
+    .for("update");
+  if (!receipt) notFound();
+  return receipt;
+}
+export async function settleReceipt(
+  tx: Tx,
+  ctx: OperationalContext,
+  receipt: typeof purchaseReceipts.$inferSelect,
+  input: { amount: string; target?: string; expectedBalance?: string },
+) {
+  const receiptId = receipt.id;
+  const shippingPayment = input.target === "shipping";
+  if (
+    shippingPayment &&
+    (!receipt.shippingSupplierId ||
+      receipt.shippingSupplierId === receipt.supplierId)
+  )
+    conflict("El envío se paga junto con el proveedor de mercadería.");
+  const payable = shippingPayment
+    ? receipt.shippingAmount
+    : summary(receipt, 0).totalAmount;
+  if (payable === null)
+    conflict("El total está pendiente; completá el costo antes de pagar.");
+  const alreadyPaid = integer(
+    shippingPayment ? receipt.shippingPaidAmount : receipt.paidAmount,
+  );
+  if (
+    input.expectedBalance !== undefined &&
+    integer(input.expectedBalance) !== integer(payable!) - alreadyPaid
+  )
+    conflict(
+      "El saldo cambió. Revisá los pagos registrados antes de continuar.",
+    );
+  const newPaid = alreadyPaid + integer(input.amount);
+  if (newPaid > integer(payable!))
+    conflict("El pago supera el saldo pendiente.");
+  await tx
+    .update(purchaseReceipts)
+    .set(
+      shippingPayment
+        ? { shippingPaidAmount: cents(newPaid) }
+        : { paidAmount: cents(newPaid) },
+    )
+    .where(
+      and(
+        eq(purchaseReceipts.id, receiptId),
+        eq(purchaseReceipts.branchId, ctx.branchId),
+      ),
+    );
 }
 
 export function createInventoryService(
@@ -860,41 +971,7 @@ export function createInventoryService(
           if (input.expectedBalance !== undefined && !session)
             conflict("Abrí la caja para registrar una salida de efectivo.");
         }
-        // Match receipt and advance registration: order before receipt.
-        const [allocation] = await tx
-          .select({ orderId: purchaseOrderReceipts.orderId })
-          .from(purchaseOrderReceipts)
-          .innerJoin(
-            purchaseReceiptLines,
-            eq(purchaseReceiptLines.id, purchaseOrderReceipts.receiptLineId),
-          )
-          .where(eq(purchaseReceiptLines.receiptId, receiptId))
-          .limit(1);
-        if (allocation) {
-          const [order] = await tx
-            .select()
-            .from(purchaseOrders)
-            .where(
-              and(
-                eq(purchaseOrders.id, allocation.orderId),
-                eq(purchaseOrders.branchId, ctx.branchId),
-              ),
-            )
-            .for("update");
-          if (!order) notFound();
-          await applyPurchaseAdvances(tx, ctx, receiptId, order.id);
-        }
-        const [receipt] = await tx
-          .select()
-          .from(purchaseReceipts)
-          .where(
-            and(
-              eq(purchaseReceipts.id, receiptId),
-              eq(purchaseReceipts.branchId, ctx.branchId),
-            ),
-          )
-          .for("update");
-        if (!receipt) notFound();
+        const receipt = await lockReceiptForSettlement(tx, ctx, receiptId);
         const [method] = await tx
           .select()
           .from(paymentMethods)
@@ -908,32 +985,10 @@ export function createInventoryService(
         if (source === "cash" && method.kind !== "cash")
           invalid("Una salida del cajón requiere el medio Efectivo.");
         const shippingPayment = input.target === "shipping";
-        if (
-          shippingPayment &&
-          (!receipt.shippingSupplierId ||
-            receipt.shippingSupplierId === receipt.supplierId)
-        )
-          conflict("El envío se paga junto con el proveedor de mercadería.");
-        const payable = shippingPayment
-          ? receipt.shippingAmount
-          : summary(receipt, 0).totalAmount;
-        if (payable === null)
-          conflict(
-            "El total está pendiente; completá el costo antes de pagar.",
-          );
-        const alreadyPaid = integer(
-          shippingPayment ? receipt.shippingPaidAmount : receipt.paidAmount,
-        );
-        if (
-          input.expectedBalance !== undefined &&
-          integer(input.expectedBalance) !== integer(payable!) - alreadyPaid
-        )
-          conflict(
-            "El saldo cambió. Revisá los pagos registrados antes de continuar.",
-          );
-        const newPaid = alreadyPaid + integer(input.amount!);
-        if (newPaid > integer(payable!))
-          conflict("El pago supera el saldo pendiente.");
+        await settleReceipt(tx, ctx, receipt, {
+          ...input,
+          amount: input.amount!,
+        });
         const payment = {
           id: paymentId,
           receiptId,
@@ -954,19 +1009,6 @@ export function createInventoryService(
             sql`insert into ${purchasePayments} (id,receipt_id,payment_method_id,payment_method_name,target,amount,paid_on,reference,actor_id) values (${payment.id},${payment.receiptId},${payment.paymentMethodId},${payment.paymentMethodName},${payment.target},${payment.amount},${payment.paidOn},${payment.reference},${payment.actorId})`,
           );
         }
-        await tx
-          .update(purchaseReceipts)
-          .set(
-            shippingPayment
-              ? { shippingPaidAmount: cents(newPaid) }
-              : { paidAmount: cents(newPaid) },
-          )
-          .where(
-            and(
-              eq(purchaseReceipts.id, receiptId),
-              eq(purchaseReceipts.branchId, ctx.branchId),
-            ),
-          );
         if (source === "cash")
           await recordCashMovement(tx, ctx, {
             kind: "supplier",

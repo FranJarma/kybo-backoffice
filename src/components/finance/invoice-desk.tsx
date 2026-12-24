@@ -329,7 +329,15 @@ function BranchInvoices(props: Props) {
               >
                 Compras
               </Link>
-              . Abrí la compra para consultar el saldo o registrar un pago.
+              . Abrí una compra para registrar un pago o consultá los saldos por
+              proveedor en{" "}
+              <Link
+                className="font-semibold text-blue hover:underline"
+                href="/inventory/purchases?selectedTab=accounts"
+              >
+                Cuentas corrientes
+              </Link>
+              .
             </p>
           </div>
           {options && (

@@ -112,16 +112,9 @@ export function PurchaseOrdersManager({
   const selected = useGuardedSelection(requestedOrder, commandLocked);
   const item = useGuardedSelection(query.get("item"), commandLocked);
   const seedActive = active && !!seededItem && item === seededItem && !selected;
-  const selectedTab = useGuardedSelection(
-    query.get("selectedTab"),
-    commandLocked,
-  );
-  const manualActive =
-    manualDraft &&
-    active &&
-    !selected &&
-    !item &&
-    (!embedded || selectedTab === "orders");
+  // The workspace keeps the active tab pinned while a draft is open, even
+  // when Back changes the requested tab in the URL.
+  const manualActive = manualDraft && active && !selected && !item;
   const editing = manualActive || seedActive;
   const createScope = "create:" + (seedActive ? seededItem : "manual");
   const generation = useRef(0);

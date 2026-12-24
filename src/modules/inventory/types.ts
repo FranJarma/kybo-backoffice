@@ -132,6 +132,12 @@ export type PurchasePayment = {
   createdAt: string;
 };
 export type ReceiptDetail = ReceiptSummary & {
+  appliedCredits?: {
+    amount: string;
+    day: string;
+    reference: string | null;
+    target: string;
+  }[];
   advanceAppliedAmount?: string;
   advanceApplications?: {
     id: string;
