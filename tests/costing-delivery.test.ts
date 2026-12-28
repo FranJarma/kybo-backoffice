@@ -95,6 +95,79 @@ const finalPearls = {
   arsPerUnit: "25.000",
 };
 
+const pearlBox = {
+  itemId: "all-pearls",
+  mode: "box",
+  kgPerBox: "24",
+  freightArs: "",
+} as const;
+
+it("la caja exclusiva suma el flete por kg de todos los sabores sin volver a repartir el pedido mixto", () => {
+  const settings = { ...previous, importCosts: [pearlBox] };
+  const old = quoteShipments(
+    { ...previous, importCosts: [finalPearls] },
+    imports,
+  );
+  const q = quoteShipments(settings, imports);
+  expect(q.errors).toEqual([]);
+  expect(q.shipments).toEqual(old.shipments);
+  expect(q.overrides.get("cup")).toBe("652.544680");
+  expect(q.pearlBox).toEqual({
+    goods: "332640.00",
+    freight: "150000.00",
+    total: "482640.00",
+    freightPerKg: "6250.00",
+    perKg: "20110.00",
+  });
+  for (const itemId of ["mango", "mora"]) {
+    expect(q.importSources.get(itemId)).toBe("box");
+    expect(q.overrides.get(itemId)).toBe("20.110000");
+    expect(q.unpriced.has(itemId)).toBe(false);
+    expect(
+      costRecipe(
+        [{ itemId, quantity: "31.578948" }],
+        imports,
+        q.overrides,
+        q.unpriced,
+      ).cost,
+    ).toBe("635.052644");
+  }
+  const price = (patch: Partial<CostSettings>) =>
+    quoteShipments({ ...settings, ...patch }, imports).overrides.get("mango");
+  expect(price({ rate: "180" })).toBe("21.100000");
+  expect(price({ pearlsBobPerKg: "90" })).toBe("21.370000");
+  expect(price({ boxPrice: "120000" })).toBe("18.860000");
+  expect(
+    price({ shipments: [], importCosts: [{ ...pearlBox, kgPerBox: "12" }] }),
+  ).toBe("26.360000");
+  expect(
+    price({
+      boxPrice: "90000",
+      importCosts: [{ ...pearlBox, freightArs: "120.000" }],
+    }),
+  ).toBe("18.860000");
+  expect(price({ importCosts: [{ ...pearlBox, freightArs: "0" }] })).toBe(
+    "13.860000",
+  );
+});
+it("bloquea cajas sin peso, precio, cambio o flete y evita solapamientos", () => {
+  const settings = { ...previous, shipments: [], importCosts: [pearlBox] };
+  const cases: Partial<CostSettings>[] = [
+    { rate: "" },
+    { pearlsBobPerKg: "" },
+    { boxPrice: "" },
+    ...["", "0", "-1", "1,1111111"].map((kgPerBox) => ({
+      importCosts: [{ ...pearlBox, kgPerBox }],
+    })),
+    { importCosts: [{ ...pearlBox, freightArs: "-10" }] },
+    { importCosts: [pearlBox, { ...finalPearls, itemId: "mora" }] },
+  ];
+  for (const patch of cases)
+    expect(
+      quoteShipments({ ...settings, ...patch }, imports).errors.length,
+    ).toBeGreaterThan(0);
+});
+
 it("el final en pesos reemplaza al mayorista para cada sabor sin tocar la factura ni sumar flete otra vez", () => {
   for (const rate of ["168", "190"]) {
     const settings = { ...previous, rate, importCosts: [finalPearls] };

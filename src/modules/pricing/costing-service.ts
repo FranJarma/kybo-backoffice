@@ -335,6 +335,14 @@ const saveInput = z
             z.discriminatedUnion("mode", [
               z
                 .object({
+                  itemId: z.literal("all-pearls"),
+                  mode: z.literal("box"),
+                  kgPerBox: amount,
+                  freightArs: amount,
+                })
+                .strict(),
+              z
+                .object({
                   itemId: z.string().min(1).max(64),
                   mode: z.literal("final"),
                   arsPerUnit: amount,

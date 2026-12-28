@@ -266,6 +266,14 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                         Las recetas usan el precio final cargado arriba.
                       </p>
                     )}
+                    {settings.importCosts?.some(
+                      (cost) => cost.itemId === l.itemId && cost.mode === "box",
+                    ) && (
+                      <p className="text-xs font-medium text-blue">
+                        Las recetas usan el flete de la caja de perlas. El envío
+                        de este pedido se conserva por separado.
+                      </p>
+                    )}
                   </div>
                   <Button
                     variant="ghost"

@@ -32,6 +32,7 @@ export function ImportCosts({
 }) {
   const costs = settings.importCosts ?? [];
   const drafts = useRef(new Map<string, string>());
+  const boxDraft = useRef<Extract<ImportCost, { mode: "box" }> | null>(null);
   const orders = new Map<string, { index: number; line: number }>();
   settings.shipments.forEach((order, index) =>
     order.lines.forEach((line, j) =>
@@ -76,9 +77,9 @@ export function ImportCosts({
     >
       <h2 className="text-lg font-bold">Insumos internacionales</h2>
       <p className="mt-1 text-sm text-muted">
-        Elegí el costo que usan las recetas. El precio final queda fijo en
-        pesos. El cálculo por pedido se actualiza con el cambio y los gastos del
-        envío.
+        Elegí un precio final en pesos o calculá la reposición con el cambio y
+        el flete. Para las perlas podés repartir el envío de una caja entre sus
+        kilos.
       </p>
       {rows.map((option) => {
         const id = option.id;
@@ -111,7 +112,7 @@ export function ImportCosts({
           >
             <div>
               <h3 className="font-bold">{option.name}</h3>
-              {order && (
+              {order && mode !== "box" && (
                 <a
                   className="text-sm font-medium text-blue underline underline-offset-4"
                   href={"#shipment-" + order.index}
@@ -134,6 +135,7 @@ export function ImportCosts({
                 onChange={(event) => {
                   if (entry?.mode === "final")
                     drafts.current.set(id, entry.arsPerUnit);
+                  if (entry?.mode === "box") boxDraft.current = entry;
                   const next = event.target.value;
                   if (next === "final")
                     update(id, {
@@ -141,12 +143,25 @@ export function ImportCosts({
                       mode: "final",
                       arsPerUnit: drafts.current.get(id) ?? "",
                     });
+                  else if (next === "box" && id === "all-pearls")
+                    update(
+                      id,
+                      boxDraft.current ?? {
+                        itemId: id,
+                        mode: "box",
+                        kgPerBox: "24",
+                        freightArs: "",
+                      },
+                    );
                   else if (next === "shipment")
                     update(id, { itemId: id, mode: "shipment" });
                   else update(id);
                 }}
               >
                 <option value="final">Final con envío</option>
+                {id === "all-pearls" && (
+                  <option value="box">{importLabels.box}</option>
+                )}
                 <option value="shipment" disabled={!order}>
                   Flete del pedido
                 </option>
@@ -163,7 +178,7 @@ export function ImportCosts({
                 placeholder="Envío incluido"
                 onChange={(arsPerUnit) => update(id, { ...entry, arsPerUnit })}
               />
-            ) : mode === "wholesale" || needsWholesale ? (
+            ) : mode === "box" || mode === "wholesale" || needsWholesale ? (
               <CostField
                 label="Precio mayorista (Bs/kg)"
                 value={settings.pearlsBobPerKg ?? ""}
@@ -206,6 +221,58 @@ export function ImportCosts({
                     : "Revisá los datos"}
               </p>
             </div>
+            {entry?.mode === "box" && (
+              <div className="grid items-start gap-3 rounded-[9px] bg-slate-50 p-3 sm:col-span-2 sm:grid-cols-2 lg:col-span-4 lg:grid-cols-[1fr_1fr_2fr]">
+                <CostField
+                  label="Peso neto por caja (kg)"
+                  value={entry.kgPerBox}
+                  onChange={(kgPerBox) => update(id, { ...entry, kgPerBox })}
+                />
+                <div className="grid gap-1">
+                  <CostField
+                    label="Flete por caja ($)"
+                    value={entry.freightArs}
+                    placeholder={
+                      quote.pearlBox
+                        ? money(quote.pearlBox.freight)
+                        : "Tarifa general"
+                    }
+                    onChange={(freightArs) =>
+                      update(id, { ...entry, freightArs })
+                    }
+                  />
+                  <p className="text-xs text-muted">
+                    Dejalo vacío para usar la tarifa general.
+                  </p>
+                </div>
+                <div
+                  className="grid gap-1 text-sm tabular-nums sm:col-span-2 lg:col-span-1"
+                  aria-live="polite"
+                >
+                  {quote.pearlBox ? (
+                    <>
+                      <p className="font-semibold">
+                        Caja con envío {money(quote.pearlBox.total)}
+                      </p>
+                      <p>
+                        Por kg se suman {money(quote.pearlsArsPerKg)} de
+                        mercadería y {money(quote.pearlBox.freightPerKg)} de
+                        flete.
+                      </p>
+                      <p className="text-xs text-muted">
+                        Este cálculo se aplica a todos los sabores de
+                        explosivas.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-amber-800">
+                      Revisá el precio, la cotización, el peso y el flete de la
+                      caja.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
             {source === "estimated" && price && quote.pearlsArsPerKg && (
               <p className="text-sm text-amber-800 sm:col-span-2 lg:col-span-4">
                 Por kg se suman {money(quote.pearlsArsPerKg)} de mercadería y{" "}
@@ -216,7 +283,7 @@ export function ImportCosts({
                 perlas en el envío para usar el reparto real.
               </p>
             )}
-            {!order && (
+            {!order && mode !== "box" && (
               <p className="text-sm text-muted sm:col-span-2 lg:col-span-4">
                 Para calcular por pedido, agregá este insumo a un envío.
               </p>

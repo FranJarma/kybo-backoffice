@@ -626,9 +626,40 @@ it("cotiza una importación, exige revisión y conserva historial y compras al a
       source: "shipment",
     }),
   );
-  await saveCosting(db, actor, { ...next, confirmation: checked.confirmation });
+  const shipment = await saveCosting(db, actor, {
+    ...next,
+    confirmation: checked.confirmation,
+  });
+  const byBox = {
+    revision: shipment.revision,
+    settings: {
+      ...settings,
+      boxPrice: "150000",
+      importCosts: [
+        { itemId: "all-pearls", mode: "box", kgPerBox: "24", freightArs: "" },
+      ],
+    },
+  };
+  const boxReview = await previewCosting(db, actor, byBox);
+  expect(boxReview.changes).toContainEqual(
+    expect.objectContaining({
+      id: item.id,
+      before: "15860.000000",
+      after: "20110.000000",
+      source: "box",
+    }),
+  );
+  await expect(saveCosting(db, actor, byBox)).rejects.toMatchObject({
+    status: 409,
+  });
+  await saveCosting(db, actor, {
+    ...byBox,
+    confirmation: boxReview.confirmation,
+  });
+  expect((await readCosting(db, actor)).settings).toEqual(byBox.settings);
   const history = await ingredientHistory(db, actor, item.id);
   expect(history.revisions).toMatchObject([
+    { price: "20110.000000", source: "box" },
     { price: "15860.000000", source: "shipment" },
     { price: "25000.000000", source: "final" },
   ]);
