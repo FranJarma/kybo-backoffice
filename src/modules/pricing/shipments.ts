@@ -35,9 +35,11 @@ export type QuoteLine = {
 };
 export type ImportCost =
   | { itemId: string; mode: "final"; arsPerUnit: string }
+  | { itemId: "all-pearls"; mode: "box"; kgPerBox: string; freightArs: string }
   | { itemId: string; mode: "shipment" };
 export const importLabels = {
   final: "Precio final con envío",
+  box: "Flete por caja",
   shipment: "Flete del pedido",
   estimated: "Mayorista con flete estimado",
   wholesale: "Mayorista sin flete",
@@ -359,11 +361,57 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       );
     }
   }
+  // A dedicated box prices the next purchase independently of mixed invoices.
+  const boxCost = settings.importCosts?.find((cost) => cost.mode === "box");
+  let pearlBox: {
+    goods: string;
+    freight: string;
+    total: string;
+    freightPerKg: string;
+    perKg: string;
+  } | null = null;
+  if (boxCost) {
+    const kg = readAmount(boxCost.kgPerBox, 6, true);
+    const freight = boxCost.freightArs.trim()
+      ? readAmount(boxCost.freightArs)
+      : box;
+    if (!kg || !freight || !pearlsArsPerKg || boxCost.itemId !== "all-pearls") {
+      errors.push(
+        "Completá el precio mayorista, la cotización, el peso y el flete de la caja de perlas.",
+      );
+    } else {
+      const freightPerKg = roundedDivision(
+        integer(freight) * SCALE,
+        integer(kg),
+      );
+      const perKg = integer(pearlsArsPerKg) + freightPerKg;
+      const goods = roundedDivision(
+        integer(pearlsArsPerKg) * integer(kg),
+        SCALE,
+      );
+      if (perKg >= 10n ** 14n)
+        errors.push("El precio de las perlas está fuera de rango.");
+      else
+        pearlBox = {
+          goods: cents(goods),
+          freight,
+          total: cents(goods + integer(freight)),
+          freightPerKg: cents(freightPerKg),
+          perKg: cents(perKg),
+        };
+    }
+  }
   for (const item of items) {
     const id = item.id,
       cost = chosen.get(id);
     const order = shipmentIndex.get(id);
-    if (cost?.mode === "final") {
+    if (cost?.mode === "box") {
+      overrides.set(id, pearlBox ? six(integer(pearlBox.perKg) * 10n) : null);
+      if (pearlBox) {
+        unpriced.delete(id);
+        importSources.set(id, "box");
+      }
+    } else if (cost?.mode === "final") {
       const price = readAmount(cost.arsPerUnit, 2, true);
       if (!price) {
         errors.push(
@@ -425,6 +473,7 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       unpriced.delete(l.itemId);
   for (const id of duplicates) overrides.set(id, null);
   return {
+    pearlBox,
     pearlsArsPerKg,
     importSources,
     shipments: shipments.slice(0, settings.shipments.length),
