@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, it, expect } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { createTestDb } from "./helpers/database";
+import { createDataModelTestContext } from "./helpers/data-model-database";
+import { readFile } from "node:fs/promises";
 import { createCatalogService } from "../src/modules/catalog/service";
-import { user } from "../src/db/auth-schema";
+import { operationalUsers, user } from "../src/db/auth-schema";
+import { branchMemberships } from "../src/db/branch-schema";
 import {
   auditEvents,
   items,
@@ -10,9 +12,10 @@ import {
   purchasePresentations,
 } from "../src/db/business-schema";
 
-let ctx: Awaited<ReturnType<typeof createTestDb>>;
+let ctx: Awaited<ReturnType<typeof createDataModelTestContext>>;
 let service: ReturnType<typeof createCatalogService>;
 const admin = { id: "owner-domain-test", role: "admin" as const };
+const food = { class: "food", purchasable: true, recipeUsable: true };
 const supplierInput = {
   name: "Distribuidora",
   email: "",
@@ -20,7 +23,10 @@ const supplierInput = {
   notes: "",
 };
 beforeAll(async () => {
-  ctx = await createTestDb();
+  ctx = await createDataModelTestContext();
+  await ctx.client.exec(
+    await readFile("drizzle/0011_item_sourcing.sql", "utf8"),
+  );
   service = createCatalogService(ctx.db);
   await ctx.db.insert(user).values({
     id: admin.id,
@@ -30,14 +36,39 @@ beforeAll(async () => {
     createdAt: new Date(),
     updatedAt: new Date(),
   });
-});
+  await ctx.db
+    .insert(user)
+    .values({
+      id: "catalog-staff",
+      name: "Staff",
+      email: "staff@example.invalid",
+    });
+  await ctx.db.insert(operationalUsers).values([
+    { userId: admin.id, role: "admin" },
+    { userId: "catalog-staff", role: "staff" },
+  ]);
+  await ctx.db
+    .insert(branchMemberships)
+    .values({
+      userId: "catalog-staff",
+      role: "staff",
+      branchId: ctx.mapping.initialBranch.id,
+    });
+}, 90000);
 afterAll(async () => {
   await ctx?.close();
 });
 
 describe("authorized and durable master records", () => {
   it("rejects staff on reads and writes", async () => {
-    const staff = { id: admin.id, role: "staff" as const };
+    const staff = {
+      id: "catalog-staff",
+      role: "staff" as const,
+      branchId: ctx.mapping.initialBranch.id,
+    };
+    await expect(
+      service.listRecords(staff, "items", "", false, false, "replacements"),
+    ).rejects.toMatchObject({ status: 403 });
     await expect(service.listRecords(staff, "customers")).rejects.toMatchObject(
       { status: 403 },
     );
@@ -141,6 +172,8 @@ describe("authorized and durable master records", () => {
 describe("costs, prices and purchase units", () => {
   it("preserves unknown costs and independent prices through edits", async () => {
     const milk = await service.createRecord(admin, "items", {
+      ...food,
+      code: "LECHE",
       name: "Leche",
       baseUnit: "ml",
       unitCost: "",
@@ -153,6 +186,8 @@ describe("costs, prices and purchase units", () => {
       priceUberEats: "",
     });
     const renamed = await service.updateRecord(admin, "items", milk.id, {
+      ...food,
+      code: "LECHE",
       revision: 1,
       name: "Leche entera",
       baseUnit: "ml",
@@ -160,6 +195,8 @@ describe("costs, prices and purchase units", () => {
     });
     expect(renamed.unitCost).toBeNull();
     await service.updateRecord(admin, "items", milk.id, {
+      ...food,
+      code: "LECHE",
       revision: 2,
       name: "Leche entera",
       baseUnit: "ml",
@@ -174,6 +211,8 @@ describe("costs, prices and purchase units", () => {
       priceUberEats: null,
     });
     const zero = await service.createRecord(admin, "items", {
+      ...food,
+      code: "CERO",
       name: "Costo cero declarado",
       baseUnit: "unit",
       unitCost: "0",
@@ -186,6 +225,8 @@ describe("costs, prices and purchase units", () => {
       name: "Distribuidora paquetes",
     });
     const item = await service.createRecord(admin, "items", {
+      ...food,
+      code: "TARO",
       name: "Taro polvo",
       baseUnit: "g",
       unitCost: "54,208",
@@ -212,6 +253,8 @@ describe("costs, prices and purchase units", () => {
     ).rejects.toMatchObject({ code: "ARCHIVED_REFERENCE" });
     await expect(
       service.updateRecord(admin, "items", item.id, {
+        ...food,
+        code: "TARO",
         revision: 1,
         name: "Taro polvo",
         baseUnit: "ml",
@@ -228,7 +271,7 @@ describe("costs, prices and purchase units", () => {
   it("database rejects invalid numeric and orphan rows", async () => {
     await expect(
       ctx.db.insert(items).values({
-        code: crypto.randomUUID(),
+        code: crypto.randomUUID().toUpperCase(),
         class: "food",
         purchasable: true,
         recipeUsable: true,
@@ -244,7 +287,7 @@ describe("costs, prices and purchase units", () => {
     const [i] = await ctx.db
       .insert(items)
       .values({
-        code: crypto.randomUUID(),
+        code: crypto.randomUUID().toUpperCase(),
         class: "food",
         purchasable: true,
         recipeUsable: true,

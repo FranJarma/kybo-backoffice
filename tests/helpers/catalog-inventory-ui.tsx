@@ -67,7 +67,21 @@ createRoot(root).render(
     ) : (
       <CatalogManager
         entity={entity}
-        definition={definitions[entity]}
+        ingredientsOnly={mode === "ingredients"}
+        costingBranchId={mode === "ingredients" ? "branch" : undefined}
+        definition={
+          mode === "ingredients"
+            ? {
+                ...definitions.items,
+                title: "Ingredientes",
+                singular: "ingrediente",
+                description: "Costos de reposición de la sucursal.",
+                fields: definitions.items.fields.filter(
+                  (f) => f.key !== "recipeUsable",
+                ),
+              }
+            : definitions[entity]
+        }
         actorId="manager"
         canManagePurchases
       />

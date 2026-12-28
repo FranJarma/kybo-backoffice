@@ -137,6 +137,16 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       setSuccess(
         "Costeo guardado para la sucursal. Los precios de venta y las existencias se conservan.",
       );
+      // A notification failure must never turn a committed save into an error.
+      try {
+        const channel = new BroadcastChannel(
+          "kybo:costing:" + snapshot.branchId,
+        );
+        channel.postMessage(next.revision);
+        channel.close();
+      } catch {
+        // The ingredient list also revalidates when the tab becomes visible.
+      }
     } catch {
       setError("No pudimos confirmar el guardado. Conservamos tus cambios.");
     } finally {

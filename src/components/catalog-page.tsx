@@ -17,6 +17,9 @@ export async function CatalogPage({
       canManagePaymentMethods={actor.role === "admin"}
       canManagePurchases={actor.role === "admin" || actor.role === "manager"}
       ingredientsOnly={ingredientsOnly}
+      costingBranchId={
+        ingredientsOnly && actor.role === "admin" ? actor.branchId : undefined
+      }
       definition={
         ingredientsOnly
           ? {
@@ -24,7 +27,9 @@ export async function CatalogPage({
               title: "Ingredientes",
               singular: "ingrediente",
               description:
-                "Alimentos y bebidas que usás en recetas, con sus unidades y costos. Los descartables se gestionan en el catálogo de inventario.",
+                actor.role === "admin" && actor.branchId
+                  ? "Costos de reposición de la sucursal. Seleccioná el importe de un insumo comprado para consultar su historial."
+                  : "Alimentos y bebidas que usás en recetas, con sus unidades y costos. Los descartables se gestionan en el catálogo de inventario.",
               fields: definitions.items.fields
                 .filter((field) => field.key !== "recipeUsable")
                 .map((field) =>

@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { replacementImpact } from "./replacement-impact";
+import {
+  displayCost,
+  replacement,
+  replacementImpact,
+} from "./replacement-impact";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
@@ -33,11 +37,13 @@ import { costingInputs } from "../recipes/service";
 import { cupCode, lidCode } from "../daily-inventory/packaging";
 import { profitabilityChannels } from "./product-profitability";
 import {
+  importLabels,
   quoteShipments,
   type CostSettings,
   type Ingredient,
 } from "./shipments";
 import {
+  costRecipe,
   withCostingPearls,
   type CostProduct,
   type CostSnapshot,
@@ -121,6 +127,64 @@ const empty: CostSettings = {
   ubereats: "",
   shipments: [],
 };
+async function latestProfile(tx: Tx, branchId: string) {
+  const [last] = await tx
+    .select()
+    .from(profiles)
+    .where(eq(profiles.branchId, branchId))
+    .orderBy(desc(profiles.revision))
+    .limit(1);
+  return last;
+}
+
+// Only the approved cost per kg, litre or unit leaves the pricing module.
+// Prepared ingredients share the recipe engine's yield, waste and nested rates.
+export async function ingredientReplacements(tx: Tx, branchId: string) {
+  const profile = await latestProfile(tx, branchId);
+  const items = await readInputs(tx, branchId);
+  const quote = quoteShipments(profile?.settings ?? empty, items);
+  const prepared = costRecipe(
+    items
+      .filter((i) => i.preparation)
+      .map((i) => ({ itemId: i.id, quantity: "1.000000" })),
+    items,
+    quote.overrides,
+    quote.unpriced,
+  );
+  const outputs = new Map(prepared.lines.map((line) => [line.itemId, line]));
+  const cup = items.find((i) => i.pack === "cup");
+  const kit = cup && quote.overrides.get(cup.id) ? cup : undefined;
+  return new Map(
+    items.map((item) => {
+      const output = outputs.get(item.id);
+      const method = quote.importSources.get(item.id);
+      const replacementCost = output
+        ? displayCost(item, output.unitCost)
+        : replacement(item, quote);
+      let replacementSource = "Referencia";
+      if (method) replacementSource = importLabels[method];
+      else if (quote.unpriced.has(item.id)) replacementSource = "Provisorio";
+      else if (quote.overrides.has(item.id)) replacementSource = "Costo local";
+      else if (output && output.source !== "inventory")
+        replacementSource = "Preparación";
+      else if (item.source === "inventory")
+        replacementSource = "Promedio de stock";
+      if (kit && item.id === kit.id)
+        replacementSource = "Con tapa · " + replacementSource;
+      const includedIn =
+        kit && item.pack === "lid" && replacementCost == null ? kit.id : null;
+      return [
+        item.id,
+        {
+          replacementCost,
+          replacementSource,
+          prepared: !!item.preparation,
+          includedIn,
+        },
+      ];
+    }),
+  );
+}
 async function catalog(tx: Tx, branchId: string): Promise<CostProduct[]> {
   const rows = await tx
     .select({
@@ -276,12 +340,7 @@ async function costSnapshot(
     .select({ name: branches.name })
     .from(branches)
     .where(eq(branches.id, branchId));
-  const [last] = await tx
-    .select()
-    .from(profiles)
-    .where(eq(profiles.branchId, branchId))
-    .orderBy(desc(profiles.revision))
-    .limit(1);
+  const last = await latestProfile(tx, branchId);
   const history = await tx
     .select({
       revision: profiles.revision,
