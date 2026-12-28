@@ -23,6 +23,14 @@ type Props = {
   goal: string | null;
   blocked: boolean;
   assumptions: ReactNode;
+  taxFields: ReactNode;
+  taxEdited: boolean;
+  resetTaxes: () => void;
+  updateFudo: () => void;
+  weekly?: (
+    week: SalesWeek,
+    groups: ReturnType<typeof matchProducts>,
+  ) => ReactNode;
   openRecipe: (id: string) => void;
   children: ReactNode;
 };
@@ -37,6 +45,11 @@ export function MonthlyProjection({
   goal,
   blocked,
   assumptions,
+  taxFields,
+  taxEdited,
+  resetTaxes,
+  updateFudo,
+  weekly,
   openRecipe,
   children,
 }: Props) {
@@ -88,11 +101,17 @@ export function MonthlyProjection({
     commission: advice.commission,
   }));
   const sales = salesByProduct(groups, quotes);
+  const refreshSales = (
+    <Button type="button" variant="outline" size="sm" onClick={updateFudo}>
+      Actualizar ventas de Fudo
+    </Button>
+  );
   const table = !blocked && (
     <CostComparison
       results={results}
       open={openRecipe}
       sales={sales}
+      goal={goal}
       period={
         week ? displayDate(week.from) + " al " + displayDate(week.to) : null
       }
@@ -114,15 +133,22 @@ export function MonthlyProjection({
           </p>
         ) : (
           <p className={panel}>
-            Para proyectar el mes, guardá un informe de Productos en Ventas de
-            Fudo. El informe de Ventas de los mismos días completa el ticket
-            promedio.
+            Para proyectar ventas y compras, guardá un informe de Productos en
+            Ventas de Fudo. El informe de Ventas de los mismos días completa el
+            ticket promedio.
           </p>
         )}
-        {children}
-        {table}
+        {week !== undefined || failed ? refreshSales : null}
+        {!weekly && (
+          <>
+            <div className={panel}>{taxFields}</div>
+            {children}
+            {table}
+          </>
+        )}
       </>
     );
+  if (weekly) return weekly(week, groups);
   const currentTicket = ticket ?? week.ticket?.replace(".", ",") ?? "";
   const defaultVisits = week.tickets
     ? String(Math.round(week.tickets / week.days))
@@ -147,7 +173,10 @@ export function MonthlyProjection({
         )
       : null;
   const simulated =
-    parsed !== week.ticket || daily !== defaultVisits || days !== "30";
+    taxEdited ||
+    parsed !== week.ticket ||
+    daily !== defaultVisits ||
+    days !== "30";
   const missing = groups.filter((g) => sales.get(g.id)?.total == null);
   const summary =
     model && parsed && budget ? (
@@ -197,22 +226,25 @@ export function MonthlyProjection({
           <h2 className="text-lg font-bold">
             {simulated ? "Simulación mensual" : "Proyección al ritmo de Fudo"}
           </h2>
-          {summary && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => dialog.current?.showModal()}
-            >
-              Presentar al equipo
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {refreshSales}
+            {summary && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => dialog.current?.showModal()}
+              >
+                Presentar al equipo
+              </Button>
+            )}
+          </div>
         </div>
         {summary ?? (
           <p className="text-sm text-amber-900" role="status">
             {!valid
               ? "Ingresá un ticket positivo, una cantidad entera de ventas por día y entre 1 y 31 días."
-              : "Revisá los gastos fijos, IIBB y las comisiones. Hace falta al menos un producto de Fudo con precio y costo completos en este canal."}
+              : "Revisá los gastos fijos, las tasas y las comisiones. Hace falta al menos un producto de Fudo con precio y costo completos en este canal."}
           </p>
         )}
         <div className="space-y-3 border-t border-line pt-3">
@@ -227,6 +259,7 @@ export function MonthlyProjection({
                 setTicket(undefined);
                 setVisits(undefined);
                 setDays("30");
+                resetTaxes();
               }}
             >
               Restablecer simulación
@@ -254,13 +287,14 @@ export function MonthlyProjection({
               onChange={setDays}
             />
           </div>
+          {taxFields}
           <p className="text-sm text-muted" aria-live="polite">
             {model ? (
               <>
                 <strong className="text-brand">
                   Resultado estimado {money(model.profit)}
                 </strong>{" "}
-                · Facturación {money(model.gross)}
+                · Ventas proyectadas {money(model.gross)}
               </>
             ) : (
               "Completá el escenario para calcular el resultado."
@@ -270,8 +304,8 @@ export function MonthlyProjection({
             <p className="text-sm text-muted">
               Fudo registró {quantity(String(week.tickets))} tickets en{" "}
               {week.days} días con ventas. La simulación conserva la proporción
-              de productos vendidos y aplica los precios actuales. Estos tres
-              campos no se guardan.
+              de productos vendidos y aplica los precios actuales. Los cambios
+              de esta simulación son temporales.
             </p>
           ) : (
             <p className="text-sm text-amber-900">

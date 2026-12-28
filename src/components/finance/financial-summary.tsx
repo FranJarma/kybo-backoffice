@@ -39,12 +39,14 @@ export function FinancialSummary({
   const covering =
     m.coverage === null ? null : Math.max(0, Math.min(100, Number(m.coverage)));
   const entries = [
-    ["Facturación con IVA", m.gross],
-    ["IVA incluido", m.vat],
+    ["Ventas proyectadas", m.gross],
+    ...(Number(m.vat) ? [["IVA estimado dentro del precio", m.vat]] : []),
     ...(m.breakdown
       ? [
           ["Insumos y envases estimados", m.breakdown.supplies],
-          ["IIBB estimado", m.breakdown.iibb],
+          ...(Number(m.breakdown.iibb)
+            ? [["IIBB estimado", m.breakdown.iibb]]
+            : []),
           ["Comisiones estimadas", m.breakdown.commission],
         ]
       : [["Insumos, envases, IIBB y comisiones", m.variables]]),
@@ -70,7 +72,8 @@ export function FinancialSummary({
             </span>
           </h3>
           <p className="mt-2 text-sm">
-            Margen de {quantity(m.margin)} % sobre la venta sin IVA.
+            Margen de {quantity(m.margin)} % sobre las ventas netas del
+            escenario.
           </p>
           {covering !== null && (
             <div className="mt-4 space-y-2">
@@ -91,7 +94,8 @@ export function FinancialSummary({
                 />
               </div>
               <p className="text-sm leading-relaxed text-muted">
-                Después de los costos variables e impuestos, las ventas dejan{" "}
+                Después de los costos variables y las tasas simuladas, las
+                ventas dejan{" "}
                 <strong>{money(m.dailyContribution)} por día</strong>. Para
                 cubrir los fijos hacen falta{" "}
                 <strong>{money(m.dailyFixed)}</strong> por día.
@@ -196,8 +200,8 @@ export function FinancialSummary({
             ) : Number(ticket) >= Number(m.goalTicket) ? (
               <>
                 Con este ticket alcanzás el objetivo de{" "}
-                <strong>{quantity(goal)} %</strong> de margen sobre la venta sin
-                IVA.
+                <strong>{quantity(goal)} %</strong> de margen sobre las ventas
+                netas del escenario.
               </>
             ) : (
               <>

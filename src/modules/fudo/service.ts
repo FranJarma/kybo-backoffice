@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { items, purchasePresentations, suppliers } from "@/db/business-schema";
+import { inventoryLots } from "@/db/inventory-schema";
+import { lotLocationBalances } from "@/db/stock-schema";
+import { businessDate } from "../operations/business-date";
+import { availableQuantity } from "../inventory/availability";
+import { integer, six } from "../inventory/decimal";
+import { and, desc, eq, inArray, isNull, min } from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "@/lib/access";
 import type { AppDb } from "@/db/client";
@@ -32,6 +38,66 @@ function asSaved(row: typeof reports.$inferSelect): SavedReport {
     links,
   };
 }
+// Only purchase sizes and usable stock leave the branch. Don't apply the
+// interactive inventory list's pagination or expose lot details.
+export async function getSupplyInputs(db: AppDb, actor: Actor) {
+  const { branchId, timeZone } = await requireCostingAdmin(db, actor);
+  const today = businessDate(new Date(), timeZone);
+  return db.transaction(
+    async (tx) => {
+      const catalog = await tx
+        .select({ id: items.id, purchasable: items.purchasable })
+        .from(items)
+        .where(isNull(items.archivedAt));
+      const options = await tx
+        .select({
+          id: purchasePresentations.itemId,
+          size: min(purchasePresentations.baseQuantity),
+        })
+        .from(purchasePresentations)
+        .innerJoin(
+          suppliers,
+          eq(suppliers.id, purchasePresentations.supplierId),
+        )
+        .where(
+          and(
+            isNull(purchasePresentations.archivedAt),
+            isNull(suppliers.archivedAt),
+          ),
+        )
+        .groupBy(purchasePresentations.itemId);
+      const lots = await tx
+        .select({ lot: inventoryLots, balance: lotLocationBalances })
+        .from(lotLocationBalances)
+        .innerJoin(
+          inventoryLots,
+          eq(inventoryLots.id, lotLocationBalances.lotId),
+        )
+        .where(eq(lotLocationBalances.branchId, branchId));
+      const sizes = new Map(options.map((o) => [o.id, o.size]));
+      const stock = new Map<string, bigint>();
+      for (const { lot, balance } of lots) {
+        const available = availableQuantity(
+          {
+            ...lot,
+            locationBlocked: balance.blocked,
+            quantity: integer(balance.quantity),
+            reserved: integer(balance.reserved),
+          },
+          today,
+        );
+        stock.set(lot.itemId, (stock.get(lot.itemId) ?? 0n) + available);
+      }
+      return catalog.map((i) => ({
+        ...i,
+        available: six(stock.get(i.id) ?? 0n),
+        size: sizes.get(i.id) ?? null,
+      }));
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
 export async function getSalesWeek(db: AppDb, actor: Actor) {
   const { branchId } = await requireCostingAdmin(db, actor);
   const latest = async (kind: "products" | "sales", end?: string) => {

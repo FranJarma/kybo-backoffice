@@ -1,3 +1,5 @@
+import { vatRates } from "./amounts";
+import { percentInput } from "./recommend";
 import type { ProductSales } from "../fudo/break-even";
 import { compareNames } from "@/lib/name-order";
 import type { ConfiguredGroup } from "@/modules/modifiers/types";
@@ -18,6 +20,48 @@ export type SortColumn =
   | "margin"
   | "marginPercent"
   | "suggestedFinal";
+
+export type TaxDraft = { vat?: string; iibb?: string };
+
+// A scenario can override mixed catalog rates, but an untouched field keeps
+// each product's own rate (including a missing value).
+export function scenarioTaxes(
+  products: CostProduct[],
+  iibb: string,
+  draft: TaxDraft,
+) {
+  const common = products[0]?.vatRate;
+  const vat = draft.vat === undefined ? undefined : percentInput(draft.vat);
+  const iibbRate = percentInput(draft.iibb ?? iibb);
+  const badVat = vat !== undefined && !vatRates.some((rate) => rate === vat);
+  return {
+    vatText:
+      draft.vat ??
+      (common && products.every((p) => p.vatRate === common)
+        ? String(Number(common)).replace(".", ",")
+        : ""),
+    iibbText: draft.iibb ?? iibb,
+    iibbRate,
+    error: badVat
+      ? "Usá una tasa de IVA admitida (0, 2,5, 5, 10,5, 21 o 27 %)."
+      : draft.iibb !== undefined && iibbRate === null
+        ? "Ingresá IIBB entre 0 y 100 %, con hasta dos decimales."
+        : "",
+    products:
+      vat && !badVat ? products.map((p) => ({ ...p, vatRate: vat })) : products,
+  };
+}
+
+export function marginSignal({
+  contribution,
+  status,
+}: Pick<RecipeResult["advice"], "contribution" | "status">) {
+  if (contribution === null) return "pending";
+  if (Number(contribution) < 0) return "negative";
+  if (Number(contribution) === 0) return "zero";
+  if (status === "pending") return "pending";
+  return status === "keep" ? "meets" : "below";
+}
 
 export function compareResults(
   a: RecipeResult,

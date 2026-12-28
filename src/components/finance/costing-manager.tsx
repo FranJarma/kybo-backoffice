@@ -17,6 +17,7 @@ import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 
 const views = [
   ["profitability", "Rentabilidad"],
+  ["weekly", "Compras semanales"],
   ["invoices", "Facturas y gastos"],
   ["history", "Histórico de costos"],
   ["recipes", "Costos por producto"],
@@ -43,10 +44,9 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       list.scrollLeft +=
         box.left - bounds.left - (list.clientWidth - box.width) / 2;
   }, [view]);
-  const overview = view === "profitability";
+  const overview = view === "profitability" || view === "weekly";
   const setView = (value: string) => updateQuery({ view: value }, "replace");
-  const analyze =
-    view === "recipes" || view === "fudo" || view === "profitability";
+  const analyze = view === "recipes" || view === "fudo" || overview;
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [success, setSuccess] = useState("");
@@ -306,6 +306,7 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
             <CostRecipes
               fudo={view === "fudo"}
               compare={view === "profitability"}
+              weekly={view === "weekly"}
               snapshot={snapshot}
               settings={settings}
               change={change}

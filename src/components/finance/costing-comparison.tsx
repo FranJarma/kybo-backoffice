@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { ProfitabilityBreakdown } from "./profitability-breakdown";
+import { ArrowDown, ArrowUp, ArrowUpDown, Calculator } from "lucide-react";
 import { money, quantity } from "@/lib/number-format";
 import { nameOrderKey } from "@/lib/name-order";
 import type { ProductSales } from "@/modules/fudo/break-even";
@@ -9,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
   compareResults,
+  marginSignal,
   type RecipeResult,
   type SortColumn,
 } from "@/modules/pricing/comparison";
@@ -17,17 +19,24 @@ const allColumns: [SortColumn, string][] = [
   ["name", "Producto"],
   ["total", "Aporte total"],
   ["sold", "Vendidos"],
-  ["contribution", "Por unidad"],
+  ["contribution", "Aporte unitario"],
+  ["contributionPercent", "Margen de aporte"],
   ["price", "Precio final"],
   ["cost", "Costo"],
   ["grossMargin", "Margen $"],
   ["grossMarginPercent", "Margen %"],
   ["markupPercent", "Markup %"],
-  ["contributionPercent", "Margen de aporte"],
   ["margin", "Ganancia con reparto"],
   ["marginPercent", "Margen con reparto"],
   ["suggestedFinal", "Precio con objetivo"],
 ];
+const signals = {
+  meets: ["Cumple objetivo", "text-emerald-800", "bg-emerald-50"],
+  below: ["Bajo objetivo", "text-amber-900", "bg-amber-50"],
+  zero: ["Aporte cero", "text-amber-900", "bg-amber-50"],
+  negative: ["Pierde por venta", "text-red-800", "bg-red-50"],
+  pending: ["Faltan datos", "text-muted", "bg-surface"],
+};
 const filters = {
   all: "Todos",
   missing: "Sin costo",
@@ -57,12 +66,16 @@ export function CostComparison({
   open,
   sales,
   period,
+  goal,
 }: {
+  goal: string | null;
   sales: ReadonlyMap<string, ProductSales>;
   period: string | null;
   results: RecipeResult[];
   open: (id: string) => void;
 }) {
+  const [expanded, setExpanded] = useState<string>();
+  const detail = results.find((r) => r.product.id === expanded);
   const [field, setSort] = useState<SortColumn>();
   const [ascending, setAscending] = useState(false);
   const [allocation, setAllocation] = useState(false);
@@ -100,8 +113,8 @@ export function CostComparison({
         <div>
           <h2 className="text-lg font-bold">Aporte por producto</h2>
           <p className="mt-1 text-sm text-muted">
-            El margen bruto es la venta sin IVA menos el costo. El margen % se
-            calcula sobre esa venta y el markup % sobre el costo.
+            El margen bruto es la venta sin IVA menos el costo. Margen % lo
+            compara con la venta sin IVA y Markup % con el costo.
           </p>
           <p className="mt-1 text-sm text-muted" role="status">
             {count} de {results.length} con costo · {references} provisorios
@@ -131,16 +144,30 @@ export function CostComparison({
         </div>
       </div>
 
-      <p className="text-sm leading-relaxed text-muted">
+      <div className="space-y-2 text-sm leading-relaxed">
+        <p>
+          El <strong>aporte</strong> es lo que queda del margen bruto después de
+          IIBB y comisiones para pagar los gastos fijos. El margen de aporte lo
+          expresa sobre la venta neta.
+        </p>
         {period && (
-          <>
-            El aporte total multiplica las unidades vendidas del {period} por el
-            aporte de cada venta a precios y costos actuales.{" "}
-          </>
+          <p className="text-muted">
+            Aporte total = unidades de Fudo del {period} × aporte unitario
+            actual. La variante es la simulada para todo el producto.
+          </p>
         )}
-        El aporte por unidad descuenta IVA, insumos, comisión e IIBB. Los gastos
-        fijos se pagan con la suma de todos los aportes.
-      </p>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line pt-2 font-semibold">
+          <span className="text-emerald-800">
+            Verde · Cumple el objetivo
+            {goal !== null ? " del " + quantity(goal) + " %" : ""} con fijos
+            repartidos
+          </span>
+          <span className="text-amber-900">
+            Ámbar · Cubre variables, queda bajo el objetivo
+          </span>
+          <span className="text-red-800">Rojo · Aporte negativo</span>
+        </div>
+      </div>
       <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -205,11 +232,12 @@ export function CostComparison({
               {rows.map(({ product, recipe, issues, advice: a, labels }) => {
                 const pending = [...issues, ...recipe.missing].join(" · ");
                 const selected = [...new Set(labels)].join(" · ");
+                const [label, tone, tint] = signals[marginSignal(a)];
                 return (
                   <tr key={product.id} className="group hover:bg-surface">
                     <th
                       scope="row"
-                      className="sticky left-0 z-10 w-1/4 min-w-40 bg-white px-3 py-2 text-left font-normal group-hover:bg-surface sm:min-w-52"
+                      className="sticky left-0 z-10 w-1/4 min-w-36 bg-white px-3 py-2 text-left font-normal group-hover:bg-surface sm:min-w-52"
                     >
                       <button
                         className="block min-h-8 text-left font-bold text-blue hover:underline"
@@ -220,12 +248,21 @@ export function CostComparison({
                       </button>
                       {selected && (
                         <span
-                          className="block max-w-64 truncate text-xs text-muted"
+                          className="block max-w-36 truncate text-xs text-muted sm:max-w-60"
                           title={selected}
                         >
                           {selected}
                         </span>
                       )}
+                      <button
+                        type="button"
+                        aria-label={"Ver cálculo de " + product.name}
+                        onClick={() => setExpanded(product.id)}
+                        className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-blue hover:underline"
+                      >
+                        <Calculator size={15} aria-hidden />
+                        Ver cálculo
+                      </button>
                       {a.cost === null ? (
                         <span className="block text-xs text-amber-900">
                           {pending || "Falta el costo"}
@@ -256,8 +293,17 @@ export function CostComparison({
                           : Number(value) < 0
                             ? "font-bold text-red-700"
                             : key === "contribution" ||
-                                key === "contributionPercent"
-                              ? "font-bold text-brand"
+                                key === "contributionPercent" ||
+                                key === "grossMargin" ||
+                                key === "grossMarginPercent" ||
+                                key === "markupPercent" ||
+                                key === "margin" ||
+                                key === "marginPercent"
+                              ? "font-bold " +
+                                (key === "contributionPercent"
+                                  ? tint + " "
+                                  : "") +
+                                tone
                               : key === "suggestedFinal" &&
                                   a.status === "review"
                                 ? "font-bold text-amber-800"
@@ -267,7 +313,16 @@ export function CostComparison({
                           key={key}
                           className={"px-3 py-3 whitespace-nowrap " + color}
                         >
-                          {value === null ? (
+                          {key === "contributionPercent" ? (
+                            <>
+                              <span>
+                                {value === null ? "—" : quantity(value) + " %"}
+                              </span>
+                              <span className="mt-0.5 block text-xs font-semibold">
+                                {label}
+                              </span>
+                            </>
+                          ) : value === null ? (
                             <span
                               title={
                                 (key === "total" || key === "sold") && !impact
@@ -303,8 +358,7 @@ export function CostComparison({
                             </div>
                           ) : key === "grossMarginPercent" ||
                             key === "markupPercent" ||
-                            key === "marginPercent" ||
-                            key === "contributionPercent" ? (
+                            key === "marginPercent" ? (
                             quantity(value) + " %"
                           ) : (
                             money(value)
@@ -320,6 +374,14 @@ export function CostComparison({
         </div>
       ) : (
         <p className="text-sm text-muted">No hay productos con esos filtros.</p>
+      )}
+      {detail && (
+        <ProfitabilityBreakdown
+          row={detail}
+          period={period}
+          volume={sales.get(detail.product.id)}
+          close={() => setExpanded(undefined)}
+        />
       )}
       <p className="text-xs leading-relaxed text-muted">
         {rows.length} de {results.length} productos y combos. El guion indica

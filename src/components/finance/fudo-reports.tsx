@@ -337,8 +337,8 @@ export function FudoReports({
           <div>
             <h2 className="text-xl font-bold">Ventas de Fudo</h2>
             <p className="text-sm text-muted">
-              Analizá un reporte de Productos o Ventas. Caja, ventas de Kybo y
-              stock quedan intactos.
+              Importá los dos Excel del mismo período, uno por vez. La carga
+              actualiza los análisis sin mover caja ni stock.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -393,6 +393,23 @@ export function FudoReports({
             )}
           </div>
         </div>
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
+          <li>
+            En Fudo, exportá <strong>Productos</strong> (hoja Detalle) y{" "}
+            <strong>Ventas</strong> (hoja Evolución de ventas) en formato .xlsx.
+            Usá las mismas fechas y los últimos siete días completos.
+          </li>
+          <li>
+            Elegí <strong>Abrir Excel</strong>, revisá las cantidades y los
+            productos vinculados y pulsá <strong>Guardar informe</strong>.
+            Repetí con el segundo archivo.
+          </li>
+          <li>
+            Rentabilidad y Compras semanales usan los últimos siete días del
+            informe de Productos con el corte más reciente. Ventas completa los
+            tickets si coinciden los días y la fecha final.
+          </li>
+        </ol>
         {history?.length ? (
           <label className="grid gap-1 text-sm font-medium">
             Informes guardados
