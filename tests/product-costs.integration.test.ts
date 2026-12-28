@@ -1,4 +1,8 @@
-import { getReports, saveReport } from "@/modules/fudo/service";
+import {
+  getReports,
+  getSupplyInputs,
+  saveReport,
+} from "@/modules/fudo/service";
 import { readFile } from "node:fs/promises";
 import { readCosting, saveCosting } from "@/modules/pricing/costing-service";
 import { analyzeRecipe } from "@/modules/pricing/recipe-analysis";
@@ -720,6 +724,17 @@ it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre suc
     links: [],
     revision: 0,
   };
+  await expect(
+    getSupplyInputs(ctx.db, { ...actor, accountKind: "store" }),
+  ).rejects.toMatchObject({ status: 403 });
+  const supplies = await getSupplyInputs(ctx.db, actor);
+  expect(supplies.length).toBeGreaterThan(0);
+  expect(Object.keys(supplies[0]).sort()).toEqual([
+    "available",
+    "id",
+    "purchasable",
+    "size",
+  ]);
   const saved = await saveReport(ctx.db, actor, input);
   expect(saved.header).toMatchObject({
     units: 6,

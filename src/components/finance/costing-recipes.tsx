@@ -10,6 +10,8 @@ import {
   analyzeRecipe,
   type CostSnapshot,
 } from "@/modules/pricing/recipe-analysis";
+import { scenarioTaxes, type TaxDraft } from "@/modules/pricing/comparison";
+import { WeeklyPurchases } from "./purchase-simulator";
 import { percentInput } from "@/modules/pricing/recommend";
 import {
   importLabels,
@@ -64,6 +66,7 @@ const panel = "rounded-[13px] border border-line bg-white p-4";
 type Props = {
   fudo: boolean;
   compare: boolean;
+  weekly: boolean;
   snapshot: CostSnapshot;
   settings: CostSettings;
   change: (patch: Partial<CostSettings>) => void;
@@ -79,6 +82,7 @@ export function CostRecipes({
   quote,
   fudo,
   compare,
+  weekly,
 }: Props) {
   const { query, updateQuery } = useUrlQuery();
   const [channel, setChannel] = useState<SaleChannel>("counter");
@@ -96,7 +100,7 @@ export function CostRecipes({
     () => simulatePortions(snapshot, quote.overrides, portions),
     [snapshot, quote.overrides, portions],
   );
-  const blocked = quote.errors.length > 0 || !!simulation.error;
+  const [taxDraft, setTaxDraft] = useState<TaxDraft>({});
   const saved = snapshot.overhead;
   const [weekRevision, setWeekRevision] = useState(0);
   const [perListing, setPerListing] = useState(true);
@@ -126,13 +130,74 @@ export function CostRecipes({
       change({ estimate: { ...estimate, [key]: value } });
     else setTemporary((prev) => ({ ...prev, [key]: value }));
   }
+  const useTaxDraft = !fudo && !weekly;
+  const taxEdited = useTaxDraft && Object.keys(taxDraft).length > 0;
+  const tax = useMemo(
+    () => scenarioTaxes(simulation.products, iibb, useTaxDraft ? taxDraft : {}),
+    [simulation.products, iibb, useTaxDraft, taxDraft],
+  );
+  const blocked = quote.errors.length > 0 || !!simulation.error || !!tax.error;
+  const taxText =
+    (tax.vatText ? "IVA " + tax.vatText + " %" : "IVA por producto") +
+    (tax.iibbRate !== null
+      ? " · IIBB " + quantity(tax.iibbRate) + " %"
+      : " · IIBB pendiente");
+  const resetTaxes = () => setTaxDraft({});
+  const taxFields = (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
+        <CostField
+          label="IVA simulado (%)"
+          value={tax.vatText}
+          placeholder="Por producto"
+          onChange={(vat) => setTaxDraft((prev) => ({ ...prev, vat }))}
+        />
+        <CostField
+          label="IIBB simulado (%)"
+          value={tax.iibbText}
+          placeholder="Ej. 4"
+          onChange={(value) =>
+            setTaxDraft((prev) => ({ ...prev, iibb: value }))
+          }
+        />
+        <div className="col-span-2 flex flex-wrap items-center gap-2 md:col-span-1">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setTaxDraft({ vat: "0", iibb: "0" })}
+          >
+            Probar sin impuestos
+          </Button>
+          {taxEdited && (
+            <Button type="button" variant="ghost" onClick={resetTaxes}>
+              Restaurar tasas
+            </Button>
+          )}
+        </div>
+      </div>
+      {tax.error && (
+        <p role="alert" className="text-sm font-medium text-red-800">
+          {tax.error}
+        </p>
+      )}
+      <p className="text-sm text-muted">
+        {taxEdited && (
+          <strong className="text-amber-900">Simulación temporal. </strong>
+        )}
+        El IVA se separa del precio final y el IIBB se calcula sobre la venta
+        sin IVA. Estas tasas solo afectan el análisis y su Excel. No se guardan
+        ni determinan impuestos a pagar.
+      </p>
+    </div>
+  );
   const scenario =
     channels[channel] +
     (channel === "counter"
       ? " · " +
         (snapshot.methods.find((m) => m.id === method)?.name ??
           "Sin medio de pago")
-      : "");
+      : "") +
+    (taxEdited ? " · Simulación · " + taxText : "");
   const fee =
     channel === "counter"
       ? (snapshot.methods.find((m) => m.id === method)?.percent ?? null)
@@ -140,7 +205,7 @@ export function CostRecipes({
   const data = useMemo(
     () => ({
       ...snapshot,
-      products: simulation.products,
+      products: tax.products,
       perListing,
       overhead: {
         month: saved.month,
@@ -148,23 +213,18 @@ export function CostRecipes({
         expectedUnits: /^[1-9]\d{0,8}$/.test(expected)
           ? Number(expected)
           : null,
-        iibbRate: percentInput(iibb),
+        iibbRate: tax.iibbRate,
       },
     }),
-    [
-      budget,
-      expected,
-      iibb,
-      saved.month,
-      snapshot,
-      perListing,
-      simulation.products,
-    ],
+    [budget, expected, tax, saved.month, snapshot, perListing],
   );
   const results = useMemo(
     () =>
       data.products
-        .filter((p) => p.channels.some((c) => c.id === channel && c.enabled))
+        .filter(
+          (p) =>
+            weekly || p.channels.some((c) => c.id === channel && c.enabled),
+        )
         .map((p) => {
           const selections = p.recipe?.groups.flatMap((group) =>
             group.options
@@ -188,6 +248,7 @@ export function CostRecipes({
         }),
     [
       data,
+      weekly,
       channel,
       fee,
       quote,
@@ -230,9 +291,7 @@ export function CostRecipes({
     <>
       {scenario}
       {fee !== null ? " · Comisión " + quantity(fee) + " %" : ""}
-      {data.overhead.iibbRate !== null
-        ? " · IIBB " + quantity(data.overhead.iibbRate) + " %"
-        : ""}
+      {!taxEdited && " · " + taxText}
     </>
   );
   const controls = (
@@ -311,7 +370,12 @@ export function CostRecipes({
             {draft ? "(simulación)" : "(presupuesto del mes)"}
           </span>
         </summary>
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div
+          className={
+            "mt-3 grid gap-3 " +
+            (compare || taxEdited ? "sm:grid-cols-2" : "sm:grid-cols-3")
+          }
+        >
           <CostField
             label="Gastos fijos del mes ($)"
             value={budget}
@@ -328,11 +392,13 @@ export function CostRecipes({
               )
             }
           />
-          <CostField
-            label="IIBB (%)"
-            value={iibb}
-            onChange={(v) => revise("iibb", v)}
-          />
+          {!compare && !taxEdited && (
+            <CostField
+              label="IIBB (%)"
+              value={iibb}
+              onChange={(v) => revise("iibb", v)}
+            />
+          )}
         </div>
         <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
           <input
@@ -378,8 +444,9 @@ export function CostRecipes({
   );
   return (
     <div className="space-y-4">
-      {!fudo && !compare && controls}
-      {!fudo && !blocked && results.length > 0 && (
+      {!fudo && !compare && !weekly && controls}
+      {!compare && taxEdited && <div className={panel}>{taxFields}</div>}
+      {!fudo && !weekly && !blocked && results.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-muted">
             {results.length} productos y combos · {scenario}
@@ -410,7 +477,34 @@ export function CostRecipes({
       )}
       <MonthlyProjection
         key={weekRevision}
-        active={compare}
+        active={compare || weekly}
+        taxFields={taxFields}
+        taxEdited={taxEdited}
+        resetTaxes={resetTaxes}
+        updateFudo={() => {
+          updateQuery({ view: "fudo" }, "replace");
+          window.scrollTo({ top: 0 });
+        }}
+        weekly={
+          weekly
+            ? (week, groups) => (
+                <WeeklyPurchases
+                  branchId={snapshot.branchId}
+                  week={week}
+                  groups={groups}
+                  results={results}
+                  items={snapshot.items}
+                  rates={simulation.overrides}
+                  settings={settings}
+                  blocked={blocked}
+                  updateFudo={() => {
+                    updateQuery({ view: "fudo" }, "replace");
+                    window.scrollTo({ top: 0 });
+                  }}
+                />
+              )
+            : undefined
+        }
         blocked={blocked}
         branchId={snapshot.branchId}
         budget={data.overhead.budgetTotal}
@@ -430,7 +524,7 @@ export function CostRecipes({
         )}
         <details className={panel} key="assumptions">
           <summary className="cursor-pointer text-sm font-semibold">
-            Ajustar gastos, impuestos, canal y margen objetivo
+            Ajustar gastos fijos, canal y margen objetivo
           </summary>
           <div className="mt-3 space-y-3">
             {controls}
@@ -452,8 +546,9 @@ export function CostRecipes({
         scenario={scenario}
         open={openRecipe}
       />
-      {!fudo && !compare && scenarios}
-      {fudo ? null : blocked ? (
+      {!fudo && !compare && !weekly && scenarios}
+      {weekly && scenarios}
+      {fudo || weekly || tax.error ? null : blocked ? (
         <p className="text-sm text-muted">
           Corregí los datos indicados para volver a calcular los precios.
         </p>
@@ -702,7 +797,7 @@ export function CostRecipes({
                   </p>
                 )}
                 <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  <Stat label="Precio actual con IVA" value={a.price} />
+                  <Stat label="Precio final" value={a.price} />
                   <Stat label="Costo de reposición" value={a.cost} />
                   <Stat
                     label="Aporte por venta"

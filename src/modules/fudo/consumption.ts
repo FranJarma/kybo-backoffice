@@ -20,16 +20,19 @@ const families = {
   pearls: "Perlas explosivas",
 };
 
-export function ingredientUsage(
+type Resolved = Pick<
+  ReturnType<typeof analyzeRecipe>,
+  "product" | "parts" | "issues"
+>;
+export function expandUsage(
   sales: Sale[],
-  results: Pick<
-    ReturnType<typeof analyzeRecipe>,
-    "product" | "parts" | "issues"
-  >[],
+  results: Resolved[],
   items: Ingredient[],
-  overrides: Map<string, string | null>,
-  bucketLiters: string | null,
+  scale = { numerator: 1n, denominator: 1n },
+  available?: ReadonlyMap<string, bigint>,
 ) {
+  const remaining = new Map(available);
+  const used = new Map<string, bigint>();
   const catalog = new Map(results.map((r) => [r.product.id, r]));
   const ingredients = new Map(items.map((item) => [item.id, item]));
   const totals: Allocation = new Map();
@@ -50,6 +53,13 @@ export function ingredientUsage(
       add(out, id, qty);
       return true;
     }
+    const prepared = remaining.get(id) ?? 0n;
+    if (prepared > 0n) {
+      const take = qty < prepared ? qty : prepared;
+      used.set(id, (used.get(id) ?? 0n) + take);
+      remaining.set(id, prepared - take);
+      qty -= take;
+    }
     const { yieldQuantity, parts } = item.preparation;
     const yieldQty = integer(yieldQuantity);
     return (
@@ -68,6 +78,7 @@ export function ingredientUsage(
   let covered = 0;
   const skipped: string[] = [];
   for (const sale of sales) {
+    used.clear();
     const r = catalog.get(sale.id);
     const parts: Allocation = new Map();
     if (
@@ -75,9 +86,18 @@ export function ingredientUsage(
       r.issues.length ||
       !r.parts.length ||
       !r.parts.every((p) =>
-        expand(parts, p.itemId, integer(p.quantity) * BigInt(sale.units), []),
+        expand(
+          parts,
+          p.itemId,
+          roundedDivision(
+            integer(p.quantity) * BigInt(sale.units) * scale.numerator,
+            scale.denominator,
+          ),
+          [],
+        ),
       )
     ) {
+      for (const [id, qty] of used) add(remaining, id, qty);
       skipped.push(sale.name);
       continue;
     }
@@ -89,6 +109,24 @@ export function ingredientUsage(
       sources.set(id, map);
     }
   }
+  return { totals, sources, covered, skipped };
+}
+
+export function ingredientUsage(
+  sales: Sale[],
+  results: Resolved[],
+  items: Ingredient[],
+  overrides: Map<string, string | null>,
+  bucketLiters: string | null,
+) {
+  const { totals, sources, covered, skipped } = expandUsage(
+    sales,
+    results,
+    items,
+  );
+  const ingredients = new Map(items.map((item) => [item.id, item]));
+  const add = (map: Allocation, key: string, value: bigint) =>
+    map.set(key, (map.get(key) ?? 0n) + value);
   const rates = costRecipe(
     [...totals].map(([itemId, q]) => ({ itemId, quantity: six(q) })),
     items,

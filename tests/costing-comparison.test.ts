@@ -3,6 +3,8 @@ import {
   applyChoice,
   choiceValue,
   compareResults,
+  scenarioTaxes,
+  marginSignal,
   sharedChoices,
   type RecipeResult,
 } from "@/modules/pricing/comparison";
@@ -197,4 +199,46 @@ it("ordena por aporte total y deja los productos sin vínculo al final", () => {
       .sort((a, b) => compareResults(a, b, "sold", false, sales))
       .map((r) => r.product.id),
   ).toEqual(["b", "a", "c"]);
+});
+
+it("preserva alícuotas mixtas, admite coma y 0 explícito y no modifica el catálogo", () => {
+  const products = [
+    { ...drink("A"), vatRate: "21.00" },
+    { ...drink("B"), vatRate: "10.50" },
+  ];
+  expect(scenarioTaxes(products, "4", {})).toMatchObject({
+    vatText: "",
+    products,
+    iibbRate: "4.00",
+  });
+  expect(
+    scenarioTaxes(products, "4", { vat: "10,5", iibb: "0" }),
+  ).toMatchObject({
+    products: [{ vatRate: "10.50" }, { vatRate: "10.50" }],
+    iibbRate: "0.00",
+  });
+  expect(scenarioTaxes(products, "4", { vat: "0" }).products[0].vatRate).toBe(
+    "0.00",
+  );
+  expect(products[0].vatRate).toBe("21.00");
+  for (const draft of [
+    { vat: "13" },
+    { vat: "" },
+    { iibb: "-1" },
+    { iibb: "101" },
+  ])
+    expect(scenarioTaxes(products, "4", draft).error).not.toBe("");
+});
+it("distingue un aporte positivo bajo objetivo de perder en cada venta", () => {
+  expect(marginSignal({ status: "loss", contribution: "1562.13" })).toBe(
+    "below",
+  );
+  expect(marginSignal({ status: "keep", contribution: "1.00" })).toBe("meets");
+  expect(marginSignal({ status: "loss", contribution: "0.00" })).toBe("zero");
+  expect(marginSignal({ status: "loss", contribution: "-0.01" })).toBe(
+    "negative",
+  );
+  expect(marginSignal({ status: "pending", contribution: null })).toBe(
+    "pending",
+  );
 });

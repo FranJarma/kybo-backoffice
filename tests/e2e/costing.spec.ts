@@ -203,6 +203,23 @@ test("admin simulates BOB, local costs and selling price before a single version
         },
       });
     if (url.pathname === "/api/finance/fudo") {
+      if (url.searchParams.get("projection") === "supplies")
+        return route.fulfill({
+          json: [
+            {
+              id: "milk",
+              purchasable: true,
+              size: "12000.000000",
+              available: "9000.000000",
+            },
+            {
+              id: "cup",
+              purchasable: true,
+              size: "1000.000000",
+              available: "150.000000",
+            },
+          ],
+        });
       if (url.searchParams.get("projection") === "week")
         return route.fulfill({
           json: {
@@ -272,6 +289,66 @@ test("admin simulates BOB, local costs and selling price before a single version
   await page.keyboard.press("Escape");
   await expect(meeting).toBeHidden();
   const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  const table = page.getByRole("table", {
+    name: "Comparación por unidad vendida",
+  });
+  await expect(table).toContainText("292,34");
+  await table.getByRole("button", { name: "Ver cálculo de Latte" }).click();
+  const explanation = page.getByRole("dialog", {
+    name: "Cómo se calcula · Latte",
+  });
+  await expect(explanation).toContainText("Venta neta");
+  await expect(explanation).toContainText("29.234,00");
+  await page.keyboard.press("Escape");
+  await summary.getByRole("button", { name: "Probar sin impuestos" }).click();
+  await expect(summary.getByLabel("IVA simulado (%)")).toHaveValue("0");
+  await expect(summary.getByLabel("IIBB simulado (%)")).toHaveValue("0");
+  await expect(table).toContainText("577,46");
+  await expect(table).toContainText("57.746,00");
+  await expect(summary).not.toContainText("IIBB estimado");
+  await summary.getByLabel("IVA simulado (%)").fill("10,5");
+  await summary.getByLabel("IIBB simulado (%)").fill("4");
+  await expect(table).toContainText("380,63");
+  await summary.getByLabel("IVA simulado (%)").fill("101");
+  await expect(summary).toContainText("tasa de IVA admitida");
+  await expect(table).toHaveCount(0);
+  await summary.getByRole("button", { name: "Restablecer simulación" }).click();
+  await expect(table).toContainText("292,34");
+  await expect(
+    page.getByRole("button", { name: "Guardar costeo" }),
+  ).toHaveCount(0);
+  await tab("Compras semanales").click();
+  const planner = page.getByRole("region", {
+    name: "Simulador de compras semanales",
+  });
+  await expect(planner).toContainText("100 productos");
+  const milkPlan = planner.getByRole("row").filter({ hasText: "Leche" });
+  await expect(milkPlan).toContainText("20 L");
+  await expect(milkPlan).toContainText("24 L");
+  await expect(milkPlan.getByRole("cell").first()).toContainText("24 L");
+  await expect(
+    planner.getByRole("columnheader", { name: "A cubrir" }),
+  ).toHaveCount(0);
+  await planner.getByLabel("Mayor gasto primero").check();
+  await expect(milkPlan).toContainText("32.400,00");
+  await planner.getByLabel("Descontar stock utilizable").check();
+  await expect(
+    planner.getByRole("columnheader", { name: "A cubrir" }),
+  ).toBeVisible();
+  await expect(milkPlan).toContainText("16.200,00");
+  await planner.getByLabel("Disponible de Leche").fill("20");
+  await expect(milkPlan).toContainText("Cubierto");
+  await planner.getByLabel("Reserva extra (%)").fill("10");
+  await expect(milkPlan).toContainText("22 L");
+  await planner.getByLabel("Por envase de Leche").fill("5");
+  await expect(milkPlan).toContainText("6.750,00");
+  await planner.getByLabel("Por envase de Leche").fill("0");
+  await expect(planner).toContainText("Revisá el tamaño");
+  await planner
+    .getByRole("button", { name: "Actualizar ventas de Fudo" })
+    .click();
+  await expect(page.getByRole("button", { name: "Abrir Excel" })).toBeVisible();
+  expect(writes).toHaveLength(0);
   await tab("Facturas y gastos").click();
   await page.locator("summary").filter({ hasText: "Lechería" }).click();
   await page.getByRole("button", { name: "Ver impacto", exact: true }).click();
@@ -334,7 +411,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(
     comparison.getByRole("columnheader", { name: "Ganancia" }),
   ).toHaveAttribute("aria-sort", "ascending");
-  await comparison.getByRole("button", { name: "Latte" }).click();
+  await comparison.getByRole("button", { name: "Latte", exact: true }).click();
   await expect(detail).toBeVisible();
   await page.getByLabel("Pesos por 1 Bs").fill("0");
   await expect(detail).toHaveCount(0);
