@@ -47,9 +47,13 @@ async function errorDetails(response: Response) {
       message:
         typeof body?.error === "string" && body.error ? body.error : fallback,
       code: typeof body?.code === "string" ? body.code : null,
+      stockConfirmation:
+        typeof body?.stockConfirmation === "string"
+          ? body.stockConfirmation
+          : undefined,
     };
   } catch {
-    return { message: fallback, code: null };
+    return { message: fallback, code: null, stockConfirmation: undefined };
   }
 }
 
@@ -213,6 +217,7 @@ export function useOperation<T>(
   const [error, setError, errorAttempt] = useErrorFeedback();
   const [status, setStatus] = useState<number | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [stockConfirmation, setStockConfirmation] = useState<string>();
   useLayoutEffect(() => {
     const timer = setTimeout(() => {
       setBusy(false);
@@ -342,8 +347,19 @@ export function useOperation<T>(
       }
       if (!isCurrent()) return;
       if (!response.ok) {
-        const { message, code } = await errorDetails(response);
+        const {
+          message,
+          code,
+          stockConfirmation: token,
+        } = await errorDetails(response);
         if (!isCurrent()) return;
+        setStockConfirmation(
+          kind === "sale" &&
+            response.status === 409 &&
+            code === "INSUFFICIENT_STOCK"
+            ? token
+            : undefined,
+        );
         setErrorCode(code);
         setStatus(response.status);
         const definitive = isDefinitiveClientRejection(response.status);
@@ -509,6 +525,10 @@ export function useOperation<T>(
     error,
     errorAttempt,
     errorCode,
+    stockConfirmation:
+      error && errorCode === "INSUFFICIENT_STOCK" && !uncertain && !busy
+        ? stockConfirmation
+        : undefined,
     status,
     uncertain,
     pending,

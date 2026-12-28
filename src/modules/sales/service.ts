@@ -551,6 +551,7 @@ async function insertOrder(
   operationId: string,
   locatorNumber?: number | null,
   locatorMode?: "automatic" | "manual",
+  stockConfirmation?: string,
 ) {
   const id = randomUUID();
   const ctx = prepared.ctx;
@@ -596,7 +597,7 @@ async function insertOrder(
   const insertedModifiers = modifiers.length
     ? await tx.insert(saleLineModifiers).values(modifiers).returning()
     : [];
-  await reserveOrder(tx, ctx, id, operationId);
+  await reserveOrder(tx, ctx, id, operationId, stockConfirmation);
   const assignedLocator = await assignLocator(
     tx,
     actor,
@@ -753,6 +754,7 @@ export function createSalesService(db: AppDb) {
             input.requestId,
             input.locatorNumber,
             input.locatorMode,
+            input.stockConfirmation,
           );
           const insertedPayments = payments.values.length
             ? await tx
@@ -823,6 +825,7 @@ export function createSalesService(db: AppDb) {
           input.requestId,
           input.locatorNumber,
           input.locatorMode,
+          input.stockConfirmation,
         );
         await tx
           .update(sales)

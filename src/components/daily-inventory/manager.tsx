@@ -121,6 +121,19 @@ function SavedCount({
           }).format(new Date(detail.summary.submittedAt))}{" "}
           · {detail.summary.actorName}
         </p>
+        {detail.result?.saleChecks && (
+          <p className="mt-2 text-sm font-semibold" role="status">
+            Recuentos por ventas confirmados ·{" "}
+            {detail.result.saleChecks.verified}
+            {detail.result.saleChecks.pending > 0 && (
+              <span className="block text-amber-800">
+                Quedan {detail.result.saleChecks.pending} pendientes. Revisá los
+                insumos sin contar, los pedidos reservados y los lotes antes del
+                próximo control.
+              </span>
+            )}
+          </p>
+        )}
       </div>
       {review && (
         <div className="rounded-[13px] border border-line bg-white p-4">
@@ -989,6 +1002,13 @@ export function DailyInventoryManager({
   async function save() {
     if (saving || entered !== catalog.items.length || entered === skipped)
       return;
+    if (
+      catalog.items.some((item) => item.saleChecks) &&
+      !window.confirm(
+        "¿Guardar el control y actualizar el stock en las ubicaciones marcadas por ventas? Los insumos sin contar o con movimientos posteriores a la apertura de esta planilla quedarán pendientes.",
+      )
+    )
+      return;
     setSaving(true);
     setError("");
     requestId.current ??= crypto.randomUUID();
@@ -1007,6 +1027,7 @@ export function DailyInventoryManager({
             locations: countLocations(item, catalog.locations).map(
               (location) => ({
                 locationId: location.id,
+                saleCheck: item.saleChecks?.[location.id],
                 measurement: draft[draftKey(location.id, item.itemId)]!,
               }),
             ),
@@ -1185,6 +1206,13 @@ export function DailyInventoryManager({
                     Usá 0 si no hay stock o «NC» con motivo si no pudiste
                     contar.
                   </p>
+                  {catalog.items.some((i) => i.saleChecks) && (
+                    <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">
+                      Hubo ventas con diferencias de stock. Al guardar, se
+                      actualizarán las cantidades contadas en las ubicaciones
+                      marcadas.
+                    </p>
+                  )}
                 </div>
                 <Input
                   className="h-11 max-w-xs bg-white"
@@ -1249,6 +1277,7 @@ export function DailyInventoryManager({
                                 {section.items.map((item) => (
                                   <CountFields
                                     key={location.id + ":" + item.itemId}
+                                    saleCheck={!!item.saleChecks?.[location.id]}
                                     item={{
                                       ...forCountLocation(item, location.name),
                                       expectedQuantity:

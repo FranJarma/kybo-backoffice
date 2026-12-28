@@ -1,7 +1,10 @@
 "use client";
 import { OperationAlert } from "@/components/ui/operation-alert";
 import { FieldCaption } from "@/components/ui/field-caption";
-import { StockShortageNotice } from "./stock-shortage-notice";
+import {
+  StockShortageNotice,
+  type StockVerification,
+} from "./stock-shortage-notice";
 import { Info, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 export const selectClass =
@@ -34,8 +37,9 @@ export function SalesScope() {
       <Info size={15} className="mt-0.5 shrink-0" />
       <p>
         Al confirmar se reserva el stock. Los productos a preparar aparecen en
-        Comandas y descuentan sus ingredientes al terminar; los de venta directa
-        se descuentan al entregarlos.
+        Comandas y descuentan sus ingredientes al terminar. Los de venta directa
+        se descuentan al entregarlos. Si falta stock en Kybo, verificá primero
+        que la mercadería esté disponible físicamente para este pedido.
       </p>
     </div>
   );
@@ -49,6 +53,9 @@ export function OperationNotice({
   canDiscard = false,
   onDiscard,
   persistentError = false,
+  onConfirmStock,
+  stockVerification,
+  stockDisabled,
 }: {
   error: string;
   uncertain: boolean;
@@ -58,12 +65,21 @@ export function OperationNotice({
   canDiscard?: boolean;
   onDiscard?: () => void;
   persistentError?: boolean;
+  onConfirmStock?: () => void;
+  stockVerification?: StockVerification;
+  stockDisabled?: boolean;
 }) {
   if (!error && !uncertain) return null;
   return (
     <>
       {error.startsWith("No hay stock disponible suficiente para reservar:") ? (
-        <StockShortageNotice key={`${eventKey}:${error}`} message={error} />
+        <StockShortageNotice
+          key={`${eventKey}:${error}`}
+          message={error}
+          onConfirm={onConfirmStock}
+          verification={stockVerification}
+          disabled={busy || stockDisabled}
+        />
       ) : (
         <OperationAlert
           eventKey={eventKey}

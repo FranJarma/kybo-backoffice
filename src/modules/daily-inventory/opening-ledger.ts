@@ -28,13 +28,22 @@ import type { InitialRow } from "./types";
 
 // The caller locks all item/location pairs once. Write only signed differences.
 // Bulk statements avoid a round trip per lot for a whole-store opening.
-export async function postInitialStock(
+export async function postCountDifferences(
   tx: Tx,
   ctx: OperationalContext,
   operationId: string,
-  countId: string,
+  source: { reason: string; lotCode: string },
   today: string,
-  rows: InitialRow[],
+  rows: Pick<
+    InitialRow,
+    | "itemId"
+    | "locationId"
+    | "name"
+    | "delta"
+    | "target"
+    | "current"
+    | "unitCost"
+  >[],
 ) {
   if (!rows.length) return;
   const { branchId, actorId } = ctx;
@@ -76,7 +85,7 @@ export async function postInitialStock(
     });
     byLocation.set(key, group);
   }
-  const reason = "Stock inicial aprobado desde el control " + countId;
+  const { reason, lotCode } = source;
   const [adjustment] = await tx
     .insert(stockAdjustments)
     .values({ branchId, actorId, kind: "count", reason })
@@ -136,7 +145,7 @@ export async function postInitialStock(
         id: lotId,
         itemId,
         receivedOn: today,
-        lotCode: "INICIAL-" + countId.slice(0, 8),
+        lotCode,
         initialQuantity: quantity,
         remainingQuantity: quantity,
       });

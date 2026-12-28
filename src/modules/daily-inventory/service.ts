@@ -33,6 +33,10 @@ import {
 } from "@/db/daily-inventory-schema";
 import { stockMovements } from "@/db/stock-movement-schema";
 import { inventoryValuations } from "@/db/stock-schema";
+import {
+  pendingSaleChecks,
+  reconcileSaleChecks,
+} from "../inventory/sale-recounts";
 import { AppError } from "@/lib/errors";
 import { requireCatalogAccess, type Actor } from "@/lib/access";
 import { businessDate } from "@/modules/operations/business-date";
@@ -103,6 +107,10 @@ const countInput = z
                 z
                   .object({
                     locationId: z.uuid(),
+                    saleCheck: z
+                      .string()
+                      .regex(/^[a-f0-9]{64}$/)
+                      .optional(),
                     measurement: draftSchema,
                   })
                   .strict(),
@@ -245,14 +253,23 @@ export async function getCountCatalog(
   phase: CountPhase = "opening",
 ): Promise<CountCatalog> {
   requireCountAccess(actor);
-  const [all, references, branchLocations] = await Promise.all([
+  const [all, references, branchLocations, checks] = await Promise.all([
     catalog(db, actor.branchId!),
     phase === "closing" || actor.role === "admin"
       ? previousEntries(db, actor, date, phase)
       : Promise.resolve(new Map<string, Reference>()),
     activeLocations(db, actor.branchId!),
+    pendingSaleChecks(db, actor.branchId!),
   ]);
-  const due = await sessionItems(db, actor, date, phase, all, references);
+  const due = await sessionItems(
+    db,
+    actor,
+    date,
+    phase,
+    all,
+    checks,
+    references,
+  );
   if (
     due.some(
       (item) =>
@@ -304,6 +321,15 @@ export async function getCountCatalog(
           tareGrams,
           extraPackQuantity,
           presentationMode,
+          ...(checks.some((c) => c.itemId === itemId)
+            ? {
+                saleChecks: Object.fromEntries(
+                  checks
+                    .filter((c) => c.itemId === itemId)
+                    .map((c) => [c.locationId, c.version]),
+                ),
+              }
+            : {}),
           presentations: countPresentations(grouped.get(itemId) ?? [], {
             method,
             gramsPerLiter,
@@ -606,31 +632,48 @@ async function sessionItems(
   date: string,
   phase: CountPhase,
   all: CountPolicy[],
+  checks: Awaited<ReturnType<typeof pendingSaleChecks>>,
   references?: Map<string, Reference>,
 ) {
-  if (phase === "opening") return dueItems(db, actor, date, all);
+  const includeChecks = (scheduled: CountPolicy[]) => {
+    if (!checks.length) return scheduled;
+    const ids = new Set(scheduled.map((row) => row.itemId));
+    const pending = new Set(checks.map((row) => row.itemId));
+    // A one-off check must not modify the regular schedule for this item.
+    return [
+      ...scheduled,
+      ...all
+        .filter((row) => pending.has(row.itemId) && !ids.has(row.itemId))
+        .map((row) => ({ ...row, frequency: "weekly" as const })),
+    ].sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
+  };
+  if (phase === "opening")
+    return includeChecks(await dueItems(db, actor, date, all));
   const opening =
     references ?? (await previousEntries(db, actor, date, "closing"));
+  if (!opening.size) return [];
   const byItem = new Map(all.map((item) => [item.itemId, item]));
   // The opening snapshots the schedule. Weekly items are counted just once.
-  return Array.from(opening.values())
-    .filter(({ entry }) => entry.frequency === "daily")
-    .map(({ entry }) => ({
-      ...(byItem.get(entry.itemId) ?? defaultCountMethod),
-      packaging500: byItem.get(entry.itemId)?.packaging500,
-      itemId: entry.itemId,
-      name: entry.name,
-      baseUnit: entry.baseUnit,
-      frequency: entry.frequency,
-      stationOnly:
-        entry.locationCounts?.[0]?.measurement?.config.stationOnly ?? false,
-      tolerance: entry.tolerance,
-      thresholds:
-        entry.thresholds ??
-        byItem.get(entry.itemId)?.thresholds ??
-        recommendedThresholds(entry.name, entry.baseUnit),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
+  return includeChecks(
+    Array.from(opening.values())
+      .filter(({ entry }) => entry.frequency === "daily")
+      .map(({ entry }) => ({
+        ...(byItem.get(entry.itemId) ?? defaultCountMethod),
+        packaging500: byItem.get(entry.itemId)?.packaging500,
+        itemId: entry.itemId,
+        name: entry.name,
+        baseUnit: entry.baseUnit,
+        frequency: entry.frequency,
+        stationOnly:
+          entry.locationCounts?.[0]?.measurement?.config.stationOnly ?? false,
+        tolerance: entry.tolerance,
+        thresholds:
+          entry.thresholds ??
+          byItem.get(entry.itemId)?.thresholds ??
+          recommendedThresholds(entry.name, entry.baseUnit),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "es-AR")),
+  );
 }
 export async function movementTotals(db: AppDb | Tx, branchId: string) {
   const actual = db
@@ -1123,12 +1166,14 @@ export async function submitDailyCount(
           "Cambió la fecha. Volvé a abrir la planilla para el día actual.",
           409,
         );
+      const checks = await pendingSaleChecks(tx, branchId);
       const scope = await sessionItems(
         tx,
         actor,
         input.date,
         input.phase,
         await catalog(tx, branchId),
+        checks,
       );
       if (input.phase === "closing" && !scope.length)
         throw new AppError(
@@ -1339,7 +1384,23 @@ export async function submitDailyCount(
           "Ya se registró el control. Volvé a consultar.",
           409,
         );
-      // One grouped, committed snapshot for all items, plus the existing valuation.
+      const reconciled = await reconcileSaleChecks(
+        tx,
+        actor,
+        inserted.id,
+        today,
+        checks,
+        normalized,
+        new Map(
+          input.quantities.flatMap((row) =>
+            (row.locations ?? []).map(
+              (loc) =>
+                [row.itemId + ":" + loc.locationId, loc.saleCheck] as const,
+            ),
+          ),
+        ),
+      );
+      // Snapshot AFTER posting the confirmed differences to avoid double adjustments.
       const [totals, costs] = await Promise.all([
         movementTotals(tx, branchId),
         tx
@@ -1388,6 +1449,7 @@ export async function submitDailyCount(
       );
       const review = compareEntries(recorded, references, input.phase);
       const result = summarizeCountResult(review);
+      if (reconciled) result.saleChecks = reconciled;
       const skipped = recorded.filter((item) => item.quantity === null).length;
       if (skipped) result.notCountedCount = skipped;
       const names = new Map(recorded.map((row) => [row.itemId, row.name]));
@@ -1397,7 +1459,7 @@ export async function submitDailyCount(
           name: names.get(row.itemId)!,
           deviationPercent: row.deviationPercent,
         }));
-      // Derive a dated replenishment list from this physical count; do not change book stock.
+      // Replenishment suggestions are independent from the sale recounts.
       const physical = new Map(
         recorded.flatMap((item) =>
           item.locationCounts && item.quantity !== null

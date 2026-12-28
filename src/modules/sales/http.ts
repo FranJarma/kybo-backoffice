@@ -7,6 +7,7 @@ import {
 } from "@/modules/catalog/http";
 import { salesAccess } from "./validation";
 import { salesVisibility } from "./visibility";
+import { SaleStockWarning } from "../inventory/stock-shortages";
 export async function salesResponse(
   request: Request | null,
   action: (actor: Actor, input: unknown) => Promise<unknown>,
@@ -24,6 +25,15 @@ export async function salesResponse(
       ),
     );
   } catch (error) {
+    if (error instanceof SaleStockWarning)
+      return privateJson(
+        {
+          error: error.message,
+          code: error.code,
+          stockConfirmation: error.stockConfirmation,
+        },
+        error.status,
+      );
     return errorResponse(error);
   }
 }

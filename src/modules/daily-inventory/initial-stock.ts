@@ -23,7 +23,7 @@ import { integer, safeQuantity, six } from "../inventory/decimal";
 import { recentHistoryRange } from "./history-filters";
 import { movementTotals, requireCountAccess } from "./service";
 import { kitRecipes, splitKits } from "./packaging";
-import { postInitialStock } from "./opening-ledger";
+import { postCountDifferences } from "./opening-ledger";
 import { countLocations } from "./quantities";
 import type { InitialRow, InitialReview } from "./types";
 
@@ -307,11 +307,14 @@ export async function approveInitialStock(
         .returning();
       if (!claimed) conflict("Ya se aprobó el stock inicial de esta sucursal.");
       const updates = review.rows.filter((r) => integer(r.delta) !== 0n);
-      await postInitialStock(
+      await postCountDifferences(
         tx,
         ctx,
         operationId,
-        input.countId,
+        {
+          reason: "Stock inicial aprobado desde el control " + input.countId,
+          lotCode: "INICIAL-" + input.countId.slice(0, 8),
+        },
         businessDate(now, ctx.timeZone),
         updates,
       );

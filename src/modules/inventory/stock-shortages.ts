@@ -9,14 +9,26 @@ import type { OperationalContext } from "../operations/types";
 import { businessDate } from "../operations/business-date";
 import { convertToBase } from "../items/units";
 import { availableQuantity } from "./availability";
-import { integer, six } from "./decimal";
+import { integer, safeQuantity, six } from "./decimal";
+import { fingerprint } from "./service";
+import { confirmSaleStock, type VerifiedMinimum } from "./sale-recounts";
 
-/** Caller holds the item/location locks for the whole demand. No stock is changed. */
+export class SaleStockWarning extends AppError {
+  constructor(
+    message: string,
+    readonly stockConfirmation: string,
+  ) {
+    super("INSUFFICIENT_STOCK", message, 409);
+  }
+}
+
+/** Locks cover both verification and reservation. Only a sale may confirm a physical minimum. */
 export async function assertStockAvailable(
   tx: Tx,
   ctx: OperationalContext,
   demands: { itemId: string; locationId: string; quantity: string }[],
   tracked: Set<string>,
+  sale?: { orderId: string; operationId: string; stockConfirmation?: string },
 ) {
   const grouped = new Map<
     string,
@@ -33,6 +45,8 @@ export async function assertStockAvailable(
   }
   const today = businessDate(new Date(), ctx.timeZone);
   const shortages: string[] = [];
+  const verified: VerifiedMinimum[] = [];
+  let restricted = false;
   const format = (value: bigint) =>
     six(value)
       .replace(/\.?0+$/, "")
@@ -56,32 +70,35 @@ export async function assertStockAvailable(
       ),
     );
   for (const demand of grouped.values()) {
-    const available = lots
-      .filter(
-        ({ lot, balance }) =>
-          lot.itemId === demand.itemId &&
-          balance.locationId === demand.locationId,
-      )
-      .reduce(
-        (sum, { lot, balance }) =>
-          sum +
-          availableQuantity(
-            {
-              id: lot.id,
-              receivedOn: lot.receivedOn,
-              expiresOn: lot.expiresOn,
-              blocked: lot.blocked,
-              locationBlocked: balance.blocked,
-              quantity: integer(balance.quantity),
-              reserved: integer(balance.reserved),
-            },
-            today,
-          ),
-        0n,
-      );
+    const matching = lots.filter(
+      ({ lot, balance }) =>
+        lot.itemId === demand.itemId &&
+        balance.locationId === demand.locationId,
+    );
+    const available = matching.reduce(
+      (sum, { lot, balance }) =>
+        sum +
+        availableQuantity(
+          {
+            id: lot.id,
+            receivedOn: lot.receivedOn,
+            expiresOn: lot.expiresOn,
+            blocked: lot.blocked,
+            locationBlocked: balance.blocked,
+            quantity: integer(balance.quantity),
+            reserved: integer(balance.reserved),
+          },
+          today,
+        ),
+      0n,
+    );
     if (available >= demand.needed) continue;
     const [item] = await tx
-      .select({ name: items.name, unit: items.baseUnit })
+      .select({
+        name: items.name,
+        unit: items.baseUnit,
+        unitCost: items.unitCost,
+      })
       .from(items)
       .where(eq(items.id, demand.itemId));
     const [location] = await tx
@@ -94,14 +111,57 @@ export async function assertStockAvailable(
         ),
       );
     const unit = item.unit === "unit" ? "unid." : item.unit;
+    if (sale) {
+      const current = matching.reduce(
+        (sum, row) => sum + integer(row.balance.quantity),
+        0n,
+      );
+      restricted ||= matching.some(
+        ({ lot, balance }) =>
+          integer(balance.quantity) > 0n &&
+          (lot.blocked ||
+            balance.blocked ||
+            (lot.expiresOn !== null && lot.expiresOn <= today)),
+      );
+      const delta = demand.needed - available;
+      verified.push({
+        name: item.name,
+        itemId: demand.itemId,
+        locationId: demand.locationId,
+        current: six(current),
+        target: safeQuantity(current + delta),
+        delta: six(delta),
+        unitCost: item.unitCost,
+        needed: six(demand.needed),
+      });
+    }
     shortages.push(
       `• ${item.name} en ${location.name}: faltan ${format(demand.needed - available)} ${unit} (necesarios: ${format(demand.needed)}; disponibles: ${format(available)}).`,
     );
   }
-  if (shortages.length)
-    throw new AppError(
-      "INSUFFICIENT_STOCK",
-      `No hay stock disponible suficiente para reservar:\n${shortages.sort((a, b) => a.localeCompare(b, "es")).join("\n")}\nReponé los insumos en las ubicaciones indicadas y volvé a intentar.`,
-      409,
+  if (!shortages.length) return;
+  const message = `No hay stock disponible suficiente para reservar:\n${shortages.sort((a, b) => a.localeCompare(b, "es")).join("\n")}`;
+  if (sale && !restricted) {
+    verified.sort((a, b) =>
+      (a.itemId + a.locationId).localeCompare(b.itemId + b.locationId),
     );
+    const token = fingerprint("sale-stock", [
+      ctx.branchId,
+      ctx.actorId,
+      today,
+      verified,
+    ]);
+    if (sale.stockConfirmation !== token)
+      throw new SaleStockWarning(message, token);
+    await confirmSaleStock(tx, ctx, sale, verified, today);
+    return;
+  }
+  throw new AppError(
+    "INSUFFICIENT_STOCK",
+    message +
+      (restricted
+        ? "\nHay lotes bloqueados o vencidos. Revisalos con un encargado antes de continuar."
+        : "\nReponé los insumos en las ubicaciones indicadas y volvé a intentar."),
+    409,
+  );
 }

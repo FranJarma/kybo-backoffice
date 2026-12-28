@@ -89,6 +89,10 @@ const newCustomer = z
   .strict();
 export const createSchema = z
   .object({
+    stockConfirmation: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     locatorMode,
     locatorNumber: z.number().int().min(1).max(999).nullish(),
     requestId: uuid,
@@ -123,6 +127,10 @@ export const createSchema = z
   );
 export const orderSchema = z
   .object({
+    stockConfirmation: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     locatorMode,
     locatorNumber: z.number().int().min(1).max(999).nullish(),
     requestId: uuid,

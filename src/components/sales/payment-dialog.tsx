@@ -275,6 +275,7 @@ export function PaymentDialog({
   onDiscard,
   onClose,
   onConfirm,
+  stockConfirmation,
   methods,
   methodsError,
   methodsLoading,
@@ -296,7 +297,12 @@ export function PaymentDialog({
   canDiscard?: boolean;
   onDiscard?: () => void;
   onClose: () => void;
-  onConfirm: (payments: PaymentDraft[], cash?: CashPaymentSummary) => void;
+  stockConfirmation?: string;
+  onConfirm: (
+    payments: PaymentDraft[],
+    cash?: CashPaymentSummary,
+    stockConfirmation?: string,
+  ) => void;
   methods: PaymentMethods;
   methodsError: string;
   methodsLoading: boolean;
@@ -355,6 +361,11 @@ export function PaymentDialog({
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
+  const [verifiedAttempt, setVerifiedAttempt] = useState<string>();
+  const attempt = stockConfirmation
+    ? eventKey + "/" + stockConfirmation
+    : undefined;
+  const needsVerification = !!attempt && verifiedAttempt !== attempt;
 
   useLayoutEffect(() => {
     if (!error && !uncertain) return;
@@ -430,8 +441,8 @@ export function PaymentDialog({
     setDrafts([...rows, newRow(crypto.randomUUID(), nextAmount)]);
   }
 
-  function confirm() {
-    if (locked || busy || !valid || issue) return;
+  function confirm(token?: string) {
+    if (locked || busy || !valid || issue || needsVerification) return;
     onConfirm(
       prepared.map(({ row, method, reference }) => ({
         collector: row.collector,
@@ -440,6 +451,7 @@ export function PaymentDialog({
         reference,
       })),
       cash,
+      token,
     );
   }
 
@@ -502,6 +514,15 @@ export function PaymentDialog({
             >
               <OperationNotice
                 persistentError
+                stockVerification={
+                  attempt
+                    ? {
+                        checked: !needsVerification,
+                        onChange: (checked) =>
+                          setVerifiedAttempt(checked ? attempt : undefined),
+                      }
+                    : undefined
+                }
                 canDiscard={canDiscard}
                 onDiscard={onDiscard}
                 eventKey={eventKey}
@@ -707,8 +728,10 @@ export function PaymentDialog({
             </Button>
             <Button
               type="button"
-              disabled={locked || busy || !valid || !!issue}
-              onClick={confirm}
+              disabled={
+                locked || busy || !valid || !!issue || needsVerification
+              }
+              onClick={() => confirm(stockConfirmation)}
             >
               {busy ? (
                 <>
@@ -717,7 +740,9 @@ export function PaymentDialog({
                 </>
               ) : (
                 <>
-                  Confirmar cobro
+                  {stockConfirmation
+                    ? "Cobrar con diferencia"
+                    : "Confirmar cobro"}
                   <span aria-hidden="true">
                     · {money(cents(allocation.assigned))}
                   </span>
