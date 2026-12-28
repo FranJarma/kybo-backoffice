@@ -755,7 +755,13 @@ export function InventoryManager({
                         <span className="mb-1 block text-xs text-muted @[920px]:hidden">
                           Stock físico
                         </span>
-                        <p className="whitespace-nowrap font-medium text-brand">
+                        <p
+                          className="whitespace-nowrap font-medium text-brand"
+                          title={stockBaseQuantity(
+                            row.physicalQuantity,
+                            row.baseUnit,
+                          )}
+                        >
                           {stockQuantity(row.physicalQuantity, row.baseUnit)}
                         </p>
                         <p className="mt-1 text-xs text-muted">
@@ -767,7 +773,13 @@ export function InventoryManager({
                         <span className="mb-1 block text-xs text-muted @[920px]:hidden">
                           Utilizable
                         </span>
-                        <p className="whitespace-nowrap font-semibold text-brand">
+                        <p
+                          className="whitespace-nowrap font-semibold text-brand"
+                          title={stockBaseQuantity(
+                            row.usableQuantity,
+                            row.baseUnit,
+                          )}
+                        >
                           {stockQuantity(row.usableQuantity, row.baseUnit)}
                         </p>
                       </td>
@@ -1012,7 +1024,10 @@ export function InventoryManager({
                               </p>
                               <p className="mt-1 text-xs text-muted">
                                 Original{" "}
-                                {quantity(item.initialQuantity, item.baseUnit)}
+                                {stockQuantity(
+                                  item.initialQuantity,
+                                  item.baseUnit,
+                                )}
                               </p>
                             </td>
                             <td className="col-span-2 block @[920px]:table-cell @[920px]:px-5 @[920px]:py-4">

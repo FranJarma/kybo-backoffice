@@ -137,6 +137,13 @@ async function mount(
       physicalQuantity: "3000.000000",
       usableQuantity: "3000.000000",
     },
+    {
+      itemId: "ice-cream",
+      name: "Helado dulce de leche",
+      baseUnit: "ml",
+      physicalQuantity: "7203.846154",
+      usableQuantity: "7203.846154",
+    },
     ...(options.many
       ? Array.from({ length: 25 }, (_, i) => ({
           itemId: `extra-${i}`,
@@ -151,7 +158,7 @@ async function mount(
     archived: false,
     expiredQuantity: "0.000000",
     blockedQuantity: "0.000000",
-    undatedQuantity: "0.000000",
+    undatedQuantity: i.itemId === "ice-cream" ? i.physicalQuantity : "0.000000",
     stockValue: "21000.000000",
     averageCost: "1.000000",
   }));
@@ -351,7 +358,22 @@ test("fully reserved stock never claims it is available and keeps units explicit
     row.getByText("Sin stock utilizable", { exact: true }),
   ).toBeVisible();
   await expect(row.getByText("Disponible", { exact: true })).toHaveCount(0);
-  await expect(row.getByText("21 l", { exact: true })).toBeVisible();
+  await expect(row.getByText("21 L", { exact: true })).toBeVisible();
+  await expect(row.getByTitle("21.000 ml", { exact: true })).toBeVisible();
+});
+test("inventory shows whole litres and ml for physical, usable and undated stock", async ({
+  page,
+}) => {
+  await mount(page);
+  const row = page
+    .getByRole("row")
+    .filter({ hasText: "Helado dulce de leche" });
+  await expect(row.getByText("7 L 204 ml", { exact: true })).toHaveCount(2);
+  await expect(row.getByText(/Sin fecha.*7 L 204 ml/)).toBeVisible();
+  await expect(row.getByTitle("7.203,846154 ml", { exact: true })).toHaveCount(
+    2,
+  );
+  await expect(row).not.toContainText("7,203846154");
 });
 test("lot detail gets focus from a long list and returns it on close", async ({
   page,

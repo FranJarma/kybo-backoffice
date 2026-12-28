@@ -45,11 +45,11 @@ test("el disponible de Depósito no oculta una necesidad en Barra, y los mínimo
 }) => {
   await mount(page);
   const milk = page.getByRole("article").filter({ hasText: "Leche" });
-  await expect(milk.getByText("21 l", { exact: true })).toBeVisible();
+  await expect(milk.getByText("21 L", { exact: true })).toBeVisible();
   await expect(milk.getByText("Barra", { exact: true })).toBeVisible();
   await expect(milk.getByText("Reponer", { exact: true })).toBeVisible();
-  await expect(milk.getByText("2 l", { exact: true })).toBeVisible();
-  await expect(milk.getByText("5 l", { exact: true })).toBeVisible();
+  await expect(milk.getByText("2 L", { exact: true })).toBeVisible();
+  await expect(milk.getByText("5 L", { exact: true })).toBeVisible();
   await page
     .getByRole("checkbox", { name: "Solo insumos para reponer", exact: true })
     .check();
