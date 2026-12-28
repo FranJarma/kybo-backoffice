@@ -63,6 +63,7 @@ export function totalAmount(
 }
 export function CountFields({
   item,
+  saleCheck,
   locationName,
   draft,
   disabled,
@@ -70,6 +71,7 @@ export function CountFields({
   onChange,
 }: {
   item: CountCatalogItem;
+  saleCheck?: boolean;
   locationName: string;
   draft: QuantityDraft;
   disabled: boolean;
@@ -288,6 +290,11 @@ export function CountFields({
     <TableRow data-count-item={item.itemId}>
       <TableCell className="min-w-44 whitespace-normal font-medium">
         {item.name}
+        {saleCheck && (
+          <span className="mt-1 block text-xs font-bold text-amber-800">
+            Recuento por venta
+          </span>
+        )}
         <div className="mt-1 flex flex-wrap items-center gap-x-1">
           {untouched && !draft.notCounted && (
             <Button

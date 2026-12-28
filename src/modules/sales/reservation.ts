@@ -23,6 +23,7 @@ export async function reserveOrder(
   ctx: OperationalContext,
   orderId: string,
   operationId: string,
+  stockConfirmation?: string,
 ) {
   const rows = await tx
     .select({
@@ -114,6 +115,7 @@ export async function reserveOrder(
     ctx,
     operationId,
     demandGroups,
+    { orderId, stockConfirmation },
   );
   await tx.insert(saleLineFulfillments).values(
     demandGroups.map(({ line, version, documentId }, position) => ({

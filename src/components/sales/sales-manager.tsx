@@ -680,7 +680,11 @@ export function SalesManager({
     if (operation.submit(url, { ...payload, requestId }))
       receipt.current = { requestId, cash };
   }
-  function submit(payments: PaymentDraft[] = [], cash?: CashPaymentSummary) {
+  function submit(
+    payments: PaymentDraft[] = [],
+    cash?: CashPaymentSummary,
+    stockConfirmation?: string,
+  ) {
     if (locked || !valid) return;
     const linePayload = lines.map(
       ({
@@ -714,6 +718,7 @@ export function SalesManager({
     if (isAppend && appendSale) {
       operation.submit(`/api/sales/${appendSale.id}/orders`, {
         requestId: crypto.randomUUID(),
+        stockConfirmation,
         revision: appendSale.revision,
         lines: linePayload,
         notes,
@@ -725,6 +730,7 @@ export function SalesManager({
     submitPayment(
       "/api/sales",
       {
+        stockConfirmation,
         origin,
         channel,
         fulfillment,
@@ -1046,6 +1052,15 @@ export function SalesManager({
       )}
       {view !== "detail" && !paymentOpen && !cancelOpen && (
         <OperationNotice
+          onConfirmStock={
+            operation.stockConfirmation &&
+            (isAppend ||
+              origin !== "counter" ||
+              (total && integer(total) === 0n))
+              ? () => submit([], undefined, operation.stockConfirmation)
+              : undefined
+          }
+          stockDisabled={locked || !valid}
           eventKey={operation.errorAttempt}
           error={operation.error}
           uncertain={operation.uncertain}
@@ -1545,8 +1560,14 @@ export function SalesManager({
           onRetry={operation.retry}
           canDiscard={operation.canDiscard}
           onDiscard={operation.discardRejected}
-          onClose={() => setPaymentOpen(false)}
-          onConfirm={(payments, cash) => {
+          stockConfirmation={
+            view === "detail" ? undefined : operation.stockConfirmation
+          }
+          onClose={() => {
+            if (operation.stockConfirmation) operation.clearError();
+            setPaymentOpen(false);
+          }}
+          onConfirm={(payments, cash, stockConfirmation) => {
             if (view === "detail" && detail)
               submitPayment(
                 `/api/sales/${detail.id}/payments`,
@@ -1556,7 +1577,7 @@ export function SalesManager({
                 },
                 cash,
               );
-            else submit(payments, cash);
+            else submit(payments, cash, stockConfirmation);
           }}
         />
       )}

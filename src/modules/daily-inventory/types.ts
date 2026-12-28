@@ -46,6 +46,7 @@ export type CountMeasurement = {
 };
 export type CountCatalogItem = CountItem &
   CountMethodConfig & {
+    saleChecks?: Record<string, string>;
     frequency: CountFrequency;
     presentations: CountPresentation[];
     expectedQuantity?: string | null;
@@ -59,6 +60,7 @@ export type CountThresholds = {
   criticalQuantity: string | null;
 };
 export type CountResult = {
+  saleChecks?: { verified: number; pending: number };
   notCountedCount?: number;
   normalCount: number;
   warningCount: number;

@@ -23,7 +23,12 @@ export async function reserveStockBatch(
   tx: Tx,
   ctx: OperationalContext,
   operationId: string,
-  inputs: { documentId: string; demands: Demand[] }[],
+  inputs: {
+    documentId: string;
+    demands: Demand[];
+    version: { mode: string };
+  }[],
+  sale?: { orderId: string; stockConfirmation?: string },
 ) {
   if (!inputs.length) return [];
   const documents = await tx
@@ -65,9 +70,18 @@ export async function reserveStockBatch(
       demands: [...demands.values()],
     };
   });
-  const demands = groups.flatMap((g) => g.demands);
+  // The published fulfillment of each physical line also covers combo children.
+  const demands = groups.flatMap((g) =>
+    g.demands.map((d) => ({ ...d, fromRecipe: g.version.mode === "recipe" })),
+  );
   const tracked = await lockStock(tx, ctx, demands);
-  await assertStockAvailable(tx, ctx, demands, tracked);
+  await assertStockAvailable(
+    tx,
+    ctx,
+    demands,
+    tracked,
+    sale && { ...sale, operationId },
+  );
   const pairs = [
     ...new Map(
       demands
@@ -159,19 +173,17 @@ export async function reserveStockBatch(
       });
     }
   }
-  await tx
-    .insert(stockReservations)
-    .values(
-      groups.map((g) => ({
-        id: g.reservationId,
-        branchId: ctx.branchId,
-        documentId: g.documentId,
-        operationId,
-        state: g.demands.some((d) => tracked.has(d.itemId))
-          ? "active"
-          : "settled",
-      })),
-    );
+  await tx.insert(stockReservations).values(
+    groups.map((g) => ({
+      id: g.reservationId,
+      branchId: ctx.branchId,
+      documentId: g.documentId,
+      operationId,
+      state: g.demands.some((d) => tracked.has(d.itemId))
+        ? "active"
+        : "settled",
+    })),
+  );
   if (allocations.length) {
     await tx.execute(
       sql`update ${lotLocationBalances} as b set reserved = b.reserved + d.quantity from (values ${sql.join(

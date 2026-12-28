@@ -1108,9 +1108,7 @@ async function mount(page: Page, options: SurfaceFixtureOptions = {}) {
     });
   });
   await page.goto(options.shell ? "/sales" : "/__pos-surface");
-  await expect(
-    page.getByRole("button", { name: "Agregar Oreo Iced Latte", exact: true }),
-  )
+  await expect(page.locator("[data-pos-category]").first())
     .toBeEnabled()
     .catch((error) => {
       throw new Error(
@@ -1189,6 +1187,7 @@ const businessRequests = (calls: Call[]) => ({
 
 type CheckoutFailure =
   | "stock"
+  | "physical-stock"
   | "cash"
   | "conflict"
   | "network"
@@ -1328,12 +1327,23 @@ async function mountCheckout(
           status: 503,
           json: { error: "No se pudo confirmar el resultado del cobro." },
         });
-      if (firstResponse === "stock")
+      if (firstResponse === "physical-stock")
         return route.fulfill({
-          status: 400,
+          status: 409,
           json: {
             error:
-              "No hay stock disponible suficiente para reservar:\nLeche entera · Barra · Faltan 0,250 L.",
+              "No hay stock disponible suficiente para reservar:\n• Leche en Estación de Trabajo: faltan 200 ml (necesarios: 200; disponibles: 0).",
+            code: "INSUFFICIENT_STOCK",
+            stockConfirmation: "b".repeat(64),
+          },
+        });
+      if (firstResponse === "stock")
+        return route.fulfill({
+          status: 409,
+          json: {
+            code: "INSUFFICIENT_STOCK",
+            error:
+              "No hay stock disponible suficiente para reservar:\n• Leche en Barra: faltan 200 ml (necesarios: 200; disponibles: 0).\n• Vaso de polipapel en Barra: faltan 1 unid. (necesarios: 1; disponibles: 0).\nNecesitás stock registrado de Vaso de polipapel. Revisá el ingreso, el traslado o la producción antes de continuar.",
           },
         });
       if (firstResponse === "conflict")
@@ -1462,15 +1472,18 @@ async function mountCheckout(
   };
 }
 async function prepareCappuccino(page: Page) {
-  await page.getByRole("button", { name: /^Localizador 1\b/ }).click();
   await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Localizador 3", exact: true })
+    .getByRole("button", { name: "Ver productos de Lattes", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Agregar Cappuccino", exact: true })
     .click();
-  return showOrder(page);
+  const order = await showOrder(page);
+  await page.getByRole("button", { name: /^Localizador 1\b/ }).click();
+  await page
+    .getByRole("button", { name: "Localizador 3", exact: true })
+    .click();
+  return order;
 }
 async function openCashCheckout(page: Page) {
   await page
@@ -1541,6 +1554,9 @@ for (const viewport of [
       .getByRole("button", { name: "Nueva venta", exact: true })
       .click();
     await expect(confirmation).toHaveCount(0);
+    await page
+      .getByLabel("Buscar productos", { exact: true })
+      .fill("Soft Frutilla");
     await page
       .getByRole("button", { name: "Agregar Soft Frutilla", exact: true })
       .click();
@@ -2228,6 +2244,36 @@ test("checkout allows platform collection when local cash is closed", async ({
   expect(app.errors).toEqual([]);
 });
 
+for (const width of [390, 1024])
+  test(`checkout verifies physical stock before retrying the charge at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 820 });
+    const app = await mountCheckout(page, { firstResponse: "physical-stock" });
+    await prepareCappuccino(page);
+    const payment = await openCashCheckout(page);
+    await confirmCheckout(payment).click();
+    await expect(payment.getByText("Falta stock en Kybo")).toBeVisible();
+    const proceed = payment.getByRole("button", {
+      name: "Cobrar con diferencia",
+    });
+    await expect(confirmCheckout(payment)).toHaveCount(0);
+    await expect(proceed).toBeDisabled();
+    await payment
+      .getByRole("checkbox", { name: /Verifiqué que tengo/ })
+      .check();
+    await expect(proceed).toBeEnabled();
+    await captureCheckout(page, `stock-verification-${width}`);
+    await proceed.click();
+    await expect(confirmationRegion(page)).toContainText(/Venta cobrada.*#73/);
+    expect(app.submissions).toHaveLength(2);
+    expect(app.submissions[0].payload.stockConfirmation).toBeUndefined();
+    expect(app.submissions[1].payload.stockConfirmation).toBe("b".repeat(64));
+    expect(app.submissions[1].payload.payments).toEqual(
+      app.submissions[0].payload.payments,
+    );
+    expect(app.errors).toEqual([]);
+  });
 test("checkout stock rejection keeps the draft and exposes inline shortage details", async ({
   page,
 }) => {
@@ -2237,12 +2283,21 @@ test("checkout stock rejection keeps the draft and exposes inline shortage detai
   const payment = await openCashCheckout(page);
   await confirmCheckout(payment).click();
   await expect(payment).toContainText("Falta stock para completar el pedido");
+  await expect(
+    payment.getByText(/Necesitás stock registrado de Vaso de polipapel/),
+  ).toBeVisible();
+  await expect(
+    payment.getByRole("button", { name: /Cobrar con diferencia/ }),
+  ).toHaveCount(0);
+  await expect(
+    payment.getByRole("checkbox", { name: /Verifiqué que tengo/ }),
+  ).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await payment
     .getByText("Ver detalle de insumos faltantes", { exact: true })
     .click();
   await expect(
-    payment.getByText(/Leche entera.*Barra.*Faltan 0,250 L/),
+    payment.getByText(/Leche en Barra.*faltan 200 ml/),
   ).toBeVisible();
   await expect(confirmationRegion(page)).toHaveCount(0);
   await expect(
