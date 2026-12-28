@@ -16,6 +16,7 @@ import {
   type quoteShipments,
 } from "@/modules/pricing/shipments";
 import { CostField, Stat } from "./costing-fields";
+import { ImportCosts } from "./import-costs";
 
 type Props = {
   settings: CostSettings;
@@ -48,31 +49,15 @@ export function CostOrders({ settings, items, change, quote }: Props) {
   };
   return (
     <div className="space-y-4">
-      <section className={panel}>
-        <h2 className="text-lg font-bold">Perlas explosivas</h2>
-        <div className="grid items-end gap-3 sm:grid-cols-2">
-          <CostField
-            label="Precio mayorista (Bs/kg)"
-            value={settings.pearlsBobPerKg ?? ""}
-            onChange={(pearlsBobPerKg) => change({ pearlsBobPerKg })}
-            placeholder="Usar costo del pedido"
-          />
-          <dl>
-            <Stat label="Costo por kg sin flete" value={quote.pearlsArsPerKg} />
-          </dl>
+      <ImportCosts {...{ settings, items, options, change, quote }} />
+      <div className="grid items-end gap-3 pt-2 sm:grid-cols-[1fr_220px]">
+        <div>
+          <h2 className="text-lg font-bold">Pedidos de Bolivia</h2>
+          <p className="mt-1 text-sm text-muted">
+            Cargá los importes sin envío. El flete real reemplaza la tarifa por
+            caja. El total de gastos se reparte según el valor de cada insumo.
+          </p>
         </div>
-        <p className="text-sm text-muted">
-          Este precio se aplica a todos los sabores con la cotización actual,
-          sin sumar flete ni modificar los pedidos. Dejalo vacío para volver al
-          costo del pedido o al de Kybo.
-        </p>
-      </section>
-      <div className="grid items-end gap-3 sm:grid-cols-[1fr_200px]">
-        <p className="text-sm text-muted">
-          Ingresá el importe total de cada insumo. Si conocés el flete real,
-          tiene prioridad sobre la estimación por caja. Se reparte
-          proporcionalmente al valor de la mercadería.
-        </p>
         <CostField
           label="Tarifa estimada por caja ($)"
           value={settings.boxPrice}
@@ -83,7 +68,11 @@ export function CostOrders({ settings, items, change, quote }: Props) {
         const calc = quote.shipments[i];
         const paid = Number(s.boxes) - Number(s.free || 0);
         return (
-          <section key={i} className={panel}>
+          <section
+            key={i}
+            id={"shipment-" + i}
+            className={panel + " scroll-mt-20"}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold">Envío {i + 1}</h2>
               <Button
@@ -98,7 +87,7 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                 Quitar del escenario
               </Button>
             </div>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-3 xl:grid-cols-5">
               <CostField
                 label="Factura sin flete (Bs)"
                 value={s.totalBob ?? ""}
@@ -112,6 +101,7 @@ export function CostOrders({ settings, items, change, quote }: Props) {
               />
               <CostField
                 label="Cajas totales"
+                placeholder="Si estimás el flete"
                 value={s.boxes}
                 integer
                 onChange={(boxes) => update(i, { boxes })}
@@ -128,13 +118,31 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                 integer
                 onChange={(free) => update(i, { free })}
               />
+            </div>
+            <div className="grid items-end gap-3 sm:grid-cols-3">
               <CostField
-                label="Flete real total ($)"
+                label="Flete real ($)"
                 value={s.freight ?? ""}
                 placeholder="Estimar por caja"
                 onChange={(freight) => update(i, { freight })}
               />
+              <CostField
+                label="Flete nacional adicional ($)"
+                value={s.domesticFreight ?? ""}
+                placeholder="Opcional"
+                onChange={(domesticFreight) => update(i, { domesticFreight })}
+              />
+              <CostField
+                label="Otros gastos de importación ($)"
+                value={s.otherCosts ?? ""}
+                placeholder="Opcional"
+                onChange={(otherCosts) => update(i, { otherCosts })}
+              />
             </div>
+            <p className="text-sm text-muted">
+              Si el flete real ya incluye el traslado nacional, dejá vacío el
+              adicional.
+            </p>
             {s.boxes && paid >= 0 && (
               <p className="text-sm text-muted">
                 {s.large
@@ -160,8 +168,12 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                 value={calc.historicalTotal}
               />
               <Stat label="Mercadería al cambio simulado" value={calc.goods} />
-              <Stat label="Envío" value={calc.freight} />
-              <Stat label="Total de reposición" value={calc.total} highlight />
+              <Stat label="Envío y gastos" value={calc.freight} />
+              <Stat
+                label="Total del pedido al cambio actual"
+                value={calc.total}
+                highlight
+              />
             </dl>
             {calc.unassignedBob && (
               <p className="rounded-[9px] bg-amber-50 p-3 text-sm text-amber-900">
@@ -178,9 +190,9 @@ export function CostOrders({ settings, items, change, quote }: Props) {
               return (
                 <div
                   key={j}
-                  className="grid gap-3 border-t border-line pt-3 md:grid-cols-[minmax(180px,2fr)_1fr_1fr_1.1fr_auto] md:items-end"
+                  className="grid grid-cols-2 items-end gap-3 border-t border-line pt-3 md:grid-cols-4 xl:grid-cols-[minmax(220px,2fr)_1fr_100px_1fr_1.4fr_auto]"
                 >
-                  <div className="min-w-0 space-y-1">
+                  <div className="col-span-2 min-w-0 space-y-1 xl:col-span-1">
                     <span className="text-sm font-medium">Insumo</span>
                     <SearchCombobox
                       id={"import-" + i + "-" + j}
@@ -199,26 +211,46 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                     value={l.quantity}
                     onChange={(quantity) => line(i, j, { quantity })}
                   />
+                  <label className="grid min-w-0 gap-1 text-sm font-medium">
+                    Moneda
+                    <Select
+                      className="form-control w-full"
+                      value={l.currency}
+                      onChange={(event) =>
+                        line(i, j, {
+                          currency:
+                            event.target.value === "ARS" ? "ARS" : "BOB",
+                        })
+                      }
+                    >
+                      <option value="BOB">Bs</option>
+                      <option value="ARS" disabled={!!s.totalBob}>
+                        ARS
+                      </option>
+                    </Select>
+                  </label>
                   <CostField
                     label={
-                      "Importe (" + (l.currency === "BOB" ? "Bs" : "$") + ")"
+                      "Total sin flete (" +
+                      (l.currency === "BOB" ? "Bs" : "$") +
+                      ")"
                     }
                     value={l.amount}
                     onChange={(amount) => line(i, j, { amount })}
                     placeholder="Pendiente"
                   />
-                  <div className="text-sm tabular-nums">
+                  <div className="col-span-2 text-sm tabular-nums xl:col-span-1">
                     <p className="text-xs text-muted">
-                      Flete de la línea{" "}
+                      Gastos de la línea{" "}
                       {value.shipping === null
-                        ? "pendiente"
+                        ? "pendientes"
                         : money(value.shipping)}
                     </p>
                     {value.goodsPerUnit !== null &&
                       value.freightPerUnit !== null && (
                         <p className="mt-1 text-xs text-muted">
                           Por {unit} · Mercadería {money(value.goodsPerUnit)} +
-                          flete {money(value.freightPerUnit)}
+                          gastos {money(value.freightPerUnit)}
                         </p>
                       )}
                     <p className="py-2 font-semibold">
@@ -226,6 +258,14 @@ export function CostOrders({ settings, items, change, quote }: Props) {
                         ? money(value.perUnit) + " / " + unit
                         : "Sin desglosar"}
                     </p>
+                    {settings.importCosts?.some(
+                      (cost) =>
+                        cost.itemId === l.itemId && cost.mode === "final",
+                    ) && (
+                      <p className="text-xs font-medium text-blue">
+                        Las recetas usan el precio final cargado arriba.
+                      </p>
+                    )}
                   </div>
                   <Button
                     variant="ghost"

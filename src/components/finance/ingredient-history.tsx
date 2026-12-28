@@ -17,6 +17,7 @@ import {
   sameReplacement,
 } from "@/modules/pricing/invoices";
 import {
+  importLabels,
   unitLabel,
   type quoteShipments,
   readAmount,
@@ -232,6 +233,7 @@ function HistoryBody({
     );
   const trend = purchaseTrend(data.purchases, data.month);
   const current = replacement(item, quote),
+    importSource = quote.importSources.get(item.id),
     kit = item.pack === "cup" && quote.overrides.has(item.id);
   const proposed = readAmount(amount, 2, true);
   const same =
@@ -292,8 +294,9 @@ function HistoryBody({
             [
               "Reposición vigente",
               current,
-              kit
-                ? "Vaso y tapa juntos"
+              importSource
+                ? (kit ? "Vaso y tapa juntos · " : "") +
+                  importLabels[importSource]
                 : quote.unpriced.has(item.id)
                   ? "Provisorio · falta confirmar el flete"
                   : quote.overrides.has(item.id)
@@ -362,8 +365,7 @@ function HistoryBody({
           </form>
         ) : (
           <p className="text-sm text-muted">
-            Este costo se calcula con la cotización y los datos del pedido. Para
-            revisar el impacto, editá{" "}
+            Para cambiar el costo de importación y revisar el impacto, abrí{" "}
             <button
               className="font-semibold text-blue underline"
               onClick={() => updateQuery({ view: "imports" }, "replace")}
@@ -596,6 +598,7 @@ function HistoryBody({
               >
                 <span>
                   {displayDate(r.day)} · Versión {r.revision}
+                  {r.source && " · " + importLabels[r.source]}
                 </span>
                 <strong>
                   {r.price === null

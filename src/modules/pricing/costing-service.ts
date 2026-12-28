@@ -330,6 +330,26 @@ const saveInput = z
       .object({
         rate: amount,
         pearlsBobPerKg: amount.optional(),
+        importCosts: z
+          .array(
+            z.discriminatedUnion("mode", [
+              z
+                .object({
+                  itemId: z.string().min(1).max(64),
+                  mode: z.literal("final"),
+                  arsPerUnit: amount,
+                })
+                .strict(),
+              z
+                .object({
+                  itemId: z.string().min(1).max(64),
+                  mode: z.literal("shipment"),
+                })
+                .strict(),
+            ]),
+          )
+          .max(200)
+          .optional(),
         estimate: z
           .object({ budget: amount, units: amount, iibb: amount })
           .strict()
@@ -359,6 +379,8 @@ const saveInput = z
                 free: amount.optional(),
                 large: amount.optional(),
                 freight: amount.optional(),
+                domesticFreight: amount.optional(),
+                otherCosts: amount.optional(),
                 totalBob: amount.optional(),
                 purchaseRate: amount.optional(),
                 lines: z

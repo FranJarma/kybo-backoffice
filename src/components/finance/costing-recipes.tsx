@@ -12,6 +12,7 @@ import {
 } from "@/modules/pricing/recipe-analysis";
 import { percentInput } from "@/modules/pricing/recommend";
 import {
+  importLabels,
   readAmount,
   type CostSettings,
   type quoteShipments,
@@ -846,11 +847,11 @@ export function CostRecipes({
                           <p className="font-medium">{l.name}</p>
                           <p className="text-xs text-muted">
                             {quantity(l.quantity, l.unit)} ·{" "}
-                            {quote.unpriced.has(l.itemId)
-                              ? quote.overrides.has(l.itemId)
-                                ? "Precio mayorista · flete pendiente"
-                                : "Precio de compra pendiente"
-                              : source[l.source]}
+                            {quote.importSources.has(l.itemId)
+                              ? importLabels[quote.importSources.get(l.itemId)!]
+                              : quote.unpriced.has(l.itemId)
+                                ? "Precio de compra pendiente"
+                                : source[l.source]}
                           </p>
                         </div>
                         <div className="text-right tabular-nums">

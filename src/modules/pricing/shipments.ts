@@ -33,9 +33,20 @@ export type QuoteLine = {
   currency: "BOB" | "ARS";
   quantity: string;
 };
+export type ImportCost =
+  | { itemId: string; mode: "final"; arsPerUnit: string }
+  | { itemId: string; mode: "shipment" };
+export const importLabels = {
+  final: "Precio final con envío",
+  shipment: "Flete del pedido",
+  estimated: "Mayorista con flete estimado",
+  wholesale: "Mayorista sin flete",
+};
+export type ImportSource = keyof typeof importLabels;
 export type CostSettings = {
   rate: string;
   pearlsBobPerKg?: string;
+  importCosts?: ImportCost[];
   estimate?: { budget: string; units: string; iibb: string };
   boxPrice: string;
   target: string;
@@ -49,6 +60,8 @@ export type Shipment = {
   large?: string;
   free?: string;
   freight?: string;
+  domesticFreight?: string;
+  otherCosts?: string;
   totalBob?: string;
   purchaseRate?: string;
   lines: QuoteLine[];
@@ -79,6 +92,9 @@ export function purchaseItems(items: Ingredient[]) {
 }
 export function unitLabel(unit: string) {
   return unit === "g" ? "kg" : unit === "ml" ? "L" : "un.";
+}
+export function importMatches(item: Ingredient, id: string) {
+  return item.id === id || (id === "all-pearls" && item.pack === "pearls");
 }
 export function readAmount(raw: string, scale: 2 | 6 = 2, positive = false) {
   try {
@@ -118,6 +134,11 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
     roundedDivision(bob * integer(fx), SCALE);
   const unpriced = new Set<string>();
   const index = new Map(purchaseItems(items).map((i) => [i.id, i]));
+  const importSources = new Map<string, ImportSource>();
+  const pearls = items.filter((item) => item.pack === "pearls");
+  const idsFor = (id: string) =>
+    id === "all-pearls" ? pearls.map((item) => item.id) : [id];
+  const shipmentIndex = new Map<string, number>();
   const used = new Set<string>(),
     duplicates = new Set<string>();
   const local = settings.local ?? [];
@@ -130,7 +151,7 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
         ? "Costo local · "
         : "Envío " + (i + 1) + " · ";
     const count = (raw: string) => (/^\d{1,4}$/.test(raw) ? BigInt(raw) : null);
-    const boxes = count(shipment.boxes),
+    const boxes = count(shipment.boxes || (shipment.freight ? "0" : "")),
       free = count(shipment.free || "0"),
       large = count(shipment.large || "0");
     const actual = readAmount(shipment.freight ?? "");
@@ -144,7 +165,7 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       errors.push(prefix + "revisá las cantidades de cajas.");
     const paid =
       boxes !== null && free !== null && free <= boxes ? boxes - free : null;
-    const freight = shipment.freight
+    const mainFreight = shipment.freight
       ? actual
         ? integer(actual)
         : null
@@ -153,8 +174,16 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
         : paid !== null && box !== null
           ? paid * integer(box)
           : null;
-    if (freight === null)
+    if (mainFreight === null)
       errors.push(prefix + "completá el flete o el costo por caja.");
+    const domestic = readAmount(shipment.domesticFreight || "0"),
+      extras = readAmount(shipment.otherCosts || "0");
+    if (!domestic || !extras)
+      errors.push(prefix + "revisá el flete nacional y los otros gastos.");
+    const freight =
+      mainFreight === null || !domestic || !extras
+        ? null
+        : mainFreight + integer(domestic) + integer(extras);
     const invoice = readAmount(shipment.totalBob ?? "", 2, true);
     const originalRate = readAmount(shipment.purchaseRate ?? "", 6, true);
     if (shipment.purchaseRate && !originalRate)
@@ -170,11 +199,9 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
     const lines = shipment.lines.map((line) => {
       const item = index.get(line.itemId);
       if (!item) errors.push(prefix + "elegí un insumo de compra vigente.");
-      const ids =
-        line.itemId === "all-pearls"
-          ? items.filter((i) => i.pack === "pearls").map((i) => i.id)
-          : [line.itemId];
+      const ids = idsFor(line.itemId);
       for (const id of ids) {
+        if (i < settings.shipments.length) shipmentIndex.set(id, i);
         // An unpriced historical shipment line must not block a later local quote.
         if (invoice && !line.amount && local.some((l) => l.itemId === id))
           continue;
@@ -296,7 +323,26 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       }),
     };
   });
-  // A replacement quote must not change the allocation of a previous invoice.
+  // Replacement prices apply after freight allocation. They never change the
+  // invoice share belonging to another ingredient, even in a mixed shipment.
+  const chosen = new Map<string, ImportCost>();
+  for (const cost of settings.importCosts ?? []) {
+    const item = index.get(cost.itemId);
+    if (!item || cost.itemId === "bags") {
+      errors.push("Elegí un insumo vigente para el costo de importación.");
+      continue;
+    }
+    for (const id of idsFor(cost.itemId)) {
+      if (chosen.has(id) || local.some((line) => line.itemId === id)) {
+        errors.push(
+          item.name +
+            " ya tiene otro costo de reposición. Dejá una sola cotización.",
+        );
+        duplicates.add(id);
+      }
+      chosen.set(id, cost);
+    }
+  }
   let pearlsArsPerKg: string | null = null;
   const raw = settings.pearlsBobPerKg?.trim();
   if (raw) {
@@ -306,16 +352,71 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
       true,
     );
     const kg = bob && rate ? convert(integer(bob), rate) : 0n;
-    if (kg <= 0n || kg >= 10n ** 14n) {
+    if (kg > 0n && kg < 10n ** 14n) pearlsArsPerKg = cents(kg);
+    else if (!bob || !pearls.length || pearls.some((p) => !chosen.has(p.id))) {
       errors.push(
         "Revisá el precio por kilo de las perlas y la cotización del boliviano.",
       );
-    } else {
-      pearlsArsPerKg = cents(kg);
-      for (const item of items) {
-        if (item.pack !== "pearls") continue;
-        overrides.set(item.id, six(kg * 10n)); // ARS cents/kg to millionths/g
-        unpriced.add(item.id);
+    }
+  }
+  for (const item of items) {
+    const id = item.id,
+      cost = chosen.get(id);
+    const order = shipmentIndex.get(id);
+    if (cost?.mode === "final") {
+      const price = readAmount(cost.arsPerUnit, 2, true);
+      if (!price) {
+        errors.push(
+          "Ingresá un precio final positivo en pesos por " +
+            unitLabel(item.unit) +
+            " para " +
+            index.get(cost.itemId)!.name +
+            ".",
+        );
+        overrides.set(id, null);
+        continue;
+      }
+      overrides.set(
+        id,
+        six(integer(price) * (item.unit === "unit" ? 10000n : 10n)),
+      );
+      unpriced.delete(id);
+      importSources.set(id, "final");
+    } else if (!cost && item.pack === "pearls" && pearlsArsPerKg) {
+      // Preserve the old provisional wholesale setting until the admin opts in.
+      overrides.set(id, six(integer(pearlsArsPerKg) * 10n));
+      unpriced.add(id);
+      importSources.set(id, "wholesale");
+    } else if (order !== undefined && overrides.get(id) && !unpriced.has(id)) {
+      importSources.set(id, "shipment");
+    } else if (cost?.mode === "shipment") {
+      const shipment = order === undefined ? undefined : shipments[order];
+      const goods = shipment?.goods && integer(shipment.goods);
+      // A partially itemized invoice has no real line price. Apply its
+      // freight ratio to the known wholesale quote only as an estimate.
+      if (
+        item.pack === "pearls" &&
+        pearlsArsPerKg &&
+        unpriced.has(id) &&
+        goods &&
+        goods > 0n &&
+        shipment?.total
+      ) {
+        const perKg = roundedDivision(
+          integer(pearlsArsPerKg) * integer(shipment.total),
+          goods,
+        );
+        if (perKg >= 10n ** 14n)
+          errors.push("El precio de las perlas está fuera de rango.");
+        overrides.set(id, six(perKg * 10n));
+        importSources.set(id, "estimated");
+      } else {
+        errors.push(
+          "Completá el importe y el flete del pedido para " +
+            index.get(cost.itemId)!.name +
+            ".",
+        );
+        overrides.set(id, null);
       }
     }
   }
@@ -325,6 +426,7 @@ export function quoteShipments(settings: CostSettings, items: Ingredient[]) {
   for (const id of duplicates) overrides.set(id, null);
   return {
     pearlsArsPerKg,
+    importSources,
     shipments: shipments.slice(0, settings.shipments.length),
     overrides,
     unpriced,

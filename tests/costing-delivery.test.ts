@@ -5,6 +5,7 @@ import {
   type Ingredient,
 } from "@/modules/pricing/shipments";
 import { costRecipe } from "@/modules/pricing/recipe-analysis";
+import { canQuoteLocally } from "@/modules/pricing/invoices";
 
 const items: Ingredient[] = [
   {
@@ -66,6 +67,168 @@ const scenario: CostSettings = {
 };
 const cup = { itemId: "cup", quantity: "1.000000" },
   lid = { itemId: "lid", quantity: "1.000000" };
+
+const imports: Ingredient[] = [
+  ...items,
+  { ...items[2], id: "mango", pack: "pearls" },
+  { ...items[2], id: "mora", pack: "pearls" },
+];
+const previous: CostSettings = {
+  ...scenario,
+  pearlsBobPerKg: "82,50",
+  shipments: [
+    {
+      boxes: "5",
+      free: "1",
+      freight: "390000",
+      totalBob: "4700",
+      lines: [
+        ...scenario.shipments[0].lines,
+        { itemId: "all-pearls", quantity: "24", currency: "BOB", amount: "" },
+      ],
+    },
+  ],
+};
+const finalPearls = {
+  itemId: "all-pearls",
+  mode: "final" as const,
+  arsPerUnit: "25.000",
+};
+
+it("el final en pesos reemplaza al mayorista para cada sabor sin tocar la factura ni sumar flete otra vez", () => {
+  for (const rate of ["168", "190"]) {
+    const settings = { ...previous, rate, importCosts: [finalPearls] };
+    const q = quoteShipments(settings, imports);
+    const original = quoteShipments({ ...previous, rate }, imports);
+    expect(q.errors).toEqual([]);
+    expect(q.shipments).toEqual(original.shipments);
+    expect(q.overrides.get("cup")).toBe(original.overrides.get("cup"));
+    for (const itemId of ["mango", "mora"]) {
+      expect(q.overrides.get(itemId)).toBe("25.000000");
+      expect(q.unpriced.has(itemId)).toBe(false);
+      expect(q.importSources.get(itemId)).toBe("final");
+      const cost = costRecipe(
+        [{ itemId, quantity: "40.000000" }],
+        imports,
+        q.overrides,
+        q.unpriced,
+      );
+      expect(cost.cost).toBe("1000.000000");
+      expect(cost.references).toEqual([]);
+    }
+  }
+});
+
+it("permite finales sin pedido en kg, L o unidad, incluso el juego de vaso y tapa", () => {
+  const stock = [...imports, { ...items[2], id: "milk", unit: "ml" }];
+  const settings = {
+    ...scenario,
+    shipments: [],
+    rate: "",
+    importCosts: [
+      { ...finalPearls, itemId: "raw", arsPerUnit: "15.500,50" },
+      { ...finalPearls, itemId: "milk", arsPerUnit: "1700" },
+      { ...finalPearls, itemId: "cup", arsPerUnit: "565,75" },
+    ],
+  };
+  const q = quoteShipments(settings, stock);
+  expect(q.errors).toEqual([]);
+  expect(q.overrides.get("raw")).toBe("15.500500");
+  expect(q.overrides.get("milk")).toBe("1.700000");
+  expect(canQuoteLocally(stock.at(-1)!, settings)).toBe(false);
+  expect(costRecipe([cup, lid], stock, q.overrides).cost).toBe("565.750000");
+});
+
+it("calcula por valor, conserva el precio final de otra línea y suma cada tramo y gasto una sola vez", () => {
+  const settings: CostSettings = {
+    ...previous,
+    rate: "100",
+    shipments: [
+      {
+        boxes: "2",
+        freight: "3500",
+        domesticFreight: "400",
+        otherCosts: "100",
+        lines: [
+          { itemId: "cup", amount: "100", quantity: "50", currency: "BOB" },
+          {
+            itemId: "all-pearls",
+            amount: "300",
+            quantity: "2",
+            currency: "BOB",
+          },
+        ],
+      },
+    ],
+    importCosts: [
+      { itemId: "all-pearls", mode: "shipment" },
+      { ...finalPearls, itemId: "cup", arsPerUnit: "250" },
+    ],
+  };
+  const q = quoteShipments(settings, imports);
+  expect(q.errors).toEqual([]);
+  expect(q.shipments[0]).toMatchObject({
+    freight: "4000.00",
+    total: "44000.00",
+  });
+  expect(q.shipments[0].lines.map((l) => l.shipping)).toEqual([
+    "1000.00",
+    "3000.00",
+  ]);
+  expect(q.overrides.get("cup")).toBe("250.000000");
+  expect(q.overrides.get("mango")).toBe("16.500000");
+  expect(q.importSources.get("mango")).toBe("shipment");
+  expect(q.unpriced.size).toBe(0);
+  const adjusted = quoteShipments({ ...settings, rate: "200" }, imports);
+  expect(adjusted.overrides.get("mora")).toBe("31.500000");
+  expect(adjusted.overrides.get("cup")).toBe("250.000000");
+});
+
+it("con perlas pendientes usa la proporción del envío sobre el mayorista solo si se elige y lo marca estimado", () => {
+  const q = quoteShipments(
+    { ...previous, importCosts: [{ itemId: "all-pearls", mode: "shipment" }] },
+    imports,
+  );
+  const old = quoteShipments(previous, imports);
+  expect(old.overrides.get("mora")).toBe("13.860000");
+  expect(q.errors).toEqual([]);
+  expect(q.shipments).toEqual(old.shipments);
+  expect(Number(q.overrides.get("mora")) * 1000).toBeCloseTo(
+    13860 * (1 + 390000 / 789600),
+    2,
+  );
+  expect(q.importSources.get("mora")).toBe("estimated");
+  expect(q.unpriced.has("mora")).toBe(true);
+});
+
+it("bloquea finales incompletos, destinos ambiguos y cálculos sin datos", () => {
+  const proposals: Partial<CostSettings>[] = [
+    ...["", "0", "-25", "1,234"].map((arsPerUnit) => ({
+      importCosts: [{ ...finalPearls, arsPerUnit }],
+    })),
+    ...["bad", "lid", "bags", "cooked"].map((itemId) => ({
+      importCosts: [{ ...finalPearls, itemId }],
+    })),
+    { importCosts: [finalPearls, { ...finalPearls, itemId: "mango" }] },
+    { importCosts: [{ itemId: "raw", mode: "shipment" }] },
+    {
+      importCosts: [finalPearls],
+      local: [
+        { itemId: "mora", currency: "ARS", amount: "200", quantity: "1" },
+      ],
+    },
+    { shipments: [{ ...previous.shipments[0], domesticFreight: "-1" }] },
+    { shipments: [{ ...previous.shipments[0], otherCosts: "oops" }] },
+    {
+      pearlsBobPerKg: "",
+      importCosts: [{ itemId: "all-pearls", mode: "shipment" }],
+    },
+  ];
+  for (const patch of proposals)
+    expect(
+      quoteShipments({ ...previous, ...patch }, imports).errors.length,
+    ).toBeGreaterThan(0);
+});
 
 it("converts 2600 Bs once and charges shipping by box, even before the packaging split", () => {
   const q = quoteShipments(scenario, items);
