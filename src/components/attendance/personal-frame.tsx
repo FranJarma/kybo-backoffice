@@ -58,7 +58,7 @@ export function PersonalFrame({
         </Link>
         <div>
           <strong>{name}</strong>
-          <span>{branchName}</span>
+          <span>Prueba · {branchName}</span>
           <Link
             href="/account/password"
             className="inline-flex min-h-8 items-center justify-end text-xs font-semibold text-blue"

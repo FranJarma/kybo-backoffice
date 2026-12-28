@@ -468,7 +468,7 @@ export function AppShell({
         >
           <header
             data-topbar
-            className="sticky top-0 z-20 grid min-h-16 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-b border-line bg-white px-4 py-2.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-4 sm:px-7 lg:h-18 lg:min-h-18 lg:flex-nowrap lg:py-0"
+            className="sticky top-0 z-20 grid min-h-16 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-4 sm:px-7 lg:h-18 lg:min-h-18 lg:flex-nowrap lg:py-0"
           >
             <div className="flex min-w-0 items-center gap-3">
               {!register && (
@@ -513,7 +513,10 @@ export function AppShell({
               >
                 <Menu size={21} />
               </Button>
-              <div className="hidden min-w-0 sm:block sm:max-w-48 xl:max-w-none">
+              <span className="shrink-0 rounded-md bg-amber-200 px-2 py-1 text-xs font-bold text-amber-950" title="Copia de prueba sin movimientos reales">
+                Prueba<span className="hidden lg:inline"> · Stock ficticio</span>
+              </span>
+              <div className="hidden min-w-0 md:block md:max-w-48 xl:max-w-none">
                 <Breadcrumb
                   items={breadcrumbs(path, {
                     role,

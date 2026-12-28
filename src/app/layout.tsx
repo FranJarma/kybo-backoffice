@@ -9,9 +9,9 @@ const manrope = localFont({
   weight: "200 800",
 });
 export const metadata: Metadata = {
-  title: "Kybo Operations",
+  title: "PRUEBAS · Kybo",
   description: "Gestión interna de Kybo",
-  appleWebApp: { capable: true, statusBarStyle: "default", title: "Kybo" },
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Kybo Pruebas" },
   icons: {
     icon: "/favicon.ico",
     apple: "/pwa-icon/180",

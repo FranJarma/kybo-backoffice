@@ -52,8 +52,8 @@ export default async function LoginPage({
             className="h-auto w-28 object-contain"
             preload
           />
-          <span className="border-l border-line py-2 pl-4 text-sm font-semibold text-brand">
-            {deployment === "preview" ? "Vista previa" : "Operations"}
+          <span className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-bold text-amber-950">
+            Pruebas · Stock ficticio
           </span>
         </div>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-start py-12 sm:py-16 lg:justify-center">
@@ -62,10 +62,10 @@ export default async function LoginPage({
               id="login-heading"
               className="text-3xl font-extrabold tracking-tight text-brand"
             >
-              Ingresá a Kybo
+              Probá Kybo
             </h1>
             <p className="mt-3 max-w-sm text-base leading-7 text-muted">
-              Acceso privado para gestionar los datos del local.
+              Ingresá con tu cuenta habitual. Las ventas, compras y movimientos de esta copia quedan separados del local.
             </p>
           </div>
           <LoginForm returnTo={returnTo} />
