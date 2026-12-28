@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { money, quantity } from "@/lib/number-format";
 import type { PriceReview } from "@/modules/pricing/replacement-impact";
-import type { CostSettings } from "@/modules/pricing/shipments";
+import { importLabels, type CostSettings } from "@/modules/pricing/shipments";
 
 const channels = {
   counter: "Mostrador · efectivo",
@@ -123,6 +123,11 @@ export function ReplacementReview({
                     >
                       <strong>
                         {c.name} / {c.unit}
+                        {c.source && (
+                          <span className="block text-xs font-medium text-muted">
+                            {importLabels[c.source]}
+                          </span>
+                        )}
                       </strong>
                       <span className="tabular-nums">
                         {money(c.before)} → <b>{money(c.after)}</b>

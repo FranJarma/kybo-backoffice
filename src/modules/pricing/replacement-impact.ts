@@ -61,7 +61,8 @@ export function replacementImpact(
         after = replacement(i, next);
       if (
         before === after &&
-        old.overrides.has(i.id) === next.overrides.has(i.id)
+        old.overrides.has(i.id) === next.overrides.has(i.id) &&
+        old.importSources.get(i.id) === next.importSources.get(i.id)
       )
         return [];
       return [
@@ -72,6 +73,7 @@ export function replacementImpact(
           before,
           after,
           explicit: next.overrides.has(i.id),
+          source: next.importSources.get(i.id),
         },
       ];
     })

@@ -9,7 +9,12 @@ import {
 } from "@/modules/inventory/decimal";
 import { allocateShipping } from "@/modules/inventory/shipping";
 import { AppError } from "@/lib/errors";
-import type { CostSettings, Ingredient, QuoteLine } from "./shipments";
+import {
+  importMatches,
+  type CostSettings,
+  type Ingredient,
+  type QuoteLine,
+} from "./shipments";
 import type { LearnedLink, Presentation } from "./invoice-matching";
 
 export type DocumentKind = "receipt" | "historical" | "expense";
@@ -145,16 +150,12 @@ export function canQuoteLocally(item: Ingredient, settings: CostSettings) {
     item.preparation ||
     item.pack === "lid" ||
     item.pack === "cup" ||
+    settings.importCosts?.some((cost) => importMatches(item, cost.itemId)) ||
     (item.pack === "pearls" && settings.pearlsBobPerKg?.trim())
   )
     return false;
   return !settings.shipments.some((s) =>
-    s.lines.some(
-      (l) =>
-        (l.itemId === item.id ||
-          (l.itemId === "all-pearls" && item.pack === "pearls")) &&
-        l.amount.trim(),
-    ),
+    s.lines.some((l) => importMatches(item, l.itemId) && l.amount.trim()),
   );
 }
 export function updateLocalQuote(settings: CostSettings, fresh: QuoteLine) {

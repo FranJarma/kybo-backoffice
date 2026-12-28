@@ -23,6 +23,7 @@ test("admin simulates BOB, local costs and selling price before a single version
     },
     settings: {
       rate: "168",
+      pearlsBobPerKg: "82,50",
       target: "20",
       boxPrice: "150000",
       pedidosya: "",
@@ -42,11 +43,25 @@ test("admin simulates BOB, local costs and selling price before a single version
               currency: "BOB",
               quantity: "1000",
             },
+            {
+              itemId: "all-pearls",
+              amount: "",
+              currency: "BOB",
+              quantity: "24",
+            },
           ],
         },
       ],
     },
     items: [
+      {
+        id: "mango",
+        name: "Perlas de mango",
+        unit: "g",
+        cost: "10.000000",
+        pack: "pearls",
+        source: "inventory",
+      },
       {
         id: "cup",
         name: "Vaso",
@@ -331,6 +346,39 @@ test("admin simulates BOB, local costs and selling price before a single version
   await page.getByRole("tab", { name: "Pedidos de Bolivia" }).click();
   await expect(page.getByText(/1.179.600,00/)).toBeVisible();
   await expect(page.getByText(/1.236.000,00/)).toBeVisible();
+  const cup = page.getByRole("group", { name: "Vaso de 500 ml con tapa" });
+  const pearls = page.getByRole("group", { name: /Perlas explosivas/ });
+  const saveCosts = page.getByRole("button", { name: "Guardar costeo" });
+  await expect(pearls).toContainText("14.850,00");
+  await pearls.getByLabel("Cálculo").selectOption("final");
+  await expect(saveCosts).toBeDisabled();
+  await pearls.getByLabel("Precio final ($/kg)").fill("25.000");
+  await expect(pearls).toContainText("25.000,00");
+  await page.getByLabel("Pesos por 1 Bs").fill("168");
+  await expect(pearls).toContainText("25.000,00");
+  await expect(cup).toContainText("652,54");
+  await pearls.getByLabel("Cálculo").selectOption("shipment");
+  await expect(pearls).toContainText("20.705,74");
+  await expect(pearls).toContainText("Mayorista con flete estimado");
+  await expect(pearls).toContainText("6.845,74");
+  await pearls.getByLabel("Precio mayorista (Bs/kg)").fill("");
+  await expect(saveCosts).toBeDisabled();
+  await pearls.getByLabel("Precio mayorista (Bs/kg)").fill("82,50");
+  await expect(saveCosts).toBeEnabled();
+  await page.getByLabel("Flete nacional adicional ($)").fill("47000");
+  await expect(cup).toContainText("678,54");
+  await page.getByLabel("Flete nacional adicional ($)").fill("");
+  await page.getByLabel("Pesos por 1 Bs").fill("180");
+  await pearls.getByLabel("Cálculo").selectOption("final");
+  await expect(pearls.getByLabel("Precio final ($/kg)")).toHaveValue("25.000");
+  await cup.getByLabel("Cálculo").selectOption("final");
+  await cup.getByLabel("Precio final ($/un.)").fill("625");
+  await saveCosts.click();
+  await expect(approval).toContainText("895,00");
+  await expect(approval).toContainText("Precio final con envío");
+  await approval.getByRole("button", { name: "Cancelar" }).click();
+  expect(writes).toHaveLength(0);
+  await cup.getByLabel("Cálculo").selectOption("shipment");
   await page.getByRole("tab", { name: "Costos locales" }).click();
   await page.getByLabel("Precio total ($)").fill("3000");
   await page.getByLabel("Contenido (L)").fill("1,5");
@@ -354,6 +402,10 @@ test("admin simulates BOB, local costs and selling price before a single version
       rate: "180",
       local: [{ itemId: "milk", amount: "3000", quantity: "1,5" }],
       shipments: [{ purchaseRate: "168" }],
+      importCosts: [
+        { itemId: "all-pearls", mode: "final", arsPerUnit: "25.000" },
+        { itemId: "cup", mode: "shipment" },
+      ],
     },
   });
 

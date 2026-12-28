@@ -545,3 +545,93 @@ it("guarda la compra, el pago y el saldo juntos y evita pagos duplicados o desac
       .where(eq(s.cashMovements.sourceType, "purchase-payment")),
   ).toMatchObject([{ amount: "-500.20", kind: "supplier" }]);
 }, 30000);
+
+it("cotiza una importación, exige revisión y conserva historial y compras al alternar el método", async () => {
+  const { db } = fx;
+  const [item] = await db
+    .insert(s.items)
+    .values({
+      code: "PERLAS-EXPLOSIVAS-PRUEBA",
+      name: "Perlas de prueba",
+      unitCost: "12",
+      baseUnit: "g",
+      class: "food",
+      purchasable: true,
+      recipeUsable: true,
+    })
+    .returning();
+  const snapshot = await readCosting(db, actor);
+  const settings = {
+    ...snapshot.settings,
+    rate: "168",
+    pearlsBobPerKg: "82,50",
+    shipments: [
+      {
+        boxes: "",
+        freight: "3000",
+        domesticFreight: "900",
+        otherCosts: "100",
+        lines: [
+          {
+            itemId: "all-pearls",
+            quantity: "2",
+            currency: "BOB",
+            amount: "165",
+          },
+        ],
+      },
+    ],
+    importCosts: [
+      { itemId: "all-pearls", mode: "final", arsPerUnit: "25.000" },
+    ],
+  };
+  const request = { settings, revision: snapshot.revision };
+  const review = await previewCosting(db, actor, request);
+  expect(review.changes).toContainEqual(
+    expect.objectContaining({
+      id: item.id,
+      after: "25000.000000",
+      source: "final",
+    }),
+  );
+  await expect(
+    previewCosting(db, { ...actor, role: "staff" }, request),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(saveCosting(db, actor, request)).rejects.toMatchObject({
+    status: 409,
+  });
+  const automatic = {
+    ...settings,
+    importCosts: [{ itemId: "all-pearls", mode: "shipment" }],
+  };
+  await expect(
+    saveCosting(db, actor, {
+      ...request,
+      settings: automatic,
+      confirmation: review.confirmation,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  const saved = await saveCosting(db, actor, {
+    ...request,
+    confirmation: review.confirmation,
+  });
+  expect((await readCosting(db, actor)).settings).toEqual(settings);
+  const next = { revision: saved.revision, settings: automatic };
+  const checked = await previewCosting(db, actor, next);
+  expect(checked.changes).toContainEqual(
+    expect.objectContaining({
+      id: item.id,
+      before: "25000.000000",
+      after: "15860.000000",
+      source: "shipment",
+    }),
+  );
+  await saveCosting(db, actor, { ...next, confirmation: checked.confirmation });
+  const history = await ingredientHistory(db, actor, item.id);
+  expect(history.revisions).toMatchObject([
+    { price: "15860.000000", source: "shipment" },
+    { price: "25000.000000", source: "final" },
+  ]);
+  expect(history.purchases).toEqual([]);
+  expect(history.stock).toBeNull();
+});

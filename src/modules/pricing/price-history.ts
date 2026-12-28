@@ -22,7 +22,7 @@ import {
 } from "@/modules/inventory/decimal";
 import { ingredientPack, requireCostingAdmin } from "./costing-service";
 import { factor, landed, type InvoiceLine } from "./invoices";
-import { quoteShipments } from "./shipments";
+import { quoteShipments, type ImportSource } from "./shipments";
 import { displayCost } from "./replacement-impact";
 
 export type PurchasePoint = {
@@ -213,17 +213,22 @@ export async function ingredientHistory(
         revision: number;
         day: string;
         price: string | null;
+        source?: ImportSource;
       }[] = [];
       let previous: string | null = null;
+      let previousSource: ImportSource | undefined;
       for (const row of profiles) {
-        const value =
-          quoteShipments(row.settings, ingredients).overrides.get(id) ?? null;
-        if (value === previous) continue;
+        const quote = quoteShipments(row.settings, ingredients);
+        const value = quote.overrides.get(id) ?? null;
+        const source = quote.importSources.get(id);
+        if (value === previous && source === previousSource) continue;
         previous = value;
+        previousSource = source;
         revisions.unshift({
           revision: row.revision,
           day: businessDate(row.at, timeZone),
           price: displayCost(item, value),
+          source,
         });
       }
       return {
