@@ -30,10 +30,11 @@ test.beforeAll(async () => {
     "postcss",
   );
   css = (
-    await postcss([require("@tailwindcss/postcss")()]).process(
-      await readFile("src/app/globals.css", "utf8"),
-      { from: "src/app/globals.css" },
-    )
+    await postcss([
+      require("@tailwindcss/postcss")({ base: process.cwd() + "/src" }),
+    ]).process(await readFile("src/app/globals.css", "utf8"), {
+      from: "src/app/globals.css",
+    })
   ).css;
 });
 async function mount(
@@ -50,6 +51,7 @@ async function mount(
 ) {
   const gate = Promise.withResolvers<void>();
   const control = {
+    approved: "1690.000000",
     failRead: !!options.failRead,
     posts: [] as { path: string; body: unknown }[],
     release: gate.resolve,
@@ -98,6 +100,18 @@ async function mount(
       ];
   page.on("pageerror", (error) => control.errors.push(error.message));
   const items = [
+    ...(mode === "ingredients"
+      ? [
+          {
+            id: lot,
+            name: "Pepsi en lata",
+            code: "PEPSI",
+            class: "beverage",
+            baseUnit: "unit",
+            unitCost: "1200.000000",
+          },
+        ]
+      : []),
     {
       id: milk,
       name: "Leche",
@@ -120,7 +134,7 @@ async function mount(
     archivedAt: null,
     purchasable: true,
     stockTracked: true,
-    recipeUsable: true,
+    recipeUsable: i.id !== lot,
   }));
   const stocks = [
     {
@@ -252,6 +266,27 @@ async function mount(
           : {
               json: {
                 rows: items
+                  .filter(
+                    (i) =>
+                      url.searchParams.get("itemScope") !== "ingredients" ||
+                      i.recipeUsable,
+                  )
+                  .map((i) =>
+                    ["ingredients", "replacements"].includes(
+                      url.searchParams.get("itemScope") ?? "",
+                    ) && r.request().headers()["x-kybo-branch-id"] === "branch"
+                      ? {
+                          ...i,
+                          replacementCost:
+                            i.id === milk
+                              ? control.approved
+                              : i.id === lot
+                                ? "800.000000"
+                                : null,
+                          replacementSource: "Costo local",
+                        }
+                      : i,
+                  )
                   .filter((i) =>
                     i.name
                       .toLowerCase()
@@ -325,6 +360,90 @@ async function mount(
   );
   await page.addScriptTag({ path: ".next-e2e/catalog-inventory-ui.js" });
   return control;
+}
+for (const width of [390, 768, 1280]) {
+  test(`ingredientes muestra reposición y conserva la referencia al editar en ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 990 });
+    const c = await mount(page, "ingredients");
+    const row = page
+      .getByRole(width < 768 ? "article" : "row")
+      .filter({ hasText: "Leche" });
+    await expect(row).toContainText("1.690,00 /L");
+    await expect(row).toContainText("Costo local");
+    await expect(row.getByRole("link")).toHaveAttribute(
+      "href",
+      "/finance/costing?view=history&ingredient=" + milk,
+    );
+    await expect(
+      page.getByText("Pendiente", { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+    if (width < 768)
+      await expect(
+        row.getByText("Costo de reposición", { exact: true }),
+      ).toBeVisible();
+    else
+      await expect(
+        page.getByRole("columnheader", { name: "Costo de reposición" }),
+      ).toBeVisible();
+    const cola = page
+      .getByRole(width < 768 ? "article" : "row")
+      .filter({ hasText: "Pepsi en lata" });
+    await expect(cola).toContainText("800,00 /un.");
+    if (width >= 768) {
+      await expect(
+        row.getByRole("button", { name: "Editar", exact: true }),
+      ).toBeInViewport();
+      expect(
+        await page
+          .locator('[data-slot="table-container"]')
+          .filter({ visible: true })
+          .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+    }
+    await expect(
+      cola.getByRole("link", { name: "Ver en inventario" }),
+    ).toHaveAttribute("href", "/inventory/items?record=" + lot);
+    await expect(row).not.toContainText("1.000,00");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: `.next-e2e/ingredient-replacements-${width}.png`,
+    });
+    await page.getByLabel("Mostrar insumos").selectOption("recipes");
+    await expect(cola).toHaveCount(0);
+    await expect(row).toContainText("1.690,00 /L");
+    await row.getByRole("button", { name: "Editar", exact: true }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByLabel("Referencia manual por litro")).toHaveValue(
+      "1000",
+    );
+    await modal
+      .getByRole("textbox", { name: "Nombre", exact: true })
+      .fill("Leche entera");
+    c.approved = "1850.000000";
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel("kybo:costing:branch");
+      channel.postMessage(2);
+      channel.close();
+    });
+    await expect(modal).toContainText("1.850,00 /L");
+    await expect(
+      modal.getByRole("textbox", { name: "Nombre", exact: true }),
+    ).toHaveValue("Leche entera");
+    await modal.getByRole("button", { name: "Guardar", exact: true }).click();
+    await expect.poll(() => c.posts.length).toBe(1);
+    expect(c.posts[0].body).toMatchObject({
+      name: "Leche entera",
+      unitCost: "1,000000",
+    });
+    expect(c.posts[0].body).not.toHaveProperty("replacementCost");
+    expect(c.errors).toEqual([]);
+  });
 }
 test("inventory read failure replaces loading with a local retry", async ({
   page,

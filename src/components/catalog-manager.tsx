@@ -13,6 +13,7 @@ import { useUrlQuery, useQueryState } from "@/components/ui/use-query-state";
 import { queryInteger, queryEnum } from "@/lib/query-state";
 import { money, quantity } from "@/lib/number-format";
 import { stockUnitCost } from "@/components/inventory/stock-format";
+import { unitLabel } from "@/modules/pricing/shipments";
 import { decimal } from "@/modules/inventory/decimal";
 import {
   ProductCostSummary,
@@ -251,6 +252,54 @@ function RecordStatus({ row }: { row: CatalogRow }) {
   );
 }
 
+function ReplacementValue({ row }: { row: CatalogRow }) {
+  const price = row.replacementCost;
+  const unit = unitLabel(String(row.baseUnit));
+  if (row.includedIn)
+    return (
+      <a
+        href={
+          "/finance/costing?view=history&ingredient=" +
+          encodeURIComponent(String(row.includedIn))
+        }
+        className="font-medium text-blue underline-offset-4 hover:underline"
+      >
+        Incluida en el vaso
+      </a>
+    );
+  const value =
+    price == null ? (
+      <span className="font-medium text-amber-800">Pendiente</span>
+    ) : (
+      <span className="block font-semibold tabular-nums">
+        {money(String(price))} /{unit}
+      </span>
+    );
+  return (
+    <span className="block text-brand">
+      {row.prepared ? (
+        value
+      ) : (
+        <a
+          href={
+            "/finance/costing?view=history&ingredient=" +
+            encodeURIComponent(row.id)
+          }
+          title={"Ver histórico de " + row.name}
+          className="block text-blue underline-offset-4 hover:underline focus-visible:underline"
+        >
+          {value}
+        </a>
+      )}
+      {price != null && (
+        <span className="block text-xs text-muted">
+          {row.replacementSource}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function RecordValue({
   row,
   column,
@@ -272,6 +321,8 @@ function RecordValue({
       />
     );
   }
+  if (column === "unitCost" && "replacementCost" in row)
+    return <ReplacementValue row={row} />;
   if (column === "unitCost" && row[column] === null)
     return (
       <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700">
@@ -291,6 +342,7 @@ export function CatalogManager({
   entity,
   definition,
   ingredientsOnly = false,
+  costingBranchId,
   actorId = "",
   canManagePaymentMethods = false,
   canManagePurchases = false,
@@ -298,6 +350,7 @@ export function CatalogManager({
   entity: Entity;
   definition: EntityDefinition;
   ingredientsOnly?: boolean;
+  costingBranchId?: string;
   actorId?: string;
   canManagePaymentMethods?: boolean;
   canManagePurchases?: boolean;
@@ -338,18 +391,32 @@ export function CatalogManager({
     [archived, setArchived] = useQueryState("archived", queryFlag(), {
       resetKeys: ["offset"],
     }),
+    [recipesOnly, setRecipesOnly] = useQueryState("recipesOnly", queryFlag(), {
+      resetKeys: ["offset"],
+    }),
     [refresh, setRefresh] = useState(0);
+  const priceBranch =
+    ingredientsOnly && !archived ? costingBranchId : undefined;
+  const columns = priceBranch
+    ? ["name", "unitCost", "class", "baseUnit", "code"]
+    : definition.columns;
   const listQuery = new URLSearchParams({
     sort,
     direction,
     offset: String(offset),
     q: search,
-    itemScope: ingredientsOnly ? "ingredients" : "",
+    itemScope:
+      priceBranch && !recipesOnly
+        ? "replacements"
+        : ingredientsOnly
+          ? "ingredients"
+          : "",
     class: entity === "items" ? itemClass : "",
     archived: archived ? "1" : "0",
   }).toString();
   const listUrl = `/api/catalog/${entity}?${listQuery}`;
-  const currentPage = loadedQuery === listUrl;
+  const pageKey = priceBranch ? priceBranch + ":" + listUrl : listUrl;
+  const currentPage = loadedQuery === pageKey;
   const [dropTarget, setDropTarget] = useState<DropPosition | null>(null);
   const [orderNotice, setOrderNotice] = useState("");
   const reorderFocus = useRef<string | null>(null);
@@ -383,6 +450,10 @@ export function CatalogManager({
     [referenceError, setReferenceError] = useState(""),
     [referenceWarning, setReferenceWarning] = useState("");
   const formId = useId();
+  const editedPrice =
+    editing && priceBranch
+      ? rows.find((row) => row.id === editing.id)
+      : undefined;
   const contextual = entity === "products" || entity === "items";
   const record = contextual ? workspaceRecord(urlQuery.get("record")) : null;
   const [contextFailure, setContextFailure] = useState<{
@@ -446,6 +517,24 @@ export function CatalogManager({
     );
   }
   useEffect(() => {
+    if (!priceBranch) return;
+    const reload = () => {
+      if (document.visibilityState === "visible") setRefresh((n) => n + 1);
+    };
+    let channel: BroadcastChannel | undefined;
+    try {
+      channel = new BroadcastChannel("kybo:costing:" + priceBranch);
+      channel.addEventListener("message", reload);
+    } catch {
+      // Browsers that restrict cross-tab messaging still refresh on return.
+    }
+    document.addEventListener("visibilitychange", reload);
+    return () => {
+      channel?.close();
+      document.removeEventListener("visibilitychange", reload);
+    };
+  }, [priceBranch]);
+  useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(
       async () => {
@@ -454,12 +543,15 @@ export function CatalogManager({
         try {
           const response = await fetch(listUrl, {
             cache: "no-store",
+            headers: priceBranch
+              ? { "X-Kybo-Branch-Id": priceBranch }
+              : undefined,
             signal: controller.signal,
           });
           if (!response.ok) throw new Error(await readError(response));
           const result = (await response.json()) as ListResult;
           if (controller.signal.aborted) return;
-          setLoadedQuery(listUrl);
+          setLoadedQuery(pageKey);
           setRows(result.rows);
           setTotal(result.total);
           setListReadError("");
@@ -482,7 +574,7 @@ export function CatalogManager({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [listUrl, search, refresh, setLoadError]);
+  }, [listUrl, pageKey, priceBranch, search, refresh, setLoadError]);
   useEffect(() => {
     const references = [
       ...new Set(
@@ -1127,6 +1219,8 @@ export function CatalogManager({
     );
   }
   function columnLabel(column: string) {
+    if (priceBranch && column === "unitCost") return "Costo de reposición";
+    if (priceBranch && !recipesOnly && column === "name") return "Insumo";
     return column === "name"
       ? entity === "products"
         ? "Producto"
@@ -1136,6 +1230,13 @@ export function CatalogManager({
             : "Artículo"
           : columnNames[column]
       : (columnNames[column] ?? column);
+  }
+  function columnVisibility(column: string) {
+    if (!priceBranch) return "";
+    if (column === "code") return "hidden @[1040px]:table-cell";
+    if (column === "baseUnit" || column === "class")
+      return "hidden @[880px]:table-cell";
+    return "";
   }
   function reorderHandle(row: CatalogRow) {
     if (sort !== "manual" || !currentPage || archived) return null;
@@ -1161,6 +1262,19 @@ export function CatalogManager({
       : undefined;
   }
   function rowActions(row: CatalogRow) {
+    if (
+      priceBranch &&
+      (!row.recipeUsable || !["food", "beverage"].includes(String(row.class)))
+    ) {
+      return (
+        <a
+          className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-blue hover:underline"
+          href={"/inventory/items?record=" + encodeURIComponent(row.id)}
+        >
+          Ver en inventario <ArrowRight size={15} aria-hidden="true" />
+        </a>
+      );
+    }
     const pending = !!actionId || loading || !!listReadError;
     return (
       <div className="flex flex-nowrap items-center gap-1 md:justify-end">
@@ -1231,7 +1345,9 @@ export function CatalogManager({
         </Button>
       </div>
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+      <div
+        className={`mb-5 flex flex-wrap justify-between gap-4 ${priceBranch ? "items-end" : "items-center"}`}
+      >
         <div className="relative w-full sm:w-auto sm:min-w-64 sm:max-w-md sm:flex-1">
           <Search
             size={19}
@@ -1241,7 +1357,11 @@ export function CatalogManager({
           <Input
             ref={searchInput}
             aria-label={`Buscar ${definition.title.toLowerCase()}`}
-            placeholder={`Buscar ${definition.singular}…`}
+            placeholder={
+              priceBranch && !recipesOnly
+                ? "Buscar insumo…"
+                : `Buscar ${definition.singular}…`
+            }
             value={search}
             onBlur={flushSearch}
             onChange={(e) => {
@@ -1252,13 +1372,32 @@ export function CatalogManager({
             className="h-12 bg-white pl-11"
           />
         </div>
+        {priceBranch && (
+          <label className="w-full text-xs font-medium text-brand sm:w-56">
+            Mostrar insumos
+            <Select
+              className="form-control mt-1"
+              optionOrder="preserve"
+              value={recipesOnly ? "recipes" : "all"}
+              onChange={(e) => setRecipesOnly(e.target.value === "recipes")}
+            >
+              <option value="all">Todos los insumos</option>
+              <option value="recipes">Ingredientes de recetas</option>
+            </Select>
+          </label>
+        )}
         <SortControls
           sort={sort}
           direction={direction}
           onOrder={changeOrder}
           columns={catalogSortColumns[entity].map((key) => ({
             key,
-            label: key === "manual" ? "Orden manual" : columnNames[key],
+            label:
+              key === "manual"
+                ? "Orden manual"
+                : key === "unitCost"
+                  ? columnLabel(key)
+                  : columnNames[key],
           }))}
         />
         {entity === "items" && !ingredientsOnly && (
@@ -1349,7 +1488,10 @@ export function CatalogManager({
             />
           </Button>
         </div>
-        <p className="text-sm text-muted sm:ml-auto" aria-live="polite">
+        <p
+          className={`text-sm text-muted sm:ml-auto ${priceBranch ? "pb-3" : ""}`}
+          aria-live="polite"
+        >
           {loading
             ? "Cargando…"
             : `${total} ${total === 1 ? "registro" : "registros"}`}
@@ -1418,17 +1560,21 @@ export function CatalogManager({
           <>
             <div
               className={
-                ingredientsOnly ? "hidden md:block" : "hidden @[960px]:block"
+                priceBranch
+                  ? "hidden @[680px]:block"
+                  : ingredientsOnly
+                    ? "hidden md:block"
+                    : "hidden @[960px]:block"
               }
             >
               <Table data-density={ingredientsOnly ? "compact" : undefined}>
                 <thead>
                   <tr className="border-b border-line bg-slate-50/80">
-                    {definition.columns.map((column) => (
+                    {columns.map((column) => (
                       <TableHead
                         key={column}
                         aria-sort={ariaSort(column, { sort, direction })}
-                        className="h-14 font-medium normal-case"
+                        className={`h-14 font-medium normal-case ${columnVisibility(column)}`}
                       >
                         {catalogSortColumns[entity].includes(column) ? (
                           <SortHeader
@@ -1464,13 +1610,19 @@ export function CatalogManager({
                       style={dropStyle(row.id)}
                       className="border-b border-line transition-colors last:border-0 hover:bg-blue-50/40"
                     >
-                      {definition.columns.map((column) => (
+                      {columns.map((column) => (
                         <TableCell
                           key={column}
                           className={
-                            column === "name"
-                              ? "font-semibold text-brand"
-                              : "text-muted tabular-nums"
+                            columnVisibility(column) +
+                            " " +
+                            (column === "name"
+                              ? priceBranch
+                                ? "font-semibold text-brand whitespace-normal"
+                                : "font-semibold text-brand"
+                              : priceBranch && column === "code"
+                                ? "max-w-48 whitespace-normal break-words text-xs text-muted"
+                                : "text-muted tabular-nums")
                           }
                         >
                           {column === "name" ? (
@@ -1513,9 +1665,11 @@ export function CatalogManager({
             </div>
             <div
               className={
-                ingredientsOnly
-                  ? "divide-y divide-line md:hidden"
-                  : "divide-y divide-line @[960px]:hidden"
+                priceBranch
+                  ? "divide-y divide-line @[680px]:hidden"
+                  : ingredientsOnly
+                    ? "divide-y divide-line md:hidden"
+                    : "divide-y divide-line @[960px]:hidden"
               }
             >
               {rows.map((row) =>
@@ -1555,7 +1709,7 @@ export function CatalogManager({
                       </div>
                     </div>
                     <dl className="mt-4 space-y-2.5">
-                      {definition.columns
+                      {columns
                         .filter((column) => column !== "name")
                         .map((column) => (
                           <div
@@ -1567,7 +1721,7 @@ export function CatalogManager({
                             }
                           >
                             <dt className="shrink-0 text-muted">
-                              {columnNames[column] ?? column}
+                              {columnLabel(column)}
                             </dt>
                             <dd
                               className={`min-w-0 break-words text-brand tabular-nums ${column === "prices" ? "text-left" : "text-right"}`}
@@ -2038,12 +2192,30 @@ export function CatalogManager({
                       >
                         Unidad y costo
                       </h3>
-                      <p className="mb-5 text-xs leading-relaxed text-muted">
-                        Cargá el costo en la unidad que te resulte cómoda: leche
-                        por litro o harina por kilo. Kybo convierte
-                        automáticamente a ml o g para el inventario y las
-                        recetas.
-                      </p>
+                      {priceBranch ? (
+                        <div className="mb-5 space-y-2">
+                          {editedPrice && "replacementCost" in editedPrice && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm">
+                              <span className="font-medium">
+                                Reposición vigente
+                              </span>
+                              <ReplacementValue row={editedPrice} />
+                            </div>
+                          )}
+                          <p className="text-sm text-muted">
+                            La referencia manual sirve como respaldo. Para
+                            cambiar una cotización vigente, revisá el impacto y
+                            confirmala en Costeo.
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="mb-5 text-xs leading-relaxed text-muted">
+                          Cargá el costo en la unidad que te resulte cómoda:
+                          leche por litro o harina por kilo. Kybo convierte
+                          automáticamente a ml o g para el inventario y las
+                          recetas.
+                        </p>
+                      )}
                       <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
                         {basicFields
                           .filter((field) =>
@@ -2059,7 +2231,7 @@ export function CatalogManager({
                                   }
                                 : {
                                     ...field,
-                                    label: `Costo por ${costUnitLabels[draft.baseUnit] ?? "unidad de medida"}`,
+                                    label: `${priceBranch ? "Referencia manual" : "Costo"} por ${costUnitLabels[draft.baseUnit] ?? "unidad de medida"}`,
                                     hint: "En pesos. Usá coma para decimales; dejalo vacío si todavía no lo sabés.",
                                   },
                             ),

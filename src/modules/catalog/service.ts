@@ -1,5 +1,14 @@
 import { catalogOrderBy } from "./list-order-sql";
-import { catalogPageSize, type CatalogListOptions } from "./list-order";
+import {
+  catalogListOrder,
+  catalogPageSize,
+  type CatalogListOptions,
+} from "./list-order";
+import {
+  ingredientReplacements,
+  requireCostingAdmin,
+} from "../pricing/costing-service";
+import { integer } from "../inventory/decimal";
 import { randomUUID } from "node:crypto";
 import { automaticCategoryAppearance } from "./category-appearance";
 import { bindCatalogImage } from "./image-binding";
@@ -227,13 +236,25 @@ export function createCatalogService(db: AppDb) {
       itemClass = "",
       options: CatalogListOptions = {},
     ): Promise<ListResult> {
-      await requireCatalogRead(db, actor);
+      const priced =
+        entity === "items" &&
+        !archived &&
+        (itemScope === "replacements" ||
+          (itemScope === "ingredients" &&
+            actor.role === "admin" &&
+            !!actor.branchId));
+      const ctx = priced ? await requireCostingAdmin(db, actor) : null;
+      if (!ctx) await requireCatalogRead(db, actor);
       const table = tables[entity];
       const query = search
         .trim()
         .slice(0, 160)
         .replace(/[\\%_]/g, "\\$&");
-      const offset = options.offset ?? 0;
+      const start = options.offset ?? 0;
+      const offset =
+        Number.isSafeInteger(start) && start >= 0 && start <= 1000000
+          ? start
+          : 0;
       const condition = and(
         entity === "items" &&
           (itemScope === "stock" || itemScope === "purchase")
@@ -284,17 +305,65 @@ export function createCatalogService(db: AppDb) {
         archived ? isNotNull(table.archivedAt) : isNull(table.archivedAt),
         query ? ilike(table.name, `%${query}%`) : undefined,
       );
+      if (ctx) {
+        return db.transaction(
+          async (tx) => {
+            const { sort, direction } = catalogListOrder(
+              entity,
+              options.sort,
+              options.direction,
+            );
+            const byCost = sort === "unitCost";
+            const matching = tx
+              .select()
+              .from(items)
+              .where(condition)
+              .orderBy(...catalogOrderBy(entity, items, byCost ? {} : options));
+            const rows = await (byCost
+              ? matching
+              : matching.limit(catalogPageSize).offset(offset));
+            const total = byCost
+              ? rows.length
+              : (
+                  await tx
+                    .select({ value: count() })
+                    .from(items)
+                    .where(condition)
+                )[0].value;
+            if (!rows.length) return { rows: [], total };
+            const prices = await ingredientReplacements(tx, ctx.branchId);
+            if (byCost) {
+              // Sort the displayed amounts, not the fallback stored per gram or ml.
+              rows.sort((a, b) => {
+                const x = prices.get(a.id)?.replacementCost,
+                  y = prices.get(b.id)?.replacementCost;
+                if (x == null || y == null)
+                  return Number(x == null) - Number(y == null);
+                const delta = integer(x) - integer(y);
+                return Number(direction === "asc" ? delta : -delta);
+              });
+            }
+            const page = byCost
+              ? rows.slice(offset, offset + catalogPageSize)
+              : rows;
+            return {
+              rows: page.map((row) => ({
+                ...serialize(row),
+                ...prices.get(row.id),
+              })),
+              total,
+            };
+          },
+          { isolationLevel: "repeatable read", accessMode: "read only" },
+        );
+      }
       const rows = await db
         .select()
         .from(table)
         .where(condition)
         .orderBy(...catalogOrderBy(entity, table, options))
         .limit(catalogPageSize)
-        .offset(
-          Number.isSafeInteger(offset) && offset >= 0 && offset <= 1000000
-            ? offset
-            : 0,
-        );
+        .offset(offset);
       const [total] = await db
         .select({ value: count() })
         .from(table)

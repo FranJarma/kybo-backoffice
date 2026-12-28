@@ -1,4 +1,5 @@
 import { ingredientHistory } from "@/modules/pricing/price-history";
+import { createCatalogService } from "@/modules/catalog/service";
 import { eq } from "drizzle-orm";
 import {
   readCosting,
@@ -22,6 +23,23 @@ import {
 } from "../src/modules/pricing/invoice-service";
 const actor: Actor = { id: randomUUID(), role: "admin" };
 let fx: Awaited<ReturnType<typeof createDataModelTestContext>>;
+function ingredients(
+  search: string,
+  who = actor,
+  options: { sort?: string; direction?: string; offset?: number } = {},
+  scope = "ingredients",
+) {
+  return createCatalogService(fx.db).listRecords(
+    who,
+    "items",
+    search,
+    false,
+    false,
+    scope,
+    "",
+    options,
+  );
+}
 beforeAll(async () => {
   fx = await createDataModelTestContext();
   const { db } = fx;
@@ -169,6 +187,10 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
     },
   };
   const preview = await previewCosting(db, actor, proposal);
+  expect((await ingredients("Leche")).rows[0]).toMatchObject({
+    unitCost: "1.350000",
+    replacementCost: "1350.000000",
+  });
   expect(preview.changes).toMatchObject([
     { name: "Leche", before: "1350.000000", after: "1700.000000" },
   ]);
@@ -219,6 +241,21 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
     { revision: 1, price: "1700.000000" },
   ]);
   expect(fresh.average).toBe("1728.571429");
+  expect((await ingredients("Leche")).rows[0]).toMatchObject({
+    unitCost: "1.350000",
+    replacementCost: "1700.000000",
+    replacementSource: "Costo local",
+  });
+  expect(
+    (await createCatalogService(db).listRecords(actor, "items", "Leche"))
+      .rows[0],
+  ).not.toHaveProperty("replacementCost");
+  expect(
+    (await ingredients("Leche", { ...actor, role: "manager" })).rows[0],
+  ).not.toHaveProperty("replacementCost");
+  await expect(
+    ingredients("Leche", { ...actor, branchId: randomUUID() }),
+  ).rejects.toMatchObject({ status: 409 });
   expect(
     (await readCosting(db, actor)).items.find((i) => i.id === item.id)?.cost,
   ).toEqual("1.350000");
@@ -237,6 +274,10 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
   );
   expect(other.purchases).toEqual([]);
   expect(other.revisions).toEqual([]);
+  expect(
+    (await ingredients("Leche", { ...actor, branchId: second.id })).rows[0]
+      .replacementCost,
+  ).toBe("1350.000000");
 }, 30000);
 
 it("recuerda sólo lo confirmado en la sucursal, corrige sin reescribir compras y protege las vinculaciones", async () => {
@@ -657,6 +698,11 @@ it("cotiza una importación, exige revisión y conserva historial y compras al a
     confirmation: boxReview.confirmation,
   });
   expect((await readCosting(db, actor)).settings).toEqual(byBox.settings);
+  expect((await ingredients("Perlas de prueba")).rows[0]).toMatchObject({
+    unitCost: "12.000000",
+    replacementCost: "20110.000000",
+    replacementSource: "Flete por caja",
+  });
   const history = await ingredientHistory(db, actor, item.id);
   expect(history.revisions).toMatchObject([
     { price: "20110.000000", source: "box" },
@@ -665,4 +711,193 @@ it("cotiza una importación, exige revisión y conserva historial y compras al a
   ]);
   expect(history.purchases).toEqual([]);
   expect(history.stock).toBeNull();
+});
+
+it("ordena la reposición por kg, litro o unidad antes de paginar y deja pendientes al final", async () => {
+  const { db } = fx;
+  const [branch] = await db
+    .insert(s.branches)
+    .values({
+      code: "LOCAL-TEST",
+      name: "Local de prueba",
+      timeZone: "America/Argentina/Buenos_Aires",
+    })
+    .returning();
+  const localActor = { ...actor, branchId: branch.id };
+  await db.insert(s.costingProfiles).values({
+    branchId: branch.id,
+    revision: 1,
+    updatedBy: actor.id,
+    settings: {
+      rate: "168",
+      pearlsBobPerKg: "82,50",
+      boxPrice: "150000",
+      shipments: [],
+      target: "",
+      pedidosya: "",
+      ubereats: "",
+      importCosts: [
+        { itemId: "all-pearls", mode: "box", kgPerBox: "24", freightArs: "" },
+      ],
+    },
+  });
+  const seed = {
+    class: "food",
+    baseUnit: "unit",
+    purchasable: true,
+    recipeUsable: true,
+  };
+  await db.insert(s.items).values([
+    ...Array.from({ length: 100 }, (_, i) => ({
+      ...seed,
+      name: "Orden costo " + i,
+      code: "ORD-COST-" + i,
+      unitCost: String(i + 10),
+    })),
+    {
+      ...seed,
+      name: "Orden costo sin dato",
+      code: "ORD-PEND",
+      unitCost: null,
+    },
+    {
+      ...seed,
+      name: "Orden costo importado",
+      code: "PERLAS-EXPLOSIVAS-ORD",
+      baseUnit: "g",
+      unitCost: "0.01",
+    },
+  ]);
+  const desc = await ingredients("Orden costo", localActor, {
+    sort: "unitCost",
+    direction: "desc",
+  });
+  expect(desc.total).toBe(102);
+  expect(desc.rows).toHaveLength(100);
+  expect(desc.rows[0]).toMatchObject({
+    code: "PERLAS-EXPLOSIVAS-ORD",
+    replacementCost: "20110.000000",
+  });
+  const last = await ingredients("Orden costo", localActor, {
+    sort: "unitCost",
+    direction: "asc",
+    offset: 100,
+  });
+  expect(last.rows.map((r) => r.replacementCost)).toEqual([
+    "20110.000000",
+    null,
+  ]);
+});
+
+it("incluye venta directa, descartables y preparaciones con merma sin cambiar su uso", async () => {
+  const { db } = fx;
+  const [soda, cup, lid, raw, output] = await db
+    .insert(s.items)
+    .values([
+      {
+        name: "Prueba lata",
+        code: "SODA-LATA",
+        class: "beverage",
+        baseUnit: "unit",
+        recipeUsable: false,
+        purchasable: true,
+        unitCost: "1200",
+      },
+      {
+        name: "Prueba vaso",
+        code: "VASO-DESCARTABLE-DE-500ML-CON-TAPA",
+        class: "packaging",
+        baseUnit: "unit",
+        recipeUsable: true,
+        purchasable: true,
+        unitCost: "390",
+      },
+      {
+        name: "Prueba tapa",
+        code: "TAPA-VASO-500ML",
+        class: "packaging",
+        baseUnit: "unit",
+        recipeUsable: true,
+        purchasable: true,
+      },
+      {
+        name: "Prueba polvo",
+        code: "TEST-POLVO",
+        class: "food",
+        baseUnit: "g",
+        recipeUsable: true,
+        purchasable: true,
+        unitCost: "4",
+      },
+      {
+        name: "Prueba base",
+        code: "TEST-BASE",
+        class: "food",
+        baseUnit: "g",
+        recipeUsable: true,
+        purchasable: false,
+      },
+    ])
+    .returning();
+  const [recipe] = await db
+    .insert(s.recipes)
+    .values({ kind: "preparation", outputItemId: output.id })
+    .returning();
+  const [version] = await db
+    .insert(s.recipeVersions)
+    .values({
+      recipeId: recipe.id,
+      version: 1,
+      outputName: output.name,
+      outputUnit: "g",
+      yieldQuantity: "1000",
+      actorId: actor.id,
+    })
+    .returning();
+  const [line] = await db
+    .insert(s.recipeLines)
+    .values({ versionId: version.id, position: 0 })
+    .returning();
+  await db.insert(s.recipeOptions).values({
+    lineId: line.id,
+    position: 0,
+    itemId: raw.id,
+    itemName: raw.name,
+    baseUnit: "g",
+    quantity: "400",
+    wastePercent: "20",
+  });
+  const original = await readCosting(db, actor);
+  const draft = {
+    revision: original.revision,
+    settings: {
+      ...original.settings,
+      local: [
+        { itemId: soda.id, currency: "ARS", quantity: "1", amount: "800" },
+        { itemId: raw.id, currency: "ARS", quantity: "1", amount: "9000" },
+      ],
+      importCosts: [{ itemId: cup.id, mode: "final", arsPerUnit: "600" }],
+    },
+  };
+  const review = await previewCosting(db, actor, draft);
+  await saveCosting(db, actor, { ...draft, confirmation: review.confirmation });
+  const full = await ingredients("Prueba", actor, {}, "replacements");
+  const lookup = (id: string) => full.rows.find((row) => row.id === id);
+  expect(lookup(soda.id)).toMatchObject({
+    recipeUsable: false,
+    replacementCost: "800.000000",
+  });
+  expect(lookup(cup.id)).toMatchObject({ replacementCost: "600.000000" });
+  expect(lookup(lid.id)).toMatchObject({
+    replacementCost: null,
+    includedIn: cup.id,
+  });
+  expect(lookup(output.id)).toMatchObject({
+    replacementCost: "4500.000000",
+    replacementSource: "Preparación",
+  });
+  expect((await ingredients("Prueba lata")).rows).toHaveLength(0);
+  await expect(
+    ingredients("Prueba", { ...actor, role: "manager" }, {}, "replacements"),
+  ).rejects.toMatchObject({ status: 403 });
 });
