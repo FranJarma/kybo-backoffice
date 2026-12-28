@@ -13,7 +13,7 @@ import {
   summarizeStockByItem,
   stockNeedsReplenishment,
 } from "@/modules/daily-operations/stock-summary";
-import { formatTransferQuantity as amount } from "@/modules/transfers/quantities";
+import { stockQuantity as amount } from "@/components/inventory/stock-format";
 const normalize = (value: string) =>
   value
     .normalize("NFD")
