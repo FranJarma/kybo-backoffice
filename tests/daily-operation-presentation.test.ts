@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   taskNextStep,
   taskIsClosed,
+  taskAction,
 } from "@/modules/daily-operations/presentation";
 import type { TaskRow } from "@/modules/daily-operations/types";
 const base = {
@@ -13,12 +14,18 @@ const base = {
 } as TaskRow;
 it("distingue asignación, sugerencia y preparación en curso sin inventar una ejecución", () => {
   expect(taskNextStep({ ...base, assignedTo: null }, true)).toBe(
-    "Asignar responsable",
+    "Registrar producción",
   );
   expect(taskNextStep({ ...base, assignedTo: null }, false)).toBe(
-    "Esperar asignación",
+    "Registrar producción",
   );
-  expect(taskNextStep(base, true)).toBe("Confirmar preparación en Depósito");
+  expect(taskNextStep(base, true)).toBe("Registrar producción");
+  expect(taskAction({ ...base, itemId: "chai" })).toMatchObject({
+    href: "/kitchen/production?item=chai",
+  });
+  expect(
+    taskNextStep({ ...base, kind: "transfer", assignedTo: null }, true),
+  ).toBe("Asignar responsable");
   expect(
     taskNextStep({ ...base, documentId: "order", state: "in_progress" }, true),
   ).toBe("Registrar resultado de producción");

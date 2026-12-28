@@ -324,61 +324,68 @@ for (const fixture of [
 }
 
 const other = "22222222-2222-4222-8222-222222222222";
-test("production history selects the requested recipe and restores its quantity", async ({
+const productionCatalog = {
+  locations: [
+    { id: other, name: "Depósito" },
+    { id, name: "Estación de Trabajo" },
+  ],
+  people: null,
+  recipes: [id, other].map((key, i) => ({
+    id: key,
+    targetId: key,
+    revision: 1,
+    name: i ? "Waffle de chipá" : "Waffle común",
+    baseUnit: "unit",
+    yieldQuantity: "4.000000",
+    lines: [
+      {
+        id: key,
+        optional: false,
+        options: [
+          {
+            id: key,
+            itemId: id,
+            name: "Leche",
+            quantity: "80.000000",
+            baseUnit: "ml",
+            wastePercent: "0.00",
+          },
+        ],
+      },
+    ],
+  })),
+};
+test("production keeps actual quantities when reviewing history, loads once and switches recipes without orders", async ({
   page,
 }) => {
-  await page.route("**/api/recipes/*", (route) => {
-    const recipeId = new URL(route.request().url()).pathname.split("/").at(-1);
-    return route.fulfill({
-      json: {
-        id: recipeId,
-        versionId: recipeId,
-        name: recipeId === id ? "Plan A" : "Plan B",
-        kind: "preparation",
-        revision: 1,
-        baseUnit: "unit",
-        yieldQuantity: "3",
-        lines: [],
-      },
-    });
+  let reads = 0;
+  await page.route("**/api/production/preparations", (route) => {
+    reads++;
+    return route.fulfill({ json: productionCatalog });
   });
-  await page.route("**/api/production/assignees", (r) =>
-    r.fulfill({ json: [{ id: "user", name: "Ana" }] }),
-  );
-  await page.goto("/production");
-  await page.evaluate(
-    (url) => history.pushState(null, "", url),
-    "?recipe=" + id,
-  );
-  const amount = page.getByRole("textbox", { name: /Cantidad prevista/ });
-  await amount.fill("17");
-  const notes = page.getByRole("textbox", {
-    name: /Indicaciones para el responsable/,
+  await page.route("**/api/production/orders**", () => {
+    throw Error("El registro no consulta órdenes");
   });
-  await notes.fill("Planificar A");
-  const assignee = page.getByRole("combobox", {
-    name: "Responsable",
-    exact: true,
-  });
-  await assignee.fill("Ana");
-  await page.getByRole("option", { name: "Ana" }).click();
-  await page.evaluate(
-    (url) => history.pushState(null, "", url),
-    "?recipe=" + other,
-  );
-  await expect(
-    page.getByRole("combobox", { name: "Preparación", exact: true }).first(),
-  ).toHaveValue("Plan B");
-  await expect(amount).not.toHaveValue("17");
-  await amount.fill("22");
-  await page.goBack();
-  await expect(amount).toHaveValue("17");
-  await page.goBack();
-  await expect(amount).toHaveCount(0);
-  await page.goForward();
-  await expect(amount).toHaveValue("17");
-  await expect(notes).toHaveValue("Planificar A");
-  await expect(assignee).toHaveValue("Ana");
+  await page.goto("/production?recipe=" + id);
+  await expect(page.getByText("Waffle común", { exact: true })).toBeVisible();
+  const amount = page.getByLabel("Cantidad obtenida"),
+    used = page.getByLabel("Consumo de Leche");
+  await amount.fill("12");
+  await expect(used).toHaveValue("240");
+  await used.fill("251,5");
+  await amount.fill("16");
+  await expect(used).toHaveValue("251,5");
+  await page.getByRole("tab", { name: "Historial" }).click();
+  await expect(page.getByText(/Todavía no hay lotes/)).toBeVisible();
+  await page.getByRole("tab", { name: "Registrar", exact: true }).click();
+  await expect(amount).toHaveValue("16");
+  await expect(used).toHaveValue("251,5");
+  await page.getByRole("button", { name: "Cambiar" }).click();
+  await page.getByRole("button", { name: /Waffle de chipá/ }).click();
+  await expect(amount).toHaveValue("");
+  await expect(used).toHaveValue("");
+  await expect(page).toHaveURL(new RegExp("recipe=" + other));
+  expect(reads).toBe(1);
 });
 test("branch history isolates member roles", async ({ page }) => {
   await page.route("**/api/branches", (r) =>
@@ -737,90 +744,91 @@ async function catalogOptions(page: Page) {
     );
   }
 }
-test("rejected assignment keeps a different recipe plan after starting an existing order", async ({
+test("production refuses a missing person, invalidates review on edits and retries the original operation exactly once", async ({
   page,
 }) => {
-  const endpoint = "/api/production/orders";
-  const order = {
-    id: third,
-    name: "Preparación pendiente",
-    revision: 4,
-    state: "planned",
-    plannedQuantity: "2",
-    baseUnit: "unit",
-    components: [],
-    events: [],
-    lots: [],
-    location: "Cocina",
-    assignedTo: "user",
-    assignee: "Ana",
-    scheduledFor: null,
-  };
-  const posted: { url: string; body: Record<string, unknown> }[] = [];
-  allowedCommands.set(page, [endpoint, endpoint + "/" + third]);
-  await page.route("**/api/production/orders**", async (r) => {
-    if (r.request().method() === "GET")
-      return r.fulfill({ json: { rows: [order], hasMore: false } });
-    const url = new URL(r.request().url()).pathname;
-    posted.push({ url, body: r.request().postDataJSON() });
-    return url === endpoint
-      ? r.fulfill({ status: 422, json: { error: "Asignación rechazada" } })
-      : r.fulfill({ json: { ...order, state: "confirmed", revision: 5 } });
-  });
-  await page.route("**/api/identity/policy", (r) =>
-    r.fulfill({ json: { required: false } }),
+  const requests: Record<string, unknown>[] = [];
+  allowedCommands.set(page, ["/api/production", "/api/production/preview"]);
+  await page.route("**/api/production/preparations", (r) =>
+    r.fulfill({
+      json: {
+        ...productionCatalog,
+        people: [
+          { id: "ana", name: "Ana" },
+          { id: "vero", name: "Vero" },
+        ],
+      },
+    }),
   );
-  await page.route("**/api/branches/current", (r) =>
-    r.fulfill({ json: { locations: [{ id: third, name: "Cocina" }] } }),
+  await page.route("**/api/production/preview", (r) =>
+    r.fulfill({
+      json: {
+        token: "a".repeat(64),
+        canConfirm: true,
+        actualOutput: "12.000000",
+        items: [
+          {
+            itemId: id,
+            name: "Leche",
+            needed: "240.000000",
+            baseUnit: "ml",
+            shortfall: "0.000000",
+          },
+        ],
+        totalCost: null,
+        missingCosts: [],
+      },
+    }),
   );
-  await page.route("**/api/production/assignees", (r) =>
-    r.fulfill({ json: [{ id: "user", name: "Ana" }] }),
-  );
-  await page.route("**/api/recipes/*", (r) => {
-    const key = new URL(r.request().url()).pathname.split("/").at(-1)!;
+  await page.route("**/api/production", (r) => {
+    requests.push(r.request().postDataJSON());
+    if (requests.length === 1) return r.abort("failed");
     return r.fulfill({
       json: {
-        ...recipeDetail(key, key === id ? "Plan A" : "Plan B", "preparation"),
-        lines: [],
+        id,
+        actualOutput: "12.000000",
+        baseUnit: "unit",
+        outputName: "Waffle común",
+        preparedByName: "Vero",
       },
     });
   });
-  await page.goto("/production?recipe=" + id);
-  const panel = page.getByRole("region", { name: "Planificar producción" });
-  await selectOption(page, /^Responsable$/, "Ana");
-  await panel.getByLabel(/Debe estar listo para/).fill("2026-12-10T12:00");
-  await panel.getByLabel(/Lugar de preparación/).selectOption(third);
-  await panel.getByRole("button", { name: "Asignar producción" }).click();
-  await expect(page.getByText("Asignación rechazada").first()).toBeVisible();
-  await page.evaluate(
-    (url) => history.pushState(null, "", url),
-    "?recipe=" + other,
-  );
+  await page.goto("/production?item=" + id);
+  await page.getByLabel("Cantidad obtenida").fill("12");
+  const review = page.getByRole("button", { name: "Revisar producción" });
+  const save = page.getByRole("button", { name: "Confirmar producción" });
+  const person = page.getByRole("combobox", { name: /Quién preparó/ });
+  await review.click();
+  await expect(page.getByText(/Elegí quién preparó antes/)).toBeVisible();
+  await expect(page.getByLabel("Ubicación del stock")).toHaveValue(id);
+  await person.selectOption("ana");
+  await review.click();
+  await expect(save).toBeVisible();
+  await person.selectOption("vero");
+  await expect(save).toHaveCount(0);
+  await review.click();
+  await save.click();
   await expect(
-    panel.getByRole("combobox", { name: "Preparación", exact: true }),
-  ).toHaveValue("Plan B");
-  const qty = panel.getByRole("textbox", {
-    name: "Cantidad prevista",
-    exact: true,
-  });
-  await qty.fill("19");
-  await page
-    .getByRole("button", { name: "Iniciar preparación", exact: true })
-    .click();
-  await expect.poll(() => posted.length).toBe(2);
-  await expect(
-    page.getByText(/Orden actualizada correctamente/).first(),
+    page.getByRole("button", { name: "Reintentar mismo envío" }),
   ).toBeVisible();
-  await expect(page).toHaveURL(new RegExp("recipe=" + other));
-  await expect(qty).toHaveValue("19");
-  expect(posted[0]).toMatchObject({
-    url: endpoint,
-    body: { order: { recipeVersionId: id } },
+  await page.reload();
+  await page.getByRole("button", { name: "Reintentar mismo envío" }).click();
+  await expect(
+    page.getByText("Producción registrada", { exact: true }),
+  ).toBeVisible();
+  expect(requests[0]).toMatchObject({
+    recipeId: id,
+    locationId: id,
+    preparedById: "vero",
+    actualOutput: "12",
+    selections: [{ quantity: "240" }],
   });
-  expect(posted[1]).toMatchObject({
-    url: endpoint + "/" + third,
-    body: { start: { expectedRevision: 4 } },
-  });
+  expect(requests[1]).toEqual(requests[0]);
+  await page
+    .getByRole("button", { name: "Registrar otra preparación" })
+    .click();
+  await page.getByRole("button", { name: /Waffle común/ }).click();
+  await expect(person).toHaveValue("");
 });
 
 for (const flow of ["needs", "receipts", "seed"] as const) {

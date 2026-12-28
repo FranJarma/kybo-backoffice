@@ -360,7 +360,7 @@ export function TaskDetail({
       )}
       {!closed && (
         <div className="space-y-5">
-          {canManage && (
+          {canManage && current.kind !== "production" && (
             <div className="space-y-2">
               <label htmlFor="daily-assignee" className="text-sm font-medium">
                 <FieldCaption required>Responsable</FieldCaption>
@@ -398,26 +398,12 @@ export function TaskDetail({
               </div>
             </div>
           )}
-          {canManage &&
-            !current.documentId &&
-            current.kind === "production" && (
-              <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">
-                  Asigná un responsable y confirmá la preparación en Depósito.
-                  Cuando se registre como terminada, aparecerá la reposición a
-                  Barra o Cocina.
-                </p>
-                <Button
-                  className="min-h-14 w-full"
-                  disabled={
-                    locked || !current.assignedTo || !current.locationId
-                  }
-                  onClick={() => send("confirm_production")}
-                >
-                  Confirmar preparación en Depósito
-                </Button>
-              </div>
-            )}
+          {!current.documentId && current.kind === "production" && (
+            <p className="text-sm text-muted-foreground">
+              Es una sugerencia. Cuando termines, registrá cuánto preparaste y
+              los insumos que usaste.
+            </p>
+          )}
           {current.documentId &&
             current.kind === "production" &&
             current.state !== "in_progress" && (
@@ -453,7 +439,7 @@ export function TaskDetail({
               Confirmar reposición sugerida
             </Button>
           )}
-          {!current.documentId && current.kind !== "purchase" && (
+          {!current.documentId && current.kind === "transfer" && (
             <p className="text-sm text-muted-foreground">
               Es una sugerencia. El encargado debe confirmar la orden
               correspondiente antes de ejecutarla.

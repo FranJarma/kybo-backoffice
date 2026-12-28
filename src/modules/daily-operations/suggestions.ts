@@ -165,8 +165,8 @@ export function buildDailySuggestions(
       quantity: safeQuantity(((quantity + batch - 1n) / batch) * batch),
       needKey: `preparation:${itemId}:${depot?.id ?? "unconfigured"}`,
       reason: depot
-        ? `Preparar en ${depot.name}${need.destinations.size ? ` para reponer ${[...need.destinations].join(" y ")}` : ""}. El traslado se sugerirá cuando se registre el preparado terminado.`
-        : "Configurá una ubicación activa con código DEPOSITO. Las preparaciones deben realizarse en Depósito antes de trasladarse.",
+        ? `Cantidad sugerida para reponer ${need.destinations.size ? [...need.destinations].join(" y ") : depot.name}. Registrá el resultado en la ubicación donde preparaste.`
+        : "Configurá el Depósito de la sucursal para calcular la reposición.",
     });
   }
   return result;

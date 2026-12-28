@@ -107,23 +107,14 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
     fullPage: true,
   });
   await page.goto("/kitchen/production");
-  await page
-    .getByRole("button", { name: "Seleccionar Tapioca cocida · prueba" })
-    .click();
-  await page.getByRole("textbox", { name: "Producción real" }).fill("200");
-  await page
-    .getByRole("button", { name: "Seleccionar Tapioca cocida · prueba" })
-    .click();
+  await page.getByRole("button", { name: /Tapioca cocida · prueba/ }).click();
+  await page.getByLabel("Cantidad obtenida").fill("200");
+  await page.getByLabel("Consumo de Tapioca cruda · prueba").fill("100");
+  await page.getByRole("button", { name: "Revisar producción" }).click();
+  await expect(page.getByText(/Stock insuficiente en/)).toBeVisible();
   await expect(
-    page.getByRole("textbox", { name: "Producción real" }),
-  ).toHaveValue("200");
-  await page.getByRole("button", { name: "Revisar lote", exact: true }).click();
-  await expect(
-    page.getByText("Stock insuficiente", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Guardar lote", exact: true }),
-  ).toBeDisabled();
+    page.getByRole("button", { name: "Confirmar producción" }),
+  ).toHaveCount(0);
   const date = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Argentina/Salta",
     year: "numeric",
@@ -139,9 +130,11 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
     receivedOn: date,
     reason: "Prueba de producción",
   });
-  await page.getByRole("button", { name: "Revisar lote", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Volver a revisar", exact: true })
+    .click();
   await expect(
-    page.getByRole("button", { name: "Guardar lote", exact: true }),
+    page.getByRole("button", { name: "Confirmar producción", exact: true }),
   ).toBeEnabled();
   await expect(page.getByText(/Costo total/)).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -168,7 +161,9 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
       await route.abort("failed");
     } else await route.continue();
   });
-  await page.getByRole("button", { name: "Guardar lote", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Confirmar producción", exact: true })
+    .click();
   await expect(
     page.getByRole("button", { name: "Reintentar mismo envío" }),
   ).toBeVisible();
@@ -182,7 +177,7 @@ test("edits a recipe, reviews shortages, records real yield and safely retries a
   expect(list.rows[0]).toMatchObject({
     actualOutput: "200.000000",
     totalCost: "200.000000",
-    expectedOutput: "240.000000",
+    expectedOutput: "200.000000",
   });
   await page.goto("/inventory");
   await page

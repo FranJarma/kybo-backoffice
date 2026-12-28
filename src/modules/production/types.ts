@@ -1,8 +1,37 @@
+import type { RecipeDetail, RecipeOption } from "../recipes/types";
+
+export type Preparation = Pick<
+  RecipeDetail,
+  | "id"
+  | "targetId"
+  | "name"
+  | "baseUnit"
+  | "revision"
+  | "yieldQuantity"
+  | "preparation"
+> & {
+  lines: {
+    id: string;
+    optional: boolean;
+    options: Pick<
+      RecipeOption,
+      "id" | "itemId" | "name" | "baseUnit" | "quantity" | "wastePercent"
+    >[];
+  }[];
+};
+
+export type ProductionCatalog = {
+  locations: { id: string; name: string }[];
+  recipes: Preparation[];
+  people: { id: string; name: string }[] | null;
+};
+
 export type ProductionInput = {
+  preparedById?: string | null;
   locationId: string;
   recipeId: string;
   revision: number;
-  multiplier: string;
+  multiplier?: string;
   actualOutput: string;
   producedOn: string;
   expiresOn?: string | null;
@@ -53,12 +82,20 @@ export type BatchSummary = {
   notes: string | null;
   actorId: string;
   actorName: string;
+  preparedByName?: string | null;
+  locationName?: string | null;
   createdAt: string;
 };
 export type BatchDetail = BatchSummary & {
   recipeId: string;
   recipeRevision: number;
-  selections: { lineId: string; optionId: string | null; quantity: string }[];
+  selections: {
+    lineId: string;
+    optionId: string | null;
+    quantity: string;
+    itemName: string | null;
+    baseUnit: string | null;
+  }[];
   allocations: {
     itemId: string;
     lotId: string;

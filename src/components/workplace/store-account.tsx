@@ -73,13 +73,13 @@ export function StoreAccountForm({
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-muted">
           Creá el acceso compartido para la PC o tablet del mostrador. Permite
-          tomar pedidos, mostrar el QR y abrir la gestión con autorización
-          personal de la encargada.
+          tomar pedidos, registrar producción, mostrar el QR y abrir la gestión
+          con autorización personal de la encargada.
         </p>
       </div>
       <p className="rounded-xl border border-line bg-surface p-4 text-sm leading-relaxed text-muted">
         La cuenta pertenece a una sola sucursal. No ficha como una empleada ni
-        administra usuarios, producción o configuración.
+        administra usuarios, costos o configuración.
       </p>
       {error && (
         <p

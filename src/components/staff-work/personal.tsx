@@ -155,9 +155,7 @@ export function PersonalWork({
                 ? "Producción"
                 : "Mis tareas"}
           </h2>
-          <p className="mt-1 text-sm text-muted">
-            Tus pedidos por puesto y producción asignada.
-          </p>
+          <p className="mt-1 text-sm text-muted">Tus pedidos por puesto.</p>
         </div>
         <Button
           variant="outline"

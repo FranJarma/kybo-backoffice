@@ -1,4 +1,7 @@
 import { requireOperationalContext } from "../branches/context";
+import { locations } from "@/db/branch-schema";
+import { preparationPeople, readPreparations } from "./catalog";
+import { requireStoreAccount } from "@/modules/workplace/access";
 import type { OperationalContext } from "../operations/types";
 import { businessDate as branchBusinessDate } from "../operations/business-date";
 import { inventoryValuations, lotLocationBalances } from "@/db/stock-schema";
@@ -11,7 +14,12 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, lte, or, isNull, sql } from "drizzle-orm";
 import type { AppDb } from "@/db/client";
 import { items } from "@/db/business-schema";
-import { recipes, recipeVersions } from "@/db/recipe-schema";
+import {
+  recipeLines,
+  recipeOptions,
+  recipes,
+  recipeVersions,
+} from "@/db/recipe-schema";
 import { inventoryLots } from "@/db/inventory-schema";
 import {
   productionBatches,
@@ -64,6 +72,21 @@ type Allocation = {
   totalCost: string | null;
   unitCost: string | null;
 };
+
+async function registrationContext(db: AppDb | Tx, actor: Actor) {
+  const ctx = await requireOperationalContext(db, actor, actor.branchId ?? "");
+  if (ctx.accountKind === "store") await requireStoreAccount(db, actor);
+  return ctx;
+}
+
+function visibleBatch(
+  batch: BatchDetail,
+  ctx: OperationalContext,
+): BatchDetail {
+  if (ctx.role !== "staff") return batch;
+  return { ...batch, totalCost: null, unitCost: null, allocations: [] };
+}
+
 async function prepare(
   tx: Tx,
   input: ParsedProduction,
@@ -72,12 +95,55 @@ async function prepare(
   ctx: OperationalContext,
 ) {
   const date = branchBusinessDate(now, ctx.timeZone);
+  let preparedBy: { id: string; name: string } | null = null;
+  if (ctx.accountKind === "store") {
+    if (!input.preparedById)
+      return invalid("Elegí quién preparó antes de guardar.");
+    const [person] = await preparationPeople(
+      tx,
+      ctx.branchId,
+      input.preparedById,
+      locking,
+    );
+    if (!person)
+      return invalid(
+        "Elegí una persona habilitada en esta sucursal.",
+        "PRODUCTION_PERSON",
+        400,
+      );
+    preparedBy = person;
+  } else if (input.preparedById) {
+    invalid(
+      "La cuenta personal registra su propia producción.",
+      "FORBIDDEN",
+      403,
+    );
+  }
   if (input.producedOn !== date)
     invalid(
       "Registrá la producción del día de hoy. La carga retroactiva todavía no está habilitada.",
     );
   if (input.expiresOn && input.expiresOn <= date)
     invalid("El vencimiento del preparado debe ser posterior a hoy.");
+  // Confirmations validate and lock the location in lockStock as well.
+  if (!locking) {
+    const [place] = await tx
+      .select({ id: locations.id })
+      .from(locations)
+      .where(
+        and(
+          eq(locations.id, input.locationId),
+          eq(locations.branchId, ctx.branchId),
+          isNull(locations.archivedAt),
+        ),
+      );
+    if (!place)
+      invalid(
+        "Elegí una ubicación activa de esta sucursal.",
+        "LOCATION_UNAVAILABLE",
+        409,
+      );
+  }
   if (locking)
     await tx
       .select()
@@ -90,12 +156,25 @@ async function prepare(
   if (recipe.revision !== input.revision)
     conflict("La receta cambió. Volvé a seleccionarla antes de producir.");
   if (recipe.archived) conflict("El preparado está archivado.");
-  const expectedOutput = safeQuantity(
-    exactDivision(
-      integer(recipe.yieldQuantity) * integer(input.multiplier),
-      SCALE,
-    ),
-  );
+  // A direct entry has no planned yield. Scale from the actual output once,
+  // without rounding the input quantities through an intermediate multiplier.
+  const multiplier =
+    input.multiplier ??
+    safeQuantity(
+      roundedDivision(
+        integer(input.actualOutput) * SCALE,
+        integer(recipe.yieldQuantity),
+      ) || 1n,
+    );
+  const expectedOutput =
+    input.multiplier === undefined
+      ? input.actualOutput
+      : safeQuantity(
+          exactDivision(
+            integer(recipe.yieldQuantity) * integer(multiplier),
+            SCALE,
+          ),
+        );
   if (integer(expectedOutput) === 0n)
     invalid("El rendimiento esperado debe ser positivo.");
   const needed = new Map<string, bigint>();
@@ -305,6 +384,7 @@ async function prepare(
   if (future.nextValue !== null) safeScaled(future.nextValue, 24);
   const token = fingerprint("production-preview", {
     input,
+    ...(preparedBy ? { preparedBy } : {}),
     date,
     versionId: recipe.versionId,
     balances: [...locked].map(([id, { row, balance }]) => ({
@@ -329,12 +409,29 @@ async function prepare(
     earliestExpiry,
     items: availability,
   };
-  return { recipe, locked, allocations, preview };
+  return { recipe, multiplier, allocations, preview, preparedBy };
 }
 
-const summary = (row: typeof productionBatches.$inferSelect): BatchSummary => ({
-  ...row,
-  createdAt: row.createdAt.toISOString(),
+const batchColumns = {
+  batch: productionBatches,
+  locationName: locations.name,
+  preparedByName: sql<
+    string | null
+  >`${productionOrders.composition}->>'preparedByName'`,
+};
+const registrationLink = and(
+  eq(productionOrders.id, productionBatches.id),
+  eq(productionOrders.branchId, productionBatches.branchId),
+);
+const summary = (row: {
+  batch: typeof productionBatches.$inferSelect;
+  locationName: string | null;
+  preparedByName: string | null;
+}): BatchSummary => ({
+  ...row.batch,
+  locationName: row.locationName,
+  preparedByName: row.preparedByName,
+  createdAt: row.batch.createdAt.toISOString(),
 });
 async function detail(
   db: AppDb | Tx,
@@ -342,8 +439,10 @@ async function detail(
   branchId: string,
 ): Promise<BatchDetail> {
   const [row] = await db
-    .select()
+    .select(batchColumns)
     .from(productionBatches)
+    .leftJoin(productionOrders, registrationLink)
+    .leftJoin(locations, eq(locations.id, productionOrders.locationId))
     .where(
       and(
         eq(productionBatches.id, id),
@@ -354,16 +453,28 @@ async function detail(
   const [version] = await db
     .select()
     .from(recipeVersions)
-    .where(eq(recipeVersions.id, row.recipeVersionId));
+    .where(eq(recipeVersions.id, row.batch.recipeVersionId));
   const allocations = await db
     .select()
     .from(productionAllocations)
     .where(eq(productionAllocations.batchId, id))
     .orderBy(asc(productionAllocations.position));
   const selections = await db
-    .select()
+    .select({
+      lineId: productionSelections.lineId,
+      optionId: productionSelections.optionId,
+      quantity: productionSelections.quantity,
+      itemName: recipeOptions.itemName,
+      baseUnit: recipeOptions.baseUnit,
+    })
     .from(productionSelections)
-    .where(eq(productionSelections.batchId, id));
+    .innerJoin(recipeLines, eq(recipeLines.id, productionSelections.lineId))
+    .leftJoin(
+      recipeOptions,
+      eq(recipeOptions.id, productionSelections.optionId),
+    )
+    .where(eq(productionSelections.batchId, id))
+    .orderBy(asc(recipeLines.position));
   return {
     ...summary(row),
     recipeId: version.recipeId,
@@ -378,33 +489,25 @@ export function createProductionService(
   now: () => Date = () => new Date(),
 ) {
   return {
+    async preparations(actor: Actor) {
+      const ctx = await registrationContext(db, actor);
+      return readPreparations(db, ctx.branchId, ctx.accountKind === "store");
+    },
     async preview(actor: Actor, raw: unknown) {
-      requireCatalogAccess(actor);
-      const ctx = await requireOperationalContext(
-        db,
-        actor,
-        actor.branchId ?? "",
-      );
-      if (ctx.role === "staff")
-        invalid("Se requiere permiso de encargado.", "FORBIDDEN", 403);
+      const ctx = await registrationContext(db, actor);
       const input = parseProduction(raw);
-      return db.transaction(
+      const preview = await db.transaction(
         async (tx) => (await prepare(tx, input, now(), false, ctx)).preview,
         { isolationLevel: "repeatable read", accessMode: "read only" },
       );
+      if (ctx.role !== "staff") return preview;
+      return { ...preview, totalCost: null, unitCost: null, missingCosts: [] };
     },
     async record(actor: Actor, raw: unknown): Promise<BatchDetail> {
-      requireCatalogAccess(actor);
-      const ctx = await requireOperationalContext(
-        db,
-        actor,
-        actor.branchId ?? "",
-      );
-      if (ctx.role === "staff")
-        invalid("Se requiere permiso de encargado.", "FORBIDDEN", 403);
       const parsed = parseProductionOperation(raw);
       const { requestId, previewToken, ...input } = parsed;
       return db.transaction(async (tx) => {
+        const ctx = await registrationContext(tx, actor);
         const id = randomUUID();
         const previous = await claim(
           tx,
@@ -413,15 +516,12 @@ export function createProductionService(
           requestId,
           fingerprint("production", parsed),
           id,
-        );
-        if (previous) return detail(tx, previous, ctx.branchId);
-        const { recipe, allocations, preview } = await prepare(
-          tx,
-          input,
-          now(),
-          true,
           ctx,
         );
+        if (previous)
+          return visibleBatch(await detail(tx, previous, ctx.branchId), ctx);
+        const { recipe, multiplier, allocations, preview, preparedBy } =
+          await prepare(tx, input, now(), true, ctx);
         if (!preview.canConfirm)
           invalid(
             "No hay stock utilizable suficiente. Revisá los faltantes.",
@@ -434,6 +534,8 @@ export function createProductionService(
             "STALE_PREVIEW",
             409,
           );
+        // Stock documents require this origin. Never create a pending task,
+        // assign a person or start a planning workflow for a direct entry.
         await tx.insert(productionOrders).values({
           id,
           branchId: ctx.branchId,
@@ -441,8 +543,16 @@ export function createProductionService(
           recipeVersionId: recipe.versionId,
           outputItemId: recipe.targetId,
           plannedQuantity: preview.expectedOutput,
-          composition: { selections: input.selections, allocations },
-          state: "confirmed",
+          composition: {
+            selections: input.selections,
+            allocations,
+            preparedByName: preparedBy?.name ?? null,
+          },
+          createdBy: actor.id,
+          completedBy: preparedBy?.id ?? actor.id,
+          completedAt: now(),
+          state: "completed",
+          actualQuantity: input.actualOutput,
         });
         const [document] = await tx
           .insert(stockDocuments)
@@ -498,7 +608,7 @@ export function createProductionService(
           outputName: recipe.name,
           baseUnit: recipe.baseUnit,
           outputLotId: lot.id,
-          multiplier: input.multiplier,
+          multiplier,
           expectedOutput: preview.expectedOutput,
           actualOutput: input.actualOutput,
           totalCost: preview.totalCost,
@@ -537,21 +647,14 @@ export function createProductionService(
             },
           ],
         });
-        await tx
-          .update(productionOrders)
-          .set({
-            state: "completed",
-            actualQuantity: input.actualOutput,
-            revision: 2,
-          })
-          .where(eq(productionOrders.id, id));
         await audit(tx, actor, "production", id, "produce", {
+          preparedBy,
           recipeVersionId: recipe.versionId,
           outputLotId: lot.id,
           actualOutput: input.actualOutput,
           totalCost: preview.totalCost,
         });
-        return detail(tx, id, ctx.branchId);
+        return visibleBatch(await detail(tx, id, ctx.branchId), ctx);
       });
     },
     async get(actor: Actor, id: string) {
@@ -583,8 +686,10 @@ export function createProductionService(
       return db.transaction(
         async (tx) => {
           const rows = await tx
-            .select()
+            .select(batchColumns)
             .from(productionBatches)
+            .leftJoin(productionOrders, registrationLink)
+            .leftJoin(locations, eq(locations.id, productionOrders.locationId))
             .where(eq(productionBatches.branchId, ctx.branchId))
             .orderBy(
               desc(productionBatches.createdAt),

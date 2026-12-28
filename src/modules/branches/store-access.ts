@@ -10,6 +10,9 @@ export function assertStoreHttpAccess(actor: Partial<Actor>, request: Request) {
     /^\/api\/sales(?:\/|$)/.test(path) || /^\/api\/pickup(?:\/|$)/.test(path);
   const permitted =
     (pos && ["GET", "POST"].includes(method)) ||
+    (path === "/api/production/preparations" && method === "GET") ||
+    (path === "/api/production/preview" && method === "POST") ||
+    (path === "/api/production" && method === "POST") ||
     (path === "/api/printing" && ["GET", "POST"].includes(method)) ||
     (path === "/api/fulfillment/state" && method === "GET") ||
     (path === "/api/fulfillment/deliver" && method === "POST") ||
@@ -19,7 +22,7 @@ export function assertStoreHttpAccess(actor: Partial<Actor>, request: Request) {
   if (!permitted)
     throw new AppError(
       "FORBIDDEN",
-      "La cuenta del local solo permite atender pedidos, mostrar el QR y autorizar la gestión del turno.",
+      "La cuenta del local permite atender pedidos, registrar producción, mostrar el QR y autorizar la gestión del turno.",
       403,
     );
 }

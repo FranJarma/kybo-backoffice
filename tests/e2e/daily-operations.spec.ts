@@ -28,7 +28,7 @@ test.beforeAll(async () => {
   ).css;
 });
 test.use({ hasTouch: true });
-test("central preparation requires assignment and confirms a real order from the task", async ({
+test("suggested production links to direct registration without assignment", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 768, height: 1024 });
@@ -68,17 +68,7 @@ test("central preparation requires assignment and confirms a real order from the
     if (route.request().url().includes("/reconcile"))
       return route.fulfill({ json: { result: { created: 0 } } });
     if (route.request().method() === "POST") {
-      const body = route.request().postDataJSON();
-      if (body.action === "assign") {
-        task.assignedTo = "staff";
-        task.assignedToName = "Ana";
-      }
-      if (body.action === "confirm_production") {
-        confirmed.push(body);
-        task.documentId = "order";
-        task.documentRevision = 1;
-      }
-      task.revision++;
+      confirmed.push(route.request().postDataJSON());
       return route.fulfill({ json: { result: { revision: task.revision } } });
     }
     return route.fulfill({
@@ -99,38 +89,15 @@ test("central preparation requires assignment and confirms a real order from the
   await page.goto("/__daily-central-fixture");
   await page.addScriptTag({ path: ".next-e2e/daily-ui.js" });
   await page.getByText(task.title, { exact: true }).click();
-  const confirm = page.getByRole("button", {
-    name: "Confirmar preparación en Depósito",
-    exact: true,
-  });
-  await expect(confirm).toBeDisabled();
-  await page
-    .getByRole("dialog")
-    .getByRole("combobox", { name: "Responsable", exact: true })
-    .fill("Ana");
-  await page.getByRole("option", { name: "Ana", exact: true }).click();
-  await page.getByRole("button", { name: "Asignar", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByText(task.title, { exact: true }).click();
-  await expect(confirm).toBeEnabled();
-  await expect(page.getByRole("dialog")).toContainText("140 unidades");
-  await page.screenshot({
-    path: ".next-e2e/central-preparation-tablet.png",
-    fullPage: true,
-  });
-  await confirm.click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  expect(confirmed).toEqual([
-    expect.objectContaining({
-      action: "confirm_production",
-      expectedRevision: 2,
-    }),
-  ]);
-  await page.getByText(task.title, { exact: true }).click();
+  const dialog = page.getByRole("dialog");
   await expect(
-    page.getByRole("button", { name: "Comenzar preparación", exact: true }),
-  ).toBeEnabled();
-  await expect(confirm).toHaveCount(0);
+    dialog.getByRole("combobox", { name: "Responsable" }),
+  ).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Asignar" })).toHaveCount(0);
+  await expect(
+    dialog.getByRole("link", { name: "Registrar producción" }),
+  ).toHaveAttribute("href", "/kitchen/production?item=caps");
+  expect(confirmed).toHaveLength(0);
 });
 for (const size of [
   { width: 600, height: 960 },

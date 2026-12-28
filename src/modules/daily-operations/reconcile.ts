@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "@/db/client";
 import type { Actor } from "@/lib/access";
@@ -8,6 +8,7 @@ import {
   dailyOperationSettings as settings,
 } from "@/db/daily-operation-schema";
 import { productionOrders } from "@/db/production-order-schema";
+import { productionBatches } from "@/db/production-schema";
 import { stockTransfers } from "@/db/transfer-schema";
 import { executeCommand } from "../operations/command";
 import { syncDocumentTask } from "./document-adapters";
@@ -38,10 +39,20 @@ export async function reconcileDailyOperations(
         .from(settings)
         .where(eq(settings.branchId, ctx.branchId))
         .for("update");
+      // A direct registration is already in stock. Its document is not a task.
       const orders = await tx
-        .select()
+        .select({ id: productionOrders.id })
         .from(productionOrders)
-        .where(eq(productionOrders.branchId, ctx.branchId));
+        .leftJoin(
+          productionBatches,
+          eq(productionOrders.id, productionBatches.id),
+        )
+        .where(
+          and(
+            eq(productionOrders.branchId, ctx.branchId),
+            isNull(productionBatches.id),
+          ),
+        );
       const transfers = await tx
         .select()
         .from(stockTransfers)

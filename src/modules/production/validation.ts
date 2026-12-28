@@ -10,10 +10,11 @@ const optionalText = (max: number) =>
     .transform((v) => v || null);
 const production = z
   .object({
+    preparedById: z.string().trim().min(1).max(256).nullish(),
     locationId: z.uuid(),
     recipeId: z.uuid(),
     revision: z.number().int().positive(),
-    multiplier: positiveQuantity,
+    multiplier: positiveQuantity.optional(),
     actualOutput: positiveQuantity,
     producedOn: z.iso.date(),
     expiresOn: z.iso
