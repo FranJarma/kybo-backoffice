@@ -3,10 +3,11 @@ import { visibleNavigation } from "@/lib/navigation";
 import { assertStoreHttpAccess } from "@/modules/branches/store-access";
 import type { Actor } from "@/lib/access";
 const store = { id: "counter", role: "staff", accountKind: "store" } as Actor;
-it("limits store navigation to sales, tables, attendance QR and protected shift management", () => {
+it("limits store navigation to sales, tables, production registration, attendance QR and protected shift management", () => {
   expect(visibleNavigation(store).map((n) => n.href)).toEqual([
     "/sales",
     "/sales/tables",
+    "/kitchen/production",
     "/staff/attendance/qr",
     "/workplace",
   ]);
@@ -32,6 +33,9 @@ it("permits only concrete POS HTTP operations and never broadens privileges for 
     ["/api/cash/status", "GET"],
     ["/api/attendance/qr", "GET"],
     ["/api/workplace", "POST"],
+    ["/api/production/preparations", "GET"],
+    ["/api/production/preview", "POST"],
+    ["/api/production", "POST"],
   ])
     expect(() =>
       assertStoreHttpAccess(store, request(path, method)),
@@ -43,6 +47,12 @@ it("permits only concrete POS HTTP operations and never broadens privileges for 
     ["/api/cash", "POST"],
     ["/api/settings/users", "POST"],
     ["/api/production", "GET"],
+    ["/api/production/123", "GET"],
+    ["/api/production/orders", "POST"],
+    ["/api/production/assignees", "GET"],
+    ["/api/production/preparations", "POST"],
+    ["/api/production/preview", "GET"],
+    ["/api/recipes", "GET"],
     ["/api/preparation", "GET"],
     ["/api/operations/day", "GET"],
     ["/api/fulfillment/complete", "POST"],

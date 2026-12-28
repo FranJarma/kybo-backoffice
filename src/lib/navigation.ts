@@ -327,7 +327,13 @@ export function canNavigate(
   actor: NavigationAccess,
 ) {
   if (actor.accountKind === "store")
-    return ["sales", "tables", "attendance-qr", "workplace"].includes(entry.id);
+    return [
+      "sales",
+      "tables",
+      "production",
+      "attendance-qr",
+      "workplace",
+    ].includes(entry.id);
   if (entry.access === "store") return false;
   if (entry.access === "admin") return actor.role === "admin";
   return (

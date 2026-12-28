@@ -13,6 +13,8 @@ export function taskNextStep(task: TaskRow, canManage: boolean) {
     return canManage ? "Reasignar responsable" : "Avisar al encargado";
   if (task.state === "blocked") return "Revisar impedimento";
   if (task.state === "awaiting_review") return "Revisar resultado";
+  if (task.kind === "production" && !task.documentId)
+    return "Registrar producción";
   if (!task.assignedTo)
     return canManage ? "Asignar responsable" : "Esperar asignación";
   if (task.kind === "purchase")
@@ -22,13 +24,9 @@ export function taskNextStep(task: TaskRow, canManage: boolean) {
         ? "Preparar pedido de compra"
         : "Estimar consumo del insumo";
   if (task.kind === "production")
-    return !task.documentId
-      ? canManage
-        ? "Confirmar preparación en Depósito"
-        : "Esperar confirmación del encargado"
-      : task.state === "in_progress"
-        ? "Registrar resultado de producción"
-        : "Comenzar preparación";
+    return task.state === "in_progress"
+      ? "Registrar resultado de producción"
+      : "Comenzar preparación";
   if (task.kind === "transfer")
     return !task.documentId
       ? canManage
@@ -52,7 +50,13 @@ export function taskAction(t: TaskRow) {
           : "Configurar insumo",
     };
   if (t.kind === "production")
-    return { href: "/kitchen/production", label: "Abrir producción" };
+    return {
+      href:
+        t.itemId && !t.documentId
+          ? `/kitchen/production?item=${t.itemId}`
+          : "/kitchen/production",
+      label: "Registrar producción",
+    };
   if (t.kind === "transfer")
     return { href: "/inventory/transfers", label: "Abrir traslados" };
   return null;

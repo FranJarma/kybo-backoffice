@@ -117,9 +117,11 @@ export function TaskList({
                   <span
                     className={`block break-words font-semibold ${task.assignedTo ? "text-brand" : "text-amber-800"}`}
                   >
-                    {task.assigneeUnavailable
-                      ? "Reasignar responsable"
-                      : (task.assignedToName ?? "Sin responsable")}
+                    {task.kind === "production" && !task.documentId
+                      ? "Sin asignación requerida"
+                      : task.assigneeUnavailable
+                        ? "Reasignar responsable"
+                        : (task.assignedToName ?? "Sin responsable")}
                   </span>
                   {task.dueAt && (
                     <span className="mt-1 block text-xs text-muted">

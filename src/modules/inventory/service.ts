@@ -131,7 +131,6 @@ export async function claim(
     if (
       ctx.role === "staff" &&
       [
-        "production",
         "receive",
         "pay",
         "prep-station",

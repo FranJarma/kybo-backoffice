@@ -24,7 +24,12 @@ const params = new URLSearchParams(location.search);
 createRoot(document.body.appendChild(document.createElement("main"))).render(
   <QueryStateProvider>
     {location.pathname === "/production" ? (
-      <ProductionManager actorId="user" timeZone="UTC" />
+      <ProductionManager
+        actorId="user"
+        branchId="branch"
+        timeZone="UTC"
+        canManage
+      />
     ) : location.pathname === "/branches" ? (
       <BranchManager admin canEditCatalog initialBranchId="a" />
     ) : location.pathname === "/purchases" ? (

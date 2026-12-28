@@ -5,6 +5,7 @@ import { user } from "@/db/auth-schema";
 import { branches } from "@/db/branch-schema";
 import { requirePageActor } from "@/modules/branches/page-context";
 import { PersonalWork } from "@/components/staff-work/personal";
+import { ProductionManager } from "@/components/production/production-manager";
 import { PersonalFrame } from "@/components/attendance/personal-frame";
 export default async function PersonalWorkPage({
   searchParams,
@@ -36,13 +37,23 @@ export default async function PersonalWorkPage({
       branchName={branch.name}
       active={initialTab}
     >
-      <PersonalWork
-        key={`${actor.id}:${actor.branchId}:${initialTab}`}
-        branchId={actor.branchId!}
-        actorId={actor.id}
-        initialTab={initialTab}
-        showTabControls={false}
-      />
+      {initialTab === "production" ? (
+        <ProductionManager
+          key={actor.branchId}
+          actorId={actor.id}
+          branchId={actor.branchId!}
+          timeZone={actor.timeZone!}
+          canManage={false}
+        />
+      ) : (
+        <PersonalWork
+          key={`${actor.id}:${actor.branchId}:${initialTab}`}
+          branchId={actor.branchId!}
+          actorId={actor.id}
+          initialTab={initialTab}
+          showTabControls={false}
+        />
+      )}
     </PersonalFrame>
   );
 }
