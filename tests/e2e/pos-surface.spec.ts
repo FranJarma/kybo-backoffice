@@ -1339,10 +1339,11 @@ async function mountCheckout(
         });
       if (firstResponse === "stock")
         return route.fulfill({
-          status: 400,
+          status: 409,
           json: {
+            code: "INSUFFICIENT_STOCK",
             error:
-              "No hay stock disponible suficiente para reservar:\nLeche entera · Barra · Faltan 0,250 L.",
+              "No hay stock disponible suficiente para reservar:\n• Leche en Barra: faltan 200 ml (necesarios: 200; disponibles: 0).\n• Vaso de polipapel en Barra: faltan 1 unid. (necesarios: 1; disponibles: 0).\nNecesitás stock registrado de Vaso de polipapel. Revisá el ingreso, el traslado o la producción antes de continuar.",
           },
         });
       if (firstResponse === "conflict")
@@ -2282,12 +2283,21 @@ test("checkout stock rejection keeps the draft and exposes inline shortage detai
   const payment = await openCashCheckout(page);
   await confirmCheckout(payment).click();
   await expect(payment).toContainText("Falta stock para completar el pedido");
+  await expect(
+    payment.getByText(/Necesitás stock registrado de Vaso de polipapel/),
+  ).toBeVisible();
+  await expect(
+    payment.getByRole("button", { name: /Cobrar con diferencia/ }),
+  ).toHaveCount(0);
+  await expect(
+    payment.getByRole("checkbox", { name: /Verifiqué que tengo/ }),
+  ).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await payment
     .getByText("Ver detalle de insumos faltantes", { exact: true })
     .click();
   await expect(
-    payment.getByText(/Leche entera.*Barra.*Faltan 0,250 L/),
+    payment.getByText(/Leche en Barra.*faltan 200 ml/),
   ).toBeVisible();
   await expect(confirmationRegion(page)).toHaveCount(0);
   await expect(

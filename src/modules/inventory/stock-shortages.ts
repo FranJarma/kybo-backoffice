@@ -22,30 +22,38 @@ export class SaleStockWarning extends AppError {
   }
 }
 
-/** Locks cover both verification and reservation. Only a sale may confirm a physical minimum. */
+/** Only measured recipe ingredients may be verified at checkout. */
 export async function assertStockAvailable(
   tx: Tx,
   ctx: OperationalContext,
-  demands: { itemId: string; locationId: string; quantity: string }[],
+  demands: {
+    itemId: string;
+    locationId: string;
+    quantity: string;
+    fromRecipe?: boolean;
+  }[],
   tracked: Set<string>,
   sale?: { orderId: string; operationId: string; stockConfirmation?: string },
 ) {
   const grouped = new Map<
     string,
-    { itemId: string; locationId: string; needed: bigint }
+    { itemId: string; locationId: string; needed: bigint; recipeOnly: boolean }
   >();
   for (const demand of demands) {
     if (!tracked.has(demand.itemId)) continue;
     const key = `${demand.itemId}/${demand.locationId}`;
     const needed = integer(convertToBase(demand.quantity, "unit", "unit"));
+    const previous = grouped.get(key);
     grouped.set(key, {
       ...demand,
-      needed: needed + (grouped.get(key)?.needed ?? 0n),
+      needed: needed + (previous?.needed ?? 0n),
+      recipeOnly: demand.fromRecipe === true && (previous?.recipeOnly ?? true),
     });
   }
   const today = businessDate(new Date(), ctx.timeZone);
   const shortages: string[] = [];
   const verified: VerifiedMinimum[] = [];
+  const requiresStock = new Set<string>();
   let restricted = false;
   const format = (value: bigint) =>
     six(value)
@@ -124,16 +132,20 @@ export async function assertStockAvailable(
             (lot.expiresOn !== null && lot.expiresOn <= today)),
       );
       const delta = demand.needed - available;
-      verified.push({
-        name: item.name,
-        itemId: demand.itemId,
-        locationId: demand.locationId,
-        current: six(current),
-        target: safeQuantity(current + delta),
-        delta: six(delta),
-        unitCost: item.unitCost,
-        needed: six(demand.needed),
-      });
+      if (!demand.recipeOnly || (item.unit !== "g" && item.unit !== "ml")) {
+        requiresStock.add(item.name);
+      } else {
+        verified.push({
+          name: item.name,
+          itemId: demand.itemId,
+          locationId: demand.locationId,
+          current: six(current),
+          target: safeQuantity(current + delta),
+          delta: six(delta),
+          unitCost: item.unitCost,
+          needed: six(demand.needed),
+        });
+      }
     }
     shortages.push(
       `• ${item.name} en ${location.name}: faltan ${format(demand.needed - available)} ${unit} (necesarios: ${format(demand.needed)}; disponibles: ${format(available)}).`,
@@ -141,7 +153,9 @@ export async function assertStockAvailable(
   }
   if (!shortages.length) return;
   const message = `No hay stock disponible suficiente para reservar:\n${shortages.sort((a, b) => a.localeCompare(b, "es")).join("\n")}`;
-  if (sale && !restricted) {
+  // Confirm the whole order or none of it. A previous confirmation cannot
+  // bypass an additional shortage of a counted unit or a direct sale.
+  if (sale && !restricted && requiresStock.size === 0) {
     verified.sort((a, b) =>
       (a.itemId + a.locationId).localeCompare(b.itemId + b.locationId),
     );
@@ -156,12 +170,22 @@ export async function assertStockAvailable(
     await confirmSaleStock(tx, ctx, sale, verified, today);
     return;
   }
+  const reasons = [];
+  if (requiresStock.size)
+    reasons.push(
+      `Necesitás stock registrado de ${[...requiresStock].sort((a, b) => a.localeCompare(b, "es")).join(", ")}. Revisá el ingreso, el traslado o la producción antes de continuar.`,
+    );
+  if (restricted)
+    reasons.push(
+      "Hay lotes bloqueados o vencidos. Revisalos con un encargado antes de continuar.",
+    );
+  if (!reasons.length)
+    reasons.push(
+      "Reponé los insumos en las ubicaciones indicadas y volvé a intentar.",
+    );
   throw new AppError(
     "INSUFFICIENT_STOCK",
-    message +
-      (restricted
-        ? "\nHay lotes bloqueados o vencidos. Revisalos con un encargado antes de continuar."
-        : "\nReponé los insumos en las ubicaciones indicadas y volvé a intentar."),
+    [message, ...reasons].join("\n"),
     409,
   );
 }

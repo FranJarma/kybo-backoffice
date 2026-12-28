@@ -23,7 +23,11 @@ export async function reserveStockBatch(
   tx: Tx,
   ctx: OperationalContext,
   operationId: string,
-  inputs: { documentId: string; demands: Demand[] }[],
+  inputs: {
+    documentId: string;
+    demands: Demand[];
+    version: { mode: string };
+  }[],
   sale?: { orderId: string; stockConfirmation?: string },
 ) {
   if (!inputs.length) return [];
@@ -66,7 +70,10 @@ export async function reserveStockBatch(
       demands: [...demands.values()],
     };
   });
-  const demands = groups.flatMap((g) => g.demands);
+  // The published fulfillment of each physical line also covers combo children.
+  const demands = groups.flatMap((g) =>
+    g.demands.map((d) => ({ ...d, fromRecipe: g.version.mode === "recipe" })),
+  );
   const tracked = await lockStock(tx, ctx, demands);
   await assertStockAvailable(
     tx,
