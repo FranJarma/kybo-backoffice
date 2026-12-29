@@ -11,6 +11,7 @@ import {
   matchProducts,
   salesImpact,
   summarizeReport,
+  type HistoricalCost,
   type Mapping,
   type Report,
   type ReportHeader,
@@ -23,6 +24,7 @@ import type {
 import { CostField, Stat } from "./costing-fields";
 import { breakEven, compareReceipts } from "@/modules/fudo/break-even";
 import { readAmount } from "@/modules/pricing/shipments";
+import { vatRates } from "@/modules/pricing/amounts";
 import { ingredientUsage } from "@/modules/fudo/consumption";
 import { FudoConsumption, type StockDraft } from "./fudo-consumption";
 
@@ -54,6 +56,108 @@ type Props = {
   scenario: string;
 };
 type Draft = { report: Report; links: Mapping; header?: ReportHeader };
+
+function HistoricalCostEditor({
+  name,
+  initial,
+  onApply,
+  onCancel,
+}: {
+  name: string;
+  initial?: HistoricalCost;
+  onApply: (value: HistoricalCost) => void;
+  onCancel: () => void;
+}) {
+  const [raw, setRaw] = useState(
+    initial
+      ? initial.cost.replace(/0+$/, "").replace(/\.$/, "").replace(".", ",")
+      : "",
+  );
+  const [rate, setRate] = useState<HistoricalCost["vatRate"]>(
+    initial?.vatRate ?? "21.00",
+  );
+  const [note, setNote] = useState(initial?.note ?? "");
+  const [estimated, setEstimated] = useState(initial?.estimated ?? true);
+  const cost = readAmount(raw, 6, true);
+  return (
+    <section
+      aria-label={"Costo histórico de " + name}
+      className="mt-2 space-y-2 border-l-2 border-blue pl-3"
+    >
+      <h4 className="font-bold">Costo histórico</h4>
+      <p className="text-sm text-muted">
+        Se aplica a todas las ventas de este producto en el informe, incluso
+        fuera del filtro de fechas. El importe de Fudo se conserva.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <CostField
+          label="Costo por unidad ($)"
+          value={raw}
+          onChange={setRaw}
+          placeholder="Ej. 2.000"
+        />
+        <label className="grid gap-1 font-medium">
+          IVA incluido en la venta
+          <Select
+            className="form-control w-full min-w-0"
+            value={rate}
+            onChange={(e) =>
+              setRate(e.target.value as HistoricalCost["vatRate"])
+            }
+          >
+            {vatRates.map((value) => (
+              <option key={value} value={value}>
+                {quantity(value)} %
+              </option>
+            ))}
+          </Select>
+        </label>
+      </div>
+      {raw && !cost && (
+        <p className="text-red-800" role="alert">
+          Ingresá un costo mayor a cero. Usá coma para los decimales.
+        </p>
+      )}
+      <label className="grid gap-1 font-medium">
+        Origen del costo (opcional)
+        <Input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={180}
+          placeholder="Ej. Última factura del proveedor"
+        />
+      </label>
+      <label className="flex min-h-11 items-center gap-2">
+        <input
+          type="checkbox"
+          checked={estimated}
+          onChange={(e) => setEstimated(e.target.checked)}
+        />{" "}
+        Es un costo estimado
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          disabled={!cost}
+          onClick={() =>
+            cost &&
+            onApply({
+              cost,
+              vatRate: rate,
+              estimated,
+              ...(note.trim() ? { note: note.trim() } : {}),
+            })
+          }
+        >
+          Aplicar al informe
+        </Button>
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancelar
+        </Button>
+      </div>
+    </section>
+  );
+}
 const parseCount = (value: string) =>
   /^(?:[1-9]\d{0,8}|[1-9]\d{0,2}(?:\.\d{3}){1,2})$/.test(value.trim())
     ? Number(value.trim().replaceAll(".", ""))
@@ -189,6 +293,7 @@ export function FudoReports({
     [to, setTo] = useState("");
   const [editing, setEditing] = useState(""),
     [unlinked, setUnlinked] = useState(false);
+  const [editingCost, setEditingCost] = useState("");
   const [retry, setRetry] = useState(0);
   const [stock, setStock] = useState<StockDraft>({});
   const [ticket, setTicket] = useState("");
@@ -253,7 +358,8 @@ export function FudoReports({
       suggested: r.advice.suggestedFinal,
     })),
   );
-  const unresolved = matched.filter((m) => !m.id).length;
+  const unresolved = matched.filter((m) => !m.id && !m.history).length;
+  const historical = matched.filter((m) => m.history).length;
   const equilibrium =
     active && products && !blocked
       ? breakEven(
@@ -277,6 +383,7 @@ export function FudoReports({
     setFrom("");
     setTo("");
     setEditing("");
+    setEditingCost("");
     setUnlinked(false);
   }
   async function load(action: () => Promise<void>) {
@@ -325,9 +432,16 @@ export function FudoReports({
       );
     });
   }
-  function change(name: string, id: string) {
-    setLinks([...links.filter((l) => l.name !== name), { name, id }]);
+  function change(name: string, id: string, history?: HistoricalCost) {
+    setLinks([
+      ...links.filter((l) => l.name !== name),
+      { name, id, ...(history && { history }) },
+    ]);
     setEditing("");
+    setEditingCost("");
+    setNote(
+      "Cambio aplicado al borrador. Guardá el informe para actualizar Rentabilidad.",
+    );
   }
   if (!active) return null;
   return (
@@ -352,7 +466,7 @@ export function FudoReports({
                 const input = e.currentTarget,
                   file = input.files?.[0];
                 input.value = "";
-                if (file && !dirty)
+                if (file && !dirty && !editingCost)
                   void load(async () => {
                     const { readFudoFile } =
                       await import("@/modules/fudo/workbook");
@@ -365,7 +479,7 @@ export function FudoReports({
               }}
             />
             <Button
-              disabled={dirty}
+              disabled={dirty || !!editingCost}
               variant={draft ? "outline" : "default"}
               onClick={() => document.getElementById("fudo-file")?.click()}
             >
@@ -380,14 +494,15 @@ export function FudoReports({
                     if (draft?.header) setLinks(draft.links);
                     else setDraft(null);
                     setEditing("");
+                    setEditingCost("");
                     setNote("");
                     setError("");
                   }}
                 >
-                  {draft?.header ? "Descartar vínculos" : "Descartar informe"}
+                  {draft?.header ? "Descartar cambios" : "Descartar informe"}
                 </Button>
-                <Button onClick={save}>
-                  {draft?.header ? "Guardar vínculos" : "Guardar informe"}
+                <Button disabled={!!editingCost} onClick={save}>
+                  {draft?.header ? "Guardar cambios" : "Guardar informe"}
                 </Button>
               </>
             )}
@@ -417,7 +532,7 @@ export function FudoReports({
             Informes guardados
             <Select
               className="form-control w-full min-w-0"
-              disabled={dirty}
+              disabled={dirty || !!editingCost}
               value={draft?.header?.id ?? ""}
               onChange={(e) => {
                 const id = e.target.value;
@@ -481,6 +596,7 @@ export function FudoReports({
                 Desde
                 <Input
                   type="date"
+                  disabled={!!editingCost}
                   className="h-11"
                   value={from}
                   onChange={(e) => {
@@ -493,6 +609,7 @@ export function FudoReports({
                 Hasta
                 <Input
                   type="date"
+                  disabled={!!editingCost}
                   className="h-11"
                   value={to}
                   onChange={(e) => {
@@ -504,6 +621,7 @@ export function FudoReports({
               {(from || to) && (
                 <Button
                   variant="ghost"
+                  disabled={!!editingCost}
                   onClick={() => {
                     setFrom("");
                     setTo("");
@@ -572,9 +690,7 @@ export function FudoReports({
                     target={target}
                   />
                   <div className="space-y-2 border-t border-line pt-3 text-sm">
-                    <h3 className="font-bold">
-                      Con costos y precios de hoy · {scenario}
-                    </h3>
+                    <h3 className="font-bold">Costos y precios · {scenario}</h3>
                     <details className="py-1">
                       <summary className="cursor-pointer font-semibold text-blue">
                         Ajustar canal, margen y gastos
@@ -599,12 +715,17 @@ export function FudoReports({
                     <p>
                       Hay costo para {impact.covered} de {totals.units}{" "}
                       unidades. Las sugerencias cubren {impact.priced}. Se usan
-                      las recetas y opciones seleccionadas en Kybo, porque Fudo
-                      no detalla las variantes en esta hoja.
+                      las recetas y opciones seleccionadas en Kybo.
+                      {historical > 0 &&
+                        " Los costos históricos solo se usan para el resultado y el equilibrio del informe. No proyectan compras ni precios."}
                     </p>
                     <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
                       <Stat
-                        label="Reposición de unidades costeadas"
+                        label={
+                          historical
+                            ? "Costo de unidades vendidas"
+                            : "Reposición de unidades costeadas"
+                        }
                         value={impact.cost}
                       />
                       <Stat
@@ -736,25 +857,29 @@ export function FudoReports({
                   </section>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <p className="font-semibold">
-                      {matched.length - unresolved} de {matched.length}{" "}
-                      productos vinculados
+                      {matched.length - unresolved - historical} de{" "}
+                      {matched.length} productos vinculados
+                      {historical > 0 &&
+                        " · " + historical + " con costo histórico"}
                     </p>
                     <label className="inline-flex min-h-11 items-center gap-2">
                       <input
                         type="checkbox"
                         checked={unlinked}
+                        disabled={!!editingCost}
                         onChange={(e) => setUnlinked(e.target.checked)}
                       />
-                      Solo sin vincular ({unresolved})
+                      Solo pendientes ({unresolved})
                     </label>
                   </div>
                   <div className="divide-y divide-line">
                     {matched
-                      .filter((r) => !unlinked || !r.id)
+                      .filter((r) => !unlinked || (!r.id && !r.history))
                       .map((row) => {
                         const analysis = analyzed.get(row.id);
                         const current = options.find((p) => p.id === row.id);
-                        const cost = analysis?.advice.cost ?? null;
+                        const cost =
+                          row.history?.cost ?? analysis?.advice.cost ?? null;
                         return (
                           <div
                             key={row.name}
@@ -764,7 +889,28 @@ export function FudoReports({
                               <p className="font-bold break-words">
                                 {row.name}
                               </p>
-                              {editing === row.name ? (
+                              {row.history && (
+                                <p className="mt-1 text-sm text-muted">
+                                  Costo histórico
+                                  {row.history.estimated ? " estimado" : ""} ·
+                                  IVA {quantity(row.history.vatRate)} %
+                                  {row.history.note && (
+                                    <span className="block break-words">
+                                      {row.history.note}
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+                              {editingCost === row.name ? (
+                                <HistoricalCostEditor
+                                  name={row.name}
+                                  initial={row.history}
+                                  onCancel={() => setEditingCost("")}
+                                  onApply={(value) =>
+                                    change(row.name, "", value)
+                                  }
+                                />
+                              ) : editing === row.name ? (
                                 <SearchCombobox
                                   id={"match-" + matched.indexOf(row)}
                                   label={"Producto de Kybo para " + row.name}
@@ -776,14 +922,43 @@ export function FudoReports({
                                   placeholder="Elegí el producto"
                                 />
                               ) : (
-                                <button
-                                  className="min-h-11 text-left font-medium text-blue underline"
-                                  onClick={() => setEditing(row.name)}
-                                >
-                                  {current
-                                    ? current.name + " · Cambiar"
-                                    : "Vincular con Kybo"}
-                                </button>
+                                <div className="flex flex-wrap items-center gap-x-4">
+                                  <button
+                                    type="button"
+                                    disabled={!!editingCost}
+                                    className="min-h-11 text-left font-medium text-blue underline"
+                                    onClick={() => setEditing(row.name)}
+                                  >
+                                    {current
+                                      ? current.name + " · Cambiar"
+                                      : "Vincular con Kybo"}
+                                  </button>
+                                  {!current && (
+                                    <button
+                                      type="button"
+                                      disabled={!!editingCost}
+                                      onClick={() => {
+                                        setEditing("");
+                                        setEditingCost(row.name);
+                                      }}
+                                      className="min-h-11 text-left font-medium text-blue underline"
+                                    >
+                                      {row.history
+                                        ? "Editar costo histórico"
+                                        : "Cargar costo histórico"}
+                                    </button>
+                                  )}
+                                  {row.history && (
+                                    <button
+                                      type="button"
+                                      disabled={!!editingCost}
+                                      className="min-h-11 text-red-800"
+                                      onClick={() => change(row.name, "")}
+                                    >
+                                      Quitar costo
+                                    </button>
+                                  )}
+                                </div>
                               )}
                               {editing === row.name && (
                                 <div className="flex gap-3">

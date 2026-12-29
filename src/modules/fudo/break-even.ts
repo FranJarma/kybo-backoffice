@@ -1,8 +1,18 @@
 import { cents, integer, roundedDivision } from "@/modules/inventory/decimal";
 
-import { summarizeReport, type Report, type Mapping } from "./report";
+import {
+  summarizeReport,
+  type Report,
+  type Mapping,
+  type HistoricalCost,
+} from "./report";
 
-type SalesGroup = { id: string; units: number; amount: number };
+type SalesGroup = {
+  id: string;
+  units: number;
+  amount: number;
+  history?: HistoricalCost;
+};
 const ceil = (n: bigint, d: bigint) => (n + d - 1n) / d;
 type Quote = { id: string; cost: string | null; vatRate: string | null };
 
@@ -52,7 +62,7 @@ export function breakEven(
     contribution = 0n,
     units = 0;
   for (const group of groups) {
-    const q = byId.get(group.id);
+    const q = group.history ?? byId.get(group.id);
     if (!q || q.cost === null || q.vatRate === null) continue;
     const amount = BigInt(group.amount);
     const afterTax = roundedDivision(

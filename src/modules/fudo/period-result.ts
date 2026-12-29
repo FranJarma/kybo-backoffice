@@ -1,7 +1,14 @@
 import { cents, integer, roundedDivision } from "../inventory/decimal";
 import type { SalesPeriod } from "./period";
+import type { HistoricalCost } from "./report";
 
-type Mix = { id: string; units: number; amount: number };
+type Mix = {
+  id: string;
+  name?: string;
+  units: number;
+  amount: number;
+  history?: HistoricalCost;
+};
 type Cost = { id: string; cost: string | null; vatRate: string | null };
 type Settings = {
   budget: string | null;
@@ -9,6 +16,7 @@ type Settings = {
   fee: string | null;
   includeEmptyDays?: boolean;
   estimateMissing?: boolean;
+  vatOverride?: string;
 };
 
 function fixedExpenses(
@@ -69,19 +77,30 @@ export function periodResult(
   const fixed = fixedExpenses(period, settings);
   const byId = new Map(quotes.map((q) => [q.id, q]));
   const scale = 10000n;
+  const historical: (Mix & { history: HistoricalCost })[] = [];
+  const unresolved: (Mix & { reason: string })[] = [];
   let covered = 0,
     gross = 0n,
     netPrecise = 0n,
     costPrecise = 0n;
   for (const g of groups) {
-    const q = byId.get(g.id);
-    if (!q || q.cost === null || q.vatRate === null) continue;
+    const q = g.history ?? byId.get(g.id);
+    const vat = settings.vatOverride ?? q?.vatRate;
+    if (!q || q.cost === null || vat == null) {
+      unresolved.push({
+        ...g,
+        reason: !q
+          ? "Sin vínculo en este canal"
+          : q.cost === null
+            ? "Sin costo"
+            : "IVA pendiente",
+      });
+      continue;
+    }
+    if (g.history) historical.push({ ...g, history: g.history });
     const amount = BigInt(g.amount);
     gross += amount;
-    netPrecise += roundedDivision(
-      amount * scale * scale,
-      scale + integer(q.vatRate),
-    );
+    netPrecise += roundedDivision(amount * scale * scale, scale + integer(vat));
     costPrecise += integer(q.cost) * BigInt(g.units);
     covered += g.units;
   }
@@ -89,6 +108,8 @@ export function periodResult(
   const extrapolated = !!settings.estimateMissing && missing > 0 && gross > 0n;
   const total = integer(period.gross);
   const summary = {
+    historical,
+    unresolved,
     fixed,
     covered,
     missing,

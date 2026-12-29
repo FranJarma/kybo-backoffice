@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cents, integer, roundedDivision } from "@/modules/inventory/decimal";
+import { vatRates } from "@/modules/pricing/amounts";
 
 const text = z
   .string()
@@ -30,9 +31,30 @@ export const reportInput = z
       kind !== "sales" ||
       rows.every((r) => /^([01]\d|2[0-3]):00$/.test(r.name)),
   );
+// A single Fudo export owns the historical basis. It must never become a
+// catalog alias or get picked up by stock and purchasing as a recipe.
+const historyInput = z
+  .object({
+    cost: z
+      .string()
+      .regex(/^(?:0|[1-9]\d{0,11})\.\d{6}$/)
+      .refine((s) => s !== "0.000000"),
+    vatRate: z.enum(vatRates),
+    estimated: z.boolean(),
+    note: text.optional(),
+  })
+  .strict();
+export type HistoricalCost = z.infer<typeof historyInput>;
 export const mappingInput = z
   .array(
-    z.object({ name: text, id: z.union([z.uuid(), z.literal("")]) }).strict(),
+    z
+      .object({
+        name: text,
+        id: z.union([z.uuid(), z.literal("")]),
+        history: historyInput.optional(),
+      })
+      .strict()
+      .refine((link) => !link.history || !link.id),
   )
   .max(1000);
 export type Report = z.infer<typeof reportInput>;
@@ -120,6 +142,7 @@ export function parseFudoRows(sheet: string[][]): Report {
   return { kind, rows };
 }
 type Group = { name: string; units: number; amount: number };
+export type PeriodGroup = Group & { link?: string; history?: HistoricalCost };
 export function summarizeReport(report: Report, from = "", to = "") {
   const dates = new Map<string, Group>(),
     names = new Map<string, Group>();
@@ -155,7 +178,7 @@ export function summarizeReport(report: Report, from = "", to = "") {
   };
 }
 export function matchProducts(
-  groups: (Group & { link?: string })[],
+  groups: PeriodGroup[],
   options: { id: string; name: string }[],
   links: Mapping,
 ) {
@@ -165,11 +188,16 @@ export function matchProducts(
     const k = normalize(p.name);
     index.set(k, index.has(k) ? "" : p.id);
   }
-  const custom = new Map(links.map((l) => [l.name, l.id]));
+  const custom = new Map(links.map((l) => [l.name, l]));
   return groups.map((g) => {
-    const candidate =
-      g.link ?? custom.get(g.name) ?? index.get(normalize(g.name)) ?? "";
-    return { ...g, id: ids.has(candidate) ? candidate : "" };
+    const saved = g.link === undefined ? custom.get(g.name) : undefined;
+    const history = g.history ?? saved?.history;
+    const candidate = g.link ?? saved?.id ?? index.get(normalize(g.name)) ?? "";
+    return {
+      ...g,
+      history,
+      id: !history && ids.has(candidate) ? candidate : "",
+    };
   });
 }
 export type QuotedProduct = {
@@ -178,7 +206,7 @@ export type QuotedProduct = {
   suggested: string | null;
 };
 export function salesImpact(
-  groups: (Group & { id: string })[],
+  groups: (PeriodGroup & { id: string })[],
   quotes: QuotedProduct[],
 ) {
   const byId = new Map(quotes.map((p) => [p.id, p]));
@@ -189,12 +217,13 @@ export function salesImpact(
     suggested = 0n,
     base = 0n;
   for (const g of groups) {
-    const quote = byId.get(g.id);
-    if (!quote?.cost) continue;
+    const quote = g.history ? undefined : byId.get(g.id);
+    const unitCost = g.history?.cost ?? quote?.cost;
+    if (!unitCost) continue;
     covered += g.units;
     gross += BigInt(g.amount);
-    cost += integer(quote.cost) * BigInt(g.units);
-    if (!quote.suggested) continue;
+    cost += integer(unitCost) * BigInt(g.units);
+    if (!quote?.suggested) continue;
     priced += g.units;
     base += BigInt(g.amount);
     suggested += integer(quote.suggested) * BigInt(g.units);

@@ -312,7 +312,21 @@ test("admin simulates BOB, local costs and selling price before a single version
               days: 1,
               units: 50,
               gross: "90000.00",
-              groups: [{ name: "Latte", amount: 9000000, units: 50 }],
+              groups: [
+                { name: "Latte", amount: 8800000, units: 49 },
+                {
+                  name: "Helado sin carta",
+                  amount: 200000,
+                  units: 1,
+                  link: "",
+                  history: {
+                    cost: "520.000000",
+                    vatRate: "21.00",
+                    estimated: true,
+                    note: "Vaso y cuchara",
+                  },
+                },
+              ],
               links: [],
               costs: [],
               recorded: {
@@ -458,6 +472,11 @@ test("admin simulates BOB, local costs and selling price before a single version
     .fill("2026-05-01");
   await page.getByRole("button", { name: "Aplicar período" }).click();
   await expect(periodResult).toContainText("90.000,00");
+  await periodResult.getByText(/Costos históricos ·/).click();
+  await expect(periodResult.getByText("Vaso y cuchara")).toBeVisible();
+  await expect(periodResult).toContainText("520,00");
+  await expect(periodResult).not.toContainText("Resultado pendiente");
+  await expect(projection).not.toContainText("unidades sin aporte");
   await expect(projection).toContainText("2.700.000,00");
   await expect(page).toHaveURL(/profitTo=2026-05-01/);
   await filter.selectOption("month");
@@ -843,6 +862,28 @@ test("admin simulates BOB, local costs and selling price before a single version
   await page.getByLabel("Ventas netas de caja ($)").fill("12.500");
   await expect(page.getByText(/Caja menos productos/)).toContainText("500,00");
   await expect(page.getByText(/Variación del ticket/)).toContainText("92 %");
+  expect(reports).toHaveLength(0);
+  await page.getByRole("button", { name: "Cargar costo histórico" }).click();
+  const editor = page.getByRole("region", {
+    name: "Costo histórico de Café de prueba",
+  });
+  await editor.getByLabel("Costo por unidad").fill("0");
+  await expect(
+    editor.getByRole("button", { name: "Aplicar al informe" }),
+  ).toBeDisabled();
+  await editor.getByLabel("Costo por unidad").fill("1.050,2541");
+  await editor.getByLabel("Origen del costo").fill("Factura del proveedor");
+  await expect(
+    page.getByRole("button", { name: "Guardar informe" }),
+  ).toBeDisabled();
+  await editor.getByRole("button", { name: "Aplicar al informe" }).click();
+  await expect(page.getByText(/Hay costo para 3 de 3/)).toBeVisible();
+  await expect(page.getByText("Factura del proveedor")).toBeVisible();
+  await page.getByRole("button", { name: "Editar costo histórico" }).click();
+  await expect(editor.getByLabel("Costo por unidad")).toHaveValue("1050,2541");
+  await editor.getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Quitar costo" }).click();
+  await expect(page.getByText(/Hay costo para 2 de 3/)).toBeVisible();
   expect(reports).toHaveLength(0);
   await page.getByRole("button", { name: "Vincular con Kybo" }).click();
   const match = page.getByRole("combobox", {

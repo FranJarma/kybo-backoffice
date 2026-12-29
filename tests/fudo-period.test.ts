@@ -5,8 +5,13 @@ import {
   type ReportSource,
 } from "@/modules/fudo/period";
 import { periodResult } from "@/modules/fudo/period-result";
-import { matchProducts } from "@/modules/fudo/report";
-import { projectMonth } from "@/modules/fudo/break-even";
+import {
+  mappingInput,
+  matchProducts,
+  salesImpact,
+  type HistoricalCost,
+} from "@/modules/fudo/report";
+import { breakEven, projectMonth } from "@/modules/fudo/break-even";
 
 const today = "2026-12-29";
 const range = periodBounds(today, { period: "month" });
@@ -42,6 +47,92 @@ const data = summarizePeriod(
   [],
 );
 const groups = matchProducts(data.groups, products, data.links);
+
+it("keeps historical costs local to each import, even when a name is reused or two reports overlap", () => {
+  const history: HistoricalCost = {
+    cost: "30.000000",
+    vatRate: "21.00",
+    estimated: true,
+    note: "Proveedor",
+  };
+  const earlier = {
+    ...source("products", [product(first), product(last, 50000)]),
+    links: [{ name: "Latte", id: "", history }],
+  };
+  const period = summarizePeriod(
+    range,
+    [source("products", [product(last)]), earlier],
+    [],
+  );
+  const mix = matchProducts(period.groups, products, period.links);
+  expect(mix).toHaveLength(2);
+  expect(mix.find((x) => x.history)).toMatchObject({
+    id: "",
+    units: 1,
+    history,
+  });
+  expect(
+    salesImpact(mix, [{ ...quotes[0], suggested: "130.00" }]),
+  ).toMatchObject({ covered: 2, cost: "50.00", priced: 1, baseline: "121.00" });
+  expect(periodResult(period, mix, quotes, settings)).toMatchObject({
+    covered: 2,
+    missing: 0,
+    extrapolated: false,
+    figures: { sales: "242.00", supplies: "50.00", profit: "117.16" },
+  });
+  expect(
+    breakEven(
+      mix,
+      quotes,
+      settings.budget,
+      settings.iibb,
+      settings.fee,
+      null,
+      null,
+    ),
+  ).toMatchObject({ units: 2, gross: "242.00" });
+  expect(
+    periodResult(period, mix, [{ ...quotes[0], vatRate: "0.00" }], {
+      ...settings,
+      vatOverride: "0.00",
+    }).figures?.vat,
+  ).toBe("0.00");
+  expect(history.vatRate).toBe("21.00");
+});
+it("uses a positive six-place historical cost and a valid VAT rate only instead of a catalog link", () => {
+  const history: HistoricalCost = {
+    cost: "2000.000000",
+    vatRate: "21.00",
+    estimated: true,
+  };
+  const link = { name: "Cookie", id: "", history };
+  expect(mappingInput.parse([link])).toEqual([link]);
+  expect(
+    mappingInput.safeParse([
+      { ...link, id: "38cbc675-f499-4a25-ac05-35565dcc4462" },
+    ]).success,
+  ).toBe(false);
+  for (const patch of [
+    { cost: "0.000000" },
+    { cost: "2000" },
+    { cost: "-1.000000" },
+    { vatRate: "0" },
+    { vatRate: "25.00" },
+    { estimated: "yes" },
+  ])
+    expect(
+      mappingInput.safeParse([{ ...link, history: { ...history, ...patch } }])
+        .success,
+    ).toBe(false);
+  const sales = [{ name: "Cookie", amount: 750000, units: 2 }];
+  const matches = matchProducts(sales, [], [link]);
+  expect(salesImpact(matches, [])).toMatchObject({
+    covered: 2,
+    priced: 0,
+    cost: "4000.00",
+  });
+  expect(matchProducts(sales, [], [])[0].history).toBeUndefined();
+});
 
 it("resolves branch-local inclusive ranges across years and leap days", () => {
   expect(range).toEqual({ from: "2026-12-01", to: today, today });
