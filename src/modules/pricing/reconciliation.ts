@@ -109,7 +109,11 @@ export function reconcile(
       row.quantity === null ? null : integer(row.quantity) * scale;
     const diff =
       valid && expected !== null
-        ? six(roundedDivision(usage - expected, scale))
+        ? six(
+            usage < expected
+              ? -roundedDivision(expected - usage, scale)
+              : roundedDivision(usage - expected, scale),
+          )
         : null;
     if (row.cost !== null) estimated += integer(row.cost);
     let amount = null,

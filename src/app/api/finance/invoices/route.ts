@@ -13,6 +13,7 @@ import {
   invoiceOptions,
 } from "@/modules/pricing/invoice-service";
 import { ingredientHistory } from "@/modules/pricing/price-history";
+import { readConsumption } from "@/modules/pricing/consumption-service";
 export async function GET(request: Request) {
   try {
     const actor = await operationalActor(request),
@@ -30,6 +31,8 @@ export async function GET(request: Request) {
           "Content-Disposition": 'inline; filename="comprobante.webp"',
         },
       });
+    if (p.has("consumption"))
+      return privateJson(await readConsumption(db, actor, from, to));
     if (p.has("ingredient"))
       return privateJson(
         await ingredientHistory(db, actor, p.get("ingredient") ?? ""),
