@@ -120,6 +120,11 @@ export function salesWeek(
       ? cents(roundedDivision(BigInt(receipts.amount), BigInt(receipts.units)))
       : null;
   return {
+    trend: allSales.daily.slice(-14).map((d) => ({
+      day: d.name,
+      gross: cents(BigInt(d.amount)),
+      tickets: d.units,
+    })),
     recorded: allSales.units
       ? {
           from: allSales.from,

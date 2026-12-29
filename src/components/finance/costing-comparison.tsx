@@ -17,15 +17,15 @@ import {
 
 const allColumns: [SortColumn, string][] = [
   ["name", "Producto"],
-  ["total", "Aporte total"],
-  ["sold", "Vendidos"],
-  ["contribution", "Aporte unitario"],
-  ["contributionPercent", "Margen de aporte"],
   ["price", "Precio final"],
   ["cost", "Costo"],
   ["grossMargin", "Margen $"],
   ["grossMarginPercent", "Margen %"],
   ["markupPercent", "Markup %"],
+  ["contributionPercent", "Margen de aporte"],
+  ["contribution", "Aporte unitario"],
+  ["sold", "Vendidos"],
+  ["total", "Aporte total"],
   ["margin", "Ganancia con reparto"],
   ["marginPercent", "Margen con reparto"],
   ["suggestedFinal", "Precio con objetivo"],
@@ -111,19 +111,20 @@ export function CostComparison({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">Aporte por producto</h2>
-          <p className="mt-1 text-sm text-muted">
-            El margen bruto es la venta sin IVA menos el costo. Margen % lo
-            compara con la venta sin IVA y Markup % con el costo.
-          </p>
+          <h2 className="text-lg font-bold">Productos y precios</h2>
+          {period && (
+            <p className="mt-1 text-sm text-muted">
+              Unidades de Fudo · {period}
+            </p>
+          )}
           <p className="mt-1 text-sm text-muted" role="status">
             {count} de {results.length} con costo · {references} provisorios
           </p>
         </div>
-        <div className="flex min-w-0 flex-wrap gap-2">
+        <div className="grid min-w-0 gap-2 max-sm:w-full sm:grid-cols-2">
           <Input
             type="search"
-            className="h-11 min-w-0 flex-1 sm:w-52"
+            className="h-11 w-full min-w-0"
             placeholder="Buscar producto…"
             aria-label="Buscar en rentabilidad"
             value={search}
@@ -144,45 +145,54 @@ export function CostComparison({
         </div>
       </div>
 
-      <div className="space-y-2 text-sm leading-relaxed">
-        <p>
-          El <strong>aporte</strong> es lo que queda del margen bruto después de
-          IIBB y comisiones para pagar los gastos fijos. El margen de aporte lo
-          expresa sobre la venta neta.
-        </p>
-        {period && (
-          <p className="text-muted">
-            Aporte total = unidades de Fudo del {period} × aporte unitario
-            actual. La variante es la simulada para todo el producto.
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm leading-relaxed">
+        <details className="open:w-full">
+          <summary className="cursor-pointer py-2 font-semibold text-blue">
+            Cómo leer los márgenes
+          </summary>
+          <p>
+            El margen bruto es la venta sin IVA menos el costo. Margen % lo
+            compara con la venta sin IVA y Markup % con el costo.
           </p>
-        )}
-        <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line pt-2 font-semibold">
-          <span className="text-emerald-800">
-            Verde · Cumple el objetivo
-            {goal !== null ? " del " + quantity(goal) + " %" : ""} con fijos
-            repartidos
-          </span>
-          <span className="text-amber-900">
-            Ámbar · Cubre variables, queda bajo el objetivo
-          </span>
-          <span className="text-red-800">Rojo · Aporte negativo</span>
-        </div>
+          <p className="mt-2">
+            El <strong>aporte</strong> es lo que queda del margen bruto después
+            de IIBB y comisiones para pagar los gastos fijos. El margen de
+            aporte lo expresa sobre la venta neta.
+          </p>
+          {period && (
+            <p className="text-muted">
+              Aporte total = unidades de Fudo del {period} × aporte unitario
+              actual. La variante es la simulada para todo el producto.
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 border-t border-line pt-2 font-semibold">
+            <span className="text-emerald-800">
+              Verde · Cumple el objetivo
+              {goal !== null ? " del " + quantity(goal) + " %" : ""} con fijos
+              repartidos
+            </span>
+            <span className="text-amber-900">
+              Ámbar · Cubre variables, queda bajo el objetivo
+            </span>
+            <span className="text-red-800">Rojo · Aporte negativo</span>
+          </div>
+        </details>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={allocation}
+            onChange={(e) => {
+              setAllocation(e.target.checked);
+              if (
+                !e.target.checked &&
+                ["margin", "marginPercent", "suggestedFinal"].includes(sort)
+              )
+                setSort(undefined);
+            }}
+          />
+          Mostrar precios y márgenes con gastos fijos repartidos
+        </label>
       </div>
-      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={allocation}
-          onChange={(e) => {
-            setAllocation(e.target.checked);
-            if (
-              !e.target.checked &&
-              ["margin", "marginPercent", "suggestedFinal"].includes(sort)
-            )
-              setSort(undefined);
-          }}
-        />
-        Mostrar precios y márgenes con gastos fijos repartidos
-      </label>
       {rows.length ? (
         <div className="max-h-[68dvh] overflow-auto rounded-[9px] border border-line">
           <table
@@ -234,13 +244,23 @@ export function CostComparison({
                 const selected = [...new Set(labels)].join(" · ");
                 const [label, tone, tint] = signals[marginSignal(a)];
                 return (
-                  <tr key={product.id} className="group hover:bg-surface">
+                  <tr
+                    key={product.id}
+                    className="group cursor-pointer hover:bg-surface"
+                    onClick={(event) => {
+                      if (
+                        !(event.target as Element).closest("button, a") &&
+                        !window.getSelection()?.toString()
+                      )
+                        open(product.id);
+                    }}
+                  >
                     <th
                       scope="row"
                       className="sticky left-0 z-10 w-1/4 min-w-36 bg-white px-3 py-2 text-left font-normal group-hover:bg-surface sm:min-w-52"
                     >
                       <button
-                        className="block min-h-8 text-left font-bold text-blue hover:underline"
+                        className="block min-h-11 text-left font-bold text-blue hover:underline"
                         onClick={() => open(product.id)}
                         type="button"
                       >

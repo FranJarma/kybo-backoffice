@@ -138,6 +138,16 @@ export const navigation = [
     parent: "products",
   },
   {
+    id: "ingredient-costs",
+    area: "Productos",
+    label: "Costos de ingredientes",
+    href: "/products/ingredients/costs",
+    parent: "products",
+    icon: "Boxes",
+    access: "admin",
+    sidebar: false,
+  },
+  {
     id: "recipes",
     area: "Productos",
     label: "Fichas técnicas",
@@ -250,7 +260,7 @@ export const navigation = [
   {
     id: "costing",
     area: "Finanzas",
-    label: "Costeo y precios",
+    label: "Rentabilidad y costos",
     href: "/finance/costing",
     icon: "WalletCards",
     access: "admin",
@@ -351,6 +361,8 @@ export function visibleNavigation(actor: NavigationAccess) {
 export function navigationIsActive(href: string, path: string) {
   return (
     href === path ||
+    (href === "/products/ingredients" &&
+      path === "/products/ingredients/costs") ||
     (href === "/products/modifiers" && path === "/products/combo-groups")
   );
 }

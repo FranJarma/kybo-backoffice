@@ -1,4 +1,5 @@
 "use client";
+import { useUrlQuery } from "@/components/ui/use-query-state";
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -315,6 +316,7 @@ export function CostOrders({ settings, items, change, quote }: Props) {
   );
 }
 export function LocalInputs({ settings, items, change, quote }: Props) {
+  const { updateQuery } = useUrlQuery();
   const [filter, setFilter] = useState("");
   const [view, setView] = useState("all");
   const local = settings.local ?? [];
@@ -327,7 +329,11 @@ export function LocalInputs({ settings, items, change, quote }: Props) {
         .toLocaleLowerCase("es-AR")
         .includes(filter.toLocaleLowerCase("es-AR")) &&
       (view === "all" ||
-        (view === "missing" && !item.cost) ||
+        (view === "missing" &&
+          (quote.unpriced.has(item.id) ||
+            !(quote.overrides.has(item.id)
+              ? quote.overrides.get(item.id)
+              : item.cost))) ||
         (view === "edited" && local.some((l) => l.itemId === item.id))),
   );
   function patch(itemId: string, data: Partial<QuoteLine>) {
@@ -347,8 +353,9 @@ export function LocalInputs({ settings, items, change, quote }: Props) {
       <h2 className="text-lg font-bold">Costos locales de reposición</h2>
       <p className="text-sm text-muted">
         Cargá el precio total en pesos y el contenido. Por ejemplo, para seis
-        botellas de 1,5 L ingresá 9 L. Guardar aplica estos valores en Costeo y
-        precios. Las compras y el valor contable del stock se conservan.
+        botellas de 1,5 L ingresá 9 L. Al guardar se actualizan los costos de
+        reposición de los ingredientes. Las compras y el valor contable del
+        stock se conservan.
       </p>
       <div className="flex flex-wrap gap-3">
         <input
@@ -405,12 +412,35 @@ export function LocalInputs({ settings, items, change, quote }: Props) {
                 {item.name}
               </Link>
               <p className="mt-1 text-xs text-muted">
-                Kybo · {display(item.cost)}
+                Referencia · {display(item.cost)}
               </p>
+              <button
+                type="button"
+                className="min-h-11 font-semibold text-blue hover:underline"
+                aria-label={"Ver histórico de " + item.name}
+                onClick={() =>
+                  updateQuery(
+                    { view: "history", ingredient: item.id },
+                    "replace",
+                  )
+                }
+              >
+                Ver histórico
+              </button>
             </div>
             {imported ? (
               <p className="col-span-2 text-sm text-muted sm:col-span-4">
-                Se administra en Pedidos de Bolivia.
+                Reposición ·{" "}
+                <strong className="text-brand">
+                  {display(quote.overrides.get(item.id) ?? null)}
+                </strong>{" "}
+                <button
+                  type="button"
+                  className="min-h-11 font-semibold text-blue underline"
+                  onClick={() => updateQuery({ view: "imports" }, "replace")}
+                >
+                  Revisar pedido de Bolivia
+                </button>
               </p>
             ) : (
               <>

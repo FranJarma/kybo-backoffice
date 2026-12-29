@@ -64,6 +64,8 @@ const source: Record<string, string> = {
 const field = "form-control min-w-0 w-full";
 const panel = "rounded-[13px] border border-line bg-white p-4";
 type Props = {
+  active: boolean;
+  settingsOpen: boolean;
   fudo: boolean;
   compare: boolean;
   weekly: boolean;
@@ -80,11 +82,15 @@ export function CostRecipes({
   settings,
   change,
   quote,
+  active,
+  settingsOpen,
   fudo,
   compare,
   weekly,
 }: Props) {
   const { query, updateQuery } = useUrlQuery();
+  const products = active && !settingsOpen && !fudo && !compare && !weekly;
+  const detail = products && !!query.get("product");
   const [channel, setChannel] = useState<SaleChannel>("counter");
   const [method, setMethod] = useState(
     snapshot.methods.find((m) => m.percent === "0.00")?.id ??
@@ -373,7 +379,9 @@ export function CostRecipes({
         <div
           className={
             "mt-3 grid gap-3 " +
-            (compare || taxEdited ? "sm:grid-cols-2" : "sm:grid-cols-3")
+            (compare || settingsOpen || taxEdited
+              ? "sm:grid-cols-2"
+              : "sm:grid-cols-3")
           }
         >
           <CostField
@@ -392,7 +400,7 @@ export function CostRecipes({
               )
             }
           />
-          {!compare && !taxEdited && (
+          {!compare && !settingsOpen && !taxEdited && (
             <CostField
               label="IIBB (%)"
               value={iibb}
@@ -444,15 +452,41 @@ export function CostRecipes({
   );
   return (
     <div className="space-y-4">
-      {!fudo && !compare && !weekly && controls}
-      {!compare && taxEdited && <div className={panel}>{taxFields}</div>}
-      {!fudo && !weekly && !blocked && results.length > 0 && (
+      {settingsOpen && (
+        <>
+          {controls}
+          <section className={panel}>
+            <h3 className="mb-3 font-semibold">Impuestos para la simulación</h3>
+            {taxFields}
+          </section>
+          {scenarios}
+        </>
+      )}
+      {detail && (
+        <Button
+          variant="outline"
+          onClick={() => updateQuery({ product: null }, "replace")}
+        >
+          Volver a productos y precios
+        </Button>
+      )}
+      {products && (
+        <details className={panel}>
+          <summary className="cursor-pointer text-sm font-semibold">
+            Simular precios, canal y porciones
+          </summary>
+          <div className="mt-3 space-y-3">
+            {controls}
+            {scenarios}
+          </div>
+        </details>
+      )}
+      {products && taxEdited && <div className={panel}>{taxFields}</div>}
+      {products && !blocked && results.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-muted">
-            {results.length} productos y combos · {scenario}
-          </p>
+          <p className="text-sm text-muted">{scenario}</p>
           <div className="flex flex-wrap gap-2">
-            {!compare && selected && (
+            {detail && selected && (
               <Button
                 variant="outline"
                 onClick={async () => {
@@ -477,7 +511,12 @@ export function CostRecipes({
       )}
       <MonthlyProjection
         key={weekRevision}
-        active={compare || weekly}
+        active={compare || weekly || products}
+        productsOnly={products}
+        detail={detail}
+        showProducts={() =>
+          updateQuery({ view: "recipes", product: null }, "replace")
+        }
         taxFields={taxFields}
         taxEdited={taxEdited}
         resetTaxes={resetTaxes}
@@ -497,10 +536,6 @@ export function CostRecipes({
                   rates={simulation.overrides}
                   settings={settings}
                   blocked={blocked}
-                  updateFudo={() => {
-                    updateQuery({ view: "fudo" }, "replace");
-                    window.scrollTo({ top: 0 });
-                  }}
                 />
               )
             : undefined
@@ -514,13 +549,18 @@ export function CostRecipes({
         openRecipe={openRecipe}
       >
         {compare && (
-          <InventoryAudit
-            branchId={snapshot.branchId}
-            results={results}
-            items={snapshot.items}
-            rates={simulation.overrides}
-            blocked={blocked}
-          />
+          <details className={panel}>
+            <summary className="cursor-pointer font-semibold">
+              Compras y consumo del período
+            </summary>
+            <InventoryAudit
+              branchId={snapshot.branchId}
+              results={results}
+              items={snapshot.items}
+              rates={simulation.overrides}
+              blocked={blocked}
+            />
+          </details>
         )}
         <details className={panel} key="assumptions">
           <summary className="cursor-pointer text-sm font-semibold">
@@ -546,13 +586,12 @@ export function CostRecipes({
         scenario={scenario}
         open={openRecipe}
       />
-      {!fudo && !compare && !weekly && scenarios}
       {weekly && scenarios}
-      {fudo || weekly || tax.error ? null : blocked ? (
+      {!products || tax.error ? null : blocked ? (
         <p className="text-sm text-muted">
           Corregí los datos indicados para volver a calcular los precios.
         </p>
-      ) : compare ? null : (
+      ) : !detail ? null : (
         <>
           {incomplete.length > 0 && (
             <details className={panel}>
@@ -676,6 +715,20 @@ export function CostRecipes({
                         : statuses[status(a.contribution)]}
                     </p>
                   </div>
+                  {product.recipe && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link
+                        href={
+                          "/products/recipes?q=" +
+                          encodeURIComponent(product.name)
+                        }
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        Ver ficha técnica
+                      </Link>
+                    </Button>
+                  )}
                   <Button size="sm" variant="outline" asChild>
                     <Link
                       href={"/products?record=" + product.id}

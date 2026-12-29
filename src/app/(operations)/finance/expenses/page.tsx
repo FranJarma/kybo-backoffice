@@ -5,6 +5,7 @@ export default async function ExpensesPage() {
   const actor = await requireManagerPage();
   return (
     <ExpensesManager
+      canRegister={actor.role === "admin" && actor.accountKind !== "store"}
       initialMonth={businessDate(new Date(), actor.timeZone!).slice(0, 7)}
     />
   );

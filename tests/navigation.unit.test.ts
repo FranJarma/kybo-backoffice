@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   navigation,
+  canNavigate,
   visibleNavigation,
   breadcrumbs,
   legacyRedirects,
@@ -39,6 +40,27 @@ describe("navegación por áreas", () => {
         (b) => b.label,
       ),
     ).toEqual(["Inicio", "Inventario y compras", "Mínimos de reposición"]);
+  });
+  it("mantiene cuatro vistas de finanzas y anida el editor de costos en ingredientes", () => {
+    const edit = "/products/ingredients/costs";
+    expect(resolveNavigation("/finance/costing")?.label).toBe(
+      "Rentabilidad y costos",
+    );
+    expect(navigationIsActive("/products/ingredients", edit)).toBe(true);
+    expect(breadcrumbs(edit, { role: "admin" }).map((b) => b.label)).toEqual([
+      "Inicio",
+      "Productos",
+      "Costos de ingredientes",
+    ]);
+    const entry = resolveNavigation(edit)!;
+    expect(canNavigate(entry, { role: "admin" })).toBe(true);
+    expect(visibleNavigation({ role: "admin" })).not.toContain(entry);
+    expect(canNavigate(entry, { role: "manager", catalogManager: true })).toBe(
+      false,
+    );
+    expect(canNavigate(entry, { role: "admin", accountKind: "store" })).toBe(
+      false,
+    );
   });
   it("reserva el costeo por receta para administradores", () => {
     for (const role of ["manager", "staff", "admin"])

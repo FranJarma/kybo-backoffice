@@ -86,6 +86,7 @@ const blank = (): DraftLine => ({
   amount: "",
 });
 type Props = {
+  initialKind?: DocumentKind;
   branchId: string;
   items: Ingredient[];
   settings: CostSettings;
@@ -624,6 +625,7 @@ function BranchInvoices(props: Props) {
   );
 }
 function InvoiceForm({
+  initialKind = "historical",
   active,
   started,
   branchId,
@@ -658,7 +660,7 @@ function InvoiceForm({
   );
   const [id] = useState(() => crypto.randomUUID());
   const [payment, setPayment] = useState(() => blankPayment(options.today));
-  const [kind, setKind] = useState<DocumentKind>("historical"),
+  const [kind, setKind] = useState<DocumentKind>(initialKind),
     [vendor, setVendor] = useState(""),
     [supplier, setSupplier] = useState(""),
     [place, setPlace] = useState("");
@@ -778,7 +780,7 @@ function InvoiceForm({
     shipping ||
     photo ||
     day !== options.today ||
-    kind !== "historical" ||
+    kind !== initialKind ||
     lines.length > 1 ||
     lines[0].amount ||
     lines[0].itemId ||

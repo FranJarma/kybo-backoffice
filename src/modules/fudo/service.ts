@@ -53,6 +53,7 @@ export async function getSupplyInputs(db: AppDb, actor: Actor) {
         .select({
           id: purchasePresentations.itemId,
           size: min(purchasePresentations.baseQuantity),
+          supplier: suppliers.name,
         })
         .from(purchasePresentations)
         .innerJoin(
@@ -65,7 +66,7 @@ export async function getSupplyInputs(db: AppDb, actor: Actor) {
             isNull(suppliers.archivedAt),
           ),
         )
-        .groupBy(purchasePresentations.itemId);
+        .groupBy(purchasePresentations.itemId, suppliers.id, suppliers.name);
       const lots = await tx
         .select({ lot: inventoryLots, balance: lotLocationBalances })
         .from(lotLocationBalances)
@@ -74,7 +75,21 @@ export async function getSupplyInputs(db: AppDb, actor: Actor) {
           eq(inventoryLots.id, lotLocationBalances.lotId),
         )
         .where(eq(lotLocationBalances.branchId, branchId));
-      const sizes = new Map(options.map((o) => [o.id, o.size]));
+      const vendors = new Map<
+        string,
+        { size: string | null; supplier: string }
+      >();
+      for (const option of options) {
+        const previous = vendors.get(option.id);
+        vendors.set(option.id, {
+          size:
+            previous?.size &&
+            (!option.size || integer(previous.size) < integer(option.size))
+              ? previous.size
+              : option.size,
+          supplier: previous ? "Varios proveedores" : option.supplier,
+        });
+      }
       const stock = new Map<string, bigint>();
       for (const { lot, balance } of lots) {
         const available = availableQuantity(
@@ -91,7 +106,9 @@ export async function getSupplyInputs(db: AppDb, actor: Actor) {
       return catalog.map((i) => ({
         ...i,
         available: six(stock.get(i.id) ?? 0n),
-        size: sizes.get(i.id) ?? null,
+        size: vendors.get(i.id)?.size ?? null,
+        supplier: vendors.get(i.id)?.supplier ?? null,
+        today,
       }));
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

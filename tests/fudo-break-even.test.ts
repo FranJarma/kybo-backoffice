@@ -96,6 +96,12 @@ it("usa la última semana, compara los mismos días y separa tickets de producto
     row("2026-12-21", 2, 400000),
   ];
   const week = salesWeek(products, [row("2026-12-14", 1, 100000), ...sales]);
+  expect(week.trend).toEqual([
+    { day: "2026-12-14", tickets: 1, gross: "1000.00" },
+    { day: "2026-12-15", tickets: 3, gross: "12000.00" },
+    { day: "2026-12-21", tickets: 1, gross: "4000.00" },
+  ]);
+  expect(salesWeek(products, []).trend).toEqual([]);
   expect(week.recorded).toEqual({
     from: "2026-12-14",
     to: "2026-12-21",

@@ -101,6 +101,13 @@ export function PurchasesWorkspace({
         <div className="flex flex-wrap gap-3">
           {canCost && !locked && (
             <Button variant="outline" asChild>
+              <Link href="/products/ingredients/costs?view=imports">
+                Pedidos de Bolivia
+              </Link>
+            </Button>
+          )}
+          {canCost && !locked && (
+            <Button variant="outline" asChild>
               <Link href="/finance/costing?view=invoices">
                 Facturas y gastos
               </Link>

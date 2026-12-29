@@ -126,7 +126,10 @@ test("admin simulates BOB, local costs and selling price before a single version
   await page.route("**/*", (route) => {
     const req = route.request(),
       url = new URL(req.url());
-    if (url.pathname === "/__costing")
+    if (
+      url.pathname === "/__costing" ||
+      url.pathname === "/products/ingredients/costs"
+    )
       return route.fulfill({
         contentType: "text/html",
         body:
@@ -263,6 +266,8 @@ test("admin simulates BOB, local costs and selling price before a single version
               purchasable: true,
               size: "12000.000000",
               available: "9000.000000",
+              today: "2026-05-03",
+              supplier: "Lechería",
             },
             {
               id: "cup",
@@ -283,6 +288,10 @@ test("admin simulates BOB, local costs and selling price before a single version
             links: [],
             tickets: 50,
             ticket: "3000.00",
+            trend: [
+              { day: "2026-05-01", gross: "90000.00", tickets: 30 },
+              { day: "2026-05-02", gross: "60000.00", tickets: 20 },
+            ],
             recorded: {
               from: "2026-05-01",
               to: "2026-05-02",
@@ -329,6 +338,18 @@ test("admin simulates BOB, local costs and selling price before a single version
   const summary = page.getByRole("region", {
     name: "Rentabilidad del negocio",
   });
+  await expect(page.getByRole("tab")).toHaveText([
+    "Rentabilidad",
+    "Productos y precios",
+    "Plan de compras",
+    "Control de consumo",
+  ]);
+  await expect(
+    summary.getByRole("figure", { name: "Evolución de ventas de Fudo" }),
+  ).toBeVisible();
+  await page
+    .getByText("Compras y consumo del período", { exact: true })
+    .click();
   const audit = page.getByRole("region", { name: "Compras y consumo" });
   await expect(audit).toContainText("Sin compras registradas");
   await expect(audit).toContainText("Faltan conteos comparables");
@@ -344,6 +365,24 @@ test("admin simulates BOB, local costs and selling price before a single version
   const table = page.getByRole("table", {
     name: "Comparación por unidad vendida",
   });
+  const list = () => tab("Productos y precios").click();
+  const showDetail = async () => {
+    await list();
+    await table.getByRole("button", { name: "Latte", exact: true }).click();
+  };
+  const home = () => tab("Rentabilidad").click();
+  const action = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const scenario = async () => {
+    await home();
+    const toggle = summary
+      .locator("summary")
+      .filter({ hasText: "Simular escenario" });
+    if (!(await summary.getByLabel("Ticket promedio ($)").isVisible()))
+      await toggle.click();
+  };
+  await expect(table).toHaveCount(0);
+  await list();
   await expect(table).toContainText("292,34");
   await table.getByRole("button", { name: "Ver cálculo de Latte" }).click();
   const explanation = page.getByRole("dialog", {
@@ -352,23 +391,33 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(explanation).toContainText("Venta neta");
   await expect(explanation).toContainText("29.234,00");
   await page.keyboard.press("Escape");
+  await scenario();
   await summary.getByRole("button", { name: "Probar sin impuestos" }).click();
   await expect(summary.getByLabel("IVA simulado (%)")).toHaveValue("0");
   await expect(summary.getByLabel("IIBB simulado (%)")).toHaveValue("0");
+  await expect(summary).not.toContainText("IIBB estimado");
+  await list();
   await expect(table).toContainText("577,46");
   await expect(table).toContainText("57.746,00");
-  await expect(summary).not.toContainText("IIBB estimado");
+  await scenario();
   await summary.getByLabel("IVA simulado (%)").fill("10,5");
   await summary.getByLabel("IIBB simulado (%)").fill("4");
+  await list();
   await expect(table).toContainText("380,63");
+  await scenario();
   await summary.getByLabel("IVA simulado (%)").fill("101");
   await expect(summary).toContainText("tasa de IVA admitida");
   await expect(table).toHaveCount(0);
   await summary.getByRole("button", { name: "Restablecer simulación" }).click();
+  await list();
   await expect(table).toContainText("292,34");
+  await home();
   await expect(
     page.getByRole("button", { name: "Guardar costeo" }),
   ).toHaveCount(0);
+  await page
+    .getByText("Compras y consumo del período", { exact: true })
+    .click();
   await audit.getByRole("button", { name: "Control de consumo" }).click();
   const control = page.getByRole("region", { name: "Control de consumo" });
   const measured = control.getByRole("row").filter({ hasText: "Leche" });
@@ -411,12 +460,14 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(measured).toBeVisible();
   await control.getByRole("button", { name: "Actualizar consumo" }).click();
   await expect(measured).toBeVisible();
-  await tab("Compras semanales").click();
+  await tab("Plan de compras").click();
   const planner = page.getByRole("region", {
     name: "Simulador de compras semanales",
   });
   await expect(planner).toContainText("100 productos");
-  const milkPlan = planner.getByRole("row").filter({ hasText: "Leche" });
+  const milkPlan = planner.getByRole("row").filter({
+    has: page.getByRole("rowheader", { name: "Leche", exact: true }),
+  });
   await expect(milkPlan).toContainText("20 L");
   await expect(milkPlan).toContainText("24 L");
   await expect(milkPlan.getByRole("cell").first()).toContainText("24 L");
@@ -430,6 +481,12 @@ test("admin simulates BOB, local costs and selling price before a single version
     planner.getByRole("columnheader", { name: "A cubrir" }),
   ).toBeVisible();
   await expect(milkPlan).toContainText("16.200,00");
+  await expect(milkPlan).toContainText("3 días");
+  await expect(milkPlan).toContainText("Hoy");
+  await planner.getByLabel("Agrupar por proveedor").check();
+  await expect(
+    planner.getByRole("row").filter({ hasText: "Lechería" }),
+  ).toContainText("16.200,00");
   await planner.getByLabel("Disponible de Leche").fill("20");
   await expect(milkPlan).toContainText("Cubierto");
   await planner.getByLabel("Reserva extra (%)").fill("10");
@@ -438,12 +495,10 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(milkPlan).toContainText("6.750,00");
   await planner.getByLabel("Por envase de Leche").fill("0");
   await expect(planner).toContainText("Revisá el tamaño");
-  await planner
-    .getByRole("button", { name: "Actualizar ventas de Fudo" })
-    .click();
+  await page.getByRole("button", { name: "Actualizar ventas de Fudo" }).click();
   await expect(page.getByRole("button", { name: "Abrir Excel" })).toBeVisible();
   expect(writes).toHaveLength(0);
-  await tab("Facturas y gastos").click();
+  await action("Registrar comprobante");
   await page.locator("summary").filter({ hasText: "Lechería" }).click();
   await page.getByRole("button", { name: "Ver impacto", exact: true }).click();
   const preview = page.getByRole("dialog", {
@@ -478,10 +533,10 @@ test("admin simulates BOB, local costs and selling price before a single version
   await approval.getByRole("button", { name: "Cancelar" }).click();
   await expect(approval).toBeHidden();
   expect(writes).toHaveLength(0);
-  await tab("Rentabilidad").click();
+  await scenario();
   await summary.getByLabel("Ticket promedio ($)").fill("12000");
   await expect(summary).toContainText("Ganancia estimada");
-  await page.getByRole("tab", { name: "Costos por producto" }).click();
+  await showDetail();
   const detail = page.getByRole("region", { name: "Análisis de la receta" });
   await expect(detail).toContainText("Margen $");
   await expect(detail).toContainText("Margen %");
@@ -492,11 +547,13 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(detail).toContainText("922,54");
   await expect(detail).toContainText("2.300,00");
   await page.getByRole("tab", { name: "Rentabilidad" }).click();
+  await scenario();
+  await expect(summary.getByLabel("Ticket promedio ($)")).toHaveValue("12000");
+  await list();
   const comparison = page.getByRole("table", {
     name: "Comparación por unidad vendida",
   });
   await expect(comparison).toContainText("922,54");
-  await expect(summary.getByLabel("Ticket promedio ($)")).toHaveValue("12000");
   await page
     .getByLabel("Mostrar precios y márgenes con gastos fijos repartidos")
     .check();
@@ -507,14 +564,18 @@ test("admin simulates BOB, local costs and selling price before a single version
   ).toHaveAttribute("aria-sort", "ascending");
   await comparison.getByRole("button", { name: "Latte", exact: true }).click();
   await expect(detail).toBeVisible();
+  await action("Configuración del costeo");
   await page.getByLabel("Pesos por 1 Bs").fill("0");
   await expect(detail).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Guardar costeo" }),
   ).toBeDisabled();
   await page.getByLabel("Pesos por 1 Bs").fill("180");
+  await showDetail();
   await expect(detail).toContainText("953,74");
-  await page.getByRole("tab", { name: "Pedidos de Bolivia" }).click();
+  await action("Configuración del costeo");
+  await action("Gestionar costos de ingredientes");
+  await action("Pedidos de Bolivia");
   await expect(page.getByText(/1.179.600,00/)).toBeVisible();
   await expect(page.getByText(/1.236.000,00/)).toBeVisible();
   const cup = page.getByRole("group", { name: "Vaso de 500 ml con tapa" });
@@ -568,12 +629,15 @@ test("admin simulates BOB, local costs and selling price before a single version
   await approval.getByRole("button", { name: "Cancelar" }).click();
   expect(writes).toHaveLength(0);
   await cup.getByLabel("Cálculo").selectOption("shipment");
-  await page.getByRole("tab", { name: "Costos locales" }).click();
+  await action("Costos locales");
   await page.getByLabel("Precio total ($)").fill("3000");
   await page.getByLabel("Contenido (L)").fill("1,5");
-  await page.getByRole("tab", { name: "Costos por producto" }).click();
+  await showDetail();
   await expect(detail).toContainText("1.083,74");
-  await page.getByRole("tab", { name: "Frecuencia de compra" }).click();
+  await tab("Plan de compras").click();
+  await page
+    .getByText("Simular frecuencia de compra y flete de Bolivia")
+    .click();
   await page.getByLabel("Segundo flete ($)").fill("240000");
   await page.getByLabel("Un solo flete semanal ($)").fill("480000");
   await expect(page.getByText(/600.000,00/)).toBeVisible();
@@ -598,7 +662,7 @@ test("admin simulates BOB, local costs and selling price before a single version
     },
   });
 
-  await page.getByRole("tab", { name: "Ventas de Fudo" }).click();
+  await action("Actualizar ventas de Fudo");
   const cells = [
     ["Fecha", "Producto", "Cantidades vendidas", "Monto total"],
     ["46143", "Latte", "2", "8000"],
@@ -692,6 +756,35 @@ test("admin simulates BOB, local costs and selling price before a single version
     .getByRole("button", { name: "Ver receta de Café de prueba" })
     .click();
   await expect(detail).toContainText("1.083,74");
-  await page.getByRole("tab", { name: "Ventas de Fudo" }).click();
+  await action("Actualizar ventas de Fudo");
   await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
+  await page.goto("/products/ingredients/costs");
+  await page.addScriptTag({ path: file });
+  await expect(
+    page.getByRole("heading", { name: "Costos de ingredientes" }),
+  ).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await action("Ver histórico de Leche");
+  await expect(history).toContainText("1.350,00");
+  await history.getByText(/Productos que lo usan/).click();
+  await expect(history.getByRole("link", { name: "Latte" })).toHaveAttribute(
+    "href",
+    "/finance/costing?view=recipes&product=latte",
+  );
+  await action("Pedidos de Bolivia");
+  await expect(cup).toContainText("652,54");
+  await page.goto("/__costing?view=frequency");
+  await page.addScriptTag({ path: file });
+  await expect(tab("Plan de compras")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Segundo flete ($)")).toBeVisible();
+  await page.goto("/__costing?view=invoices&kind=expense");
+  await page.addScriptTag({ path: file });
+  await action("Carga manual");
+  await expect(
+    page.getByRole("radio", { name: "Gasto general" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("radio", { name: "Ingresar stock" }),
+  ).not.toBeChecked();
+  expect(writes).toHaveLength(1);
 });

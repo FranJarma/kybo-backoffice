@@ -405,7 +405,7 @@ export function FudoReports({
             Repetí con el segundo archivo.
           </li>
           <li>
-            Rentabilidad y Compras semanales usan los últimos siete días del
+            Rentabilidad y Plan de compras usan los últimos siete días del
             informe de Productos con el corte más reciente. Ventas completa los
             tickets si coinciden los días y la fecha final.
           </li>
