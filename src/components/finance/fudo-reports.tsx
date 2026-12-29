@@ -28,6 +28,8 @@ import { vatRates } from "@/modules/pricing/amounts";
 import { ingredientUsage } from "@/modules/fudo/consumption";
 import { FudoConsumption, type StockDraft } from "./fudo-consumption";
 
+import { PaymentPanel, TerminalEditor } from "./fudo-payments";
+import type { TerminalRecord, Payments } from "@/modules/fudo/payments";
 const date = (iso: string) => iso.split("-").reverse().join("/");
 const pesos = (n: number) => cents(BigInt(n));
 const panel =
@@ -249,9 +251,15 @@ async function request<T>(
   id?: string,
   body?: unknown,
   signal?: AbortSignal,
+  terminal = false,
 ): Promise<T> {
   const response = await fetch(
-    "/api/finance/fudo" + (id ? "?id=" + encodeURIComponent(id) : ""),
+    "/api/finance/fudo" +
+      (terminal
+        ? "?projection=terminal"
+        : id
+          ? "?id=" + encodeURIComponent(id)
+          : ""),
     {
       method: body ? "POST" : "GET",
       headers: {
@@ -286,6 +294,30 @@ export function FudoReports({
   const [history, setHistory] = useState<ReportHeader[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [links, setLinks] = useState<Mapping>([]);
+  const [payments, setPayments] = useState<Payments>();
+  const [terminal, setTerminal] = useState<TerminalRecord | null>();
+  const [configError, setConfigError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    request<TerminalRecord | null>(
+      branchId,
+      undefined,
+      undefined,
+      controller.signal,
+      true,
+    )
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setConfigError(false);
+        setTerminal(data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setConfigError(true);
+      });
+    return () => controller.abort();
+  }, [active, branchId, retry]);
   const [error, setError] = useState(""),
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
@@ -294,7 +326,6 @@ export function FudoReports({
   const [editing, setEditing] = useState(""),
     [unlinked, setUnlinked] = useState(false);
   const [editingCost, setEditingCost] = useState("");
-  const [retry, setRetry] = useState(0);
   const [stock, setStock] = useState<StockDraft>({});
   const [ticket, setTicket] = useState("");
   const [monthlyTickets, setMonthlyTickets] = useState("");
@@ -304,7 +335,9 @@ export function FudoReports({
   const planned = parseCount(monthlyTickets);
   const dirty =
     !!draft &&
-    (!draft.header || JSON.stringify(draft.links) !== JSON.stringify(links));
+    (!draft.header ||
+      payments !== draft.report.payments ||
+      JSON.stringify(draft.links) !== JSON.stringify(links));
   useEffect(() => {
     if (!active || history !== null) return;
     const controller = new AbortController();
@@ -378,6 +411,7 @@ export function FudoReports({
       : null;
   function show(data: Draft) {
     setDraft(data);
+    setPayments(data.report.payments);
     setStock({});
     setLinks(data.links);
     setFrom("");
@@ -410,7 +444,11 @@ export function FudoReports({
       const result = await request<SavedReport & { duplicate: boolean }>(
         branchId,
         undefined,
-        { report: draft.report, links, revision: draft.header?.revision ?? 0 },
+        {
+          report: { ...draft.report, payments },
+          links,
+          revision: draft.header?.revision ?? 0,
+        },
       );
       if (!result.duplicate || !links.length) setLinks(result.links);
       else
@@ -419,6 +457,29 @@ export function FudoReports({
           ...links,
         ]);
       setDraft(result);
+      const existing = result.report.payments;
+      const rowKey = (p: Payments) =>
+        JSON.stringify(
+          p.rows
+            .map((r) => [r.day, r.name, r.amount, r.units].join("|"))
+            .sort(),
+        );
+      const replace = !!(
+        result.duplicate &&
+        payments &&
+        existing &&
+        rowKey(existing) !== rowKey(payments)
+      );
+      setPayments(
+        replace && payments
+          ? {
+              ...payments,
+              methods: payments.methods.map(
+                (m) => existing?.methods.find((e) => e.name === m.name) ?? m,
+              ),
+            }
+          : existing,
+      );
       onSaved();
       setHistory((old) =>
         old
@@ -426,9 +487,13 @@ export function FudoReports({
           : null,
       );
       setNote(
-        result.duplicate
-          ? "Este informe ya estaba guardado. Se conservó una sola copia. Revisá los vínculos antes de actualizarlos."
-          : "Informe guardado para los administradores de esta sucursal.",
+        replace
+          ? "Ya existe el mismo total de Ventas con otro detalle de pagos. Revisalo y guardá los cambios para reemplazar solo ese detalle."
+          : result.duplicate && result.report.kind === "sales"
+            ? "Ventas ya estaba guardado. Se conservan los medios de pago y la configuración guardada."
+            : result.duplicate
+              ? "Este informe ya estaba guardado. Se conservó una sola copia. Revisá los vínculos antes de actualizarlos."
+              : "Informe guardado para los administradores de esta sucursal.",
       );
     });
   }
@@ -491,8 +556,10 @@ export function FudoReports({
                 <Button
                   variant="outline"
                   onClick={() => {
-                    if (draft?.header) setLinks(draft.links);
-                    else setDraft(null);
+                    if (draft?.header) {
+                      setLinks(draft.links);
+                      setPayments(draft.report.payments);
+                    } else setDraft(null);
                     setEditing("");
                     setEditingCost("");
                     setNote("");
@@ -511,9 +578,9 @@ export function FudoReports({
         <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
           <li>
             En Fudo, exportá <strong>Productos</strong> (hoja Detalle) y{" "}
-            <strong>Ventas</strong> (hoja Evolución de ventas) en formato .xlsx.
-            Usá las mismas fechas en ambos archivos. Podés importar el mes
-            completo.
+            <strong>Ventas</strong> (hojas Evolución de ventas y Medios de pago)
+            en formato .xlsx. Usá las mismas fechas en ambos archivos. Podés
+            importar el mes completo.
           </li>
           <li>
             Elegí <strong>Abrir Excel</strong>, revisá las cantidades y los
@@ -555,7 +622,7 @@ export function FudoReports({
         ) : null}
         <p className="text-xs leading-relaxed text-muted">
           El Excel se lee en este dispositivo. Al guardar se conserva el detalle
-          de productos o los totales por hora de todo el archivo. Acá podés
+          de productos o los totales por hora y medio de pago. Acá podés
           consultar cada informe por separado.
         </p>
         {busy && (
@@ -585,6 +652,41 @@ export function FudoReports({
           </p>
         )}
       </section>
+      {configError ? (
+        <p className="text-sm text-amber-900">
+          No se pudo consultar la configuración del posnet.{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => setRetry(retry + 1)}
+          >
+            Reintentar
+          </button>
+        </p>
+      ) : (
+        terminal !== undefined && (
+          <TerminalEditor
+            record={terminal}
+            key={branchId + "-" + (terminal?.revision ?? 0)}
+            save={(data) =>
+              void load(async () => {
+                const result = await request<TerminalRecord>(
+                  branchId,
+                  undefined,
+                  data,
+                  undefined,
+                  true,
+                );
+                setTerminal(result);
+                onSaved();
+                setNote(
+                  "Configuración de Openpay guardada. Rentabilidad se recalculó para esta sucursal.",
+                );
+              })
+            }
+          />
+        )
+      )}
       {draft && totals && (
         <section className={panel}>
           <div className="flex flex-wrap items-end justify-between gap-2">
@@ -1046,6 +1148,14 @@ export function FudoReports({
                 </>
               ) : (
                 <>
+                  <PaymentPanel
+                    payments={payments}
+                    report={draft.report}
+                    config={configError ? undefined : terminal?.settings}
+                    onChange={setPayments}
+                    from={from}
+                    to={to}
+                  />
                   <p className="text-sm">
                     La hora de mayor facturación fue {totals.groups[0].name} con{" "}
                     <strong>{money(pesos(totals.groups[0].amount))}</strong>.

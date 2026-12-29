@@ -73,6 +73,7 @@ export async function ingredientHistory(
           photoId: sql<
             string | null
           >`case when ${docs.photoKey} is not null then ${docs.id} end`,
+          documentLines: docs.lines,
           itemId: lines.itemId,
           name: lines.itemName,
           unit: lines.baseUnit,
@@ -116,6 +117,7 @@ export async function ingredientHistory(
         vendor,
         number,
         photoId,
+        documentLines,
         ...line
       } of incoming) {
         const prev = byReceipt.get(id);
@@ -128,7 +130,7 @@ export async function ingredientHistory(
             number: number ?? "",
             photoId,
             historical: false,
-            line,
+            line: documentLines?.find((l) => l.itemId === line.itemId) ?? line,
           });
         else {
           const p = prev.line;

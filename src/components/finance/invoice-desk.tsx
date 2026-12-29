@@ -25,6 +25,7 @@ import { SearchCombobox } from "@/components/ui/search-combobox";
 import {
   factor,
   invoiceBalance,
+  localAmount,
   sameReplacement,
   invoiceLines,
   landed,
@@ -73,7 +74,65 @@ import {
   PaymentReview,
   paymentPreview,
 } from "./invoice-payment";
+import {
+  splitInvoiceVat,
+  type InvoiceVat,
+  type VatDraft,
+} from "@/modules/pricing/invoice-vat";
+import { vatRates } from "@/modules/pricing/amounts";
 const route = "/api/finance/invoices";
+function VatSummary({ vat }: { vat: InvoiceVat }) {
+  return (
+    <section className="space-y-2 rounded-lg bg-surface p-3 text-sm">
+      <h4 className="font-bold">
+        Factura A ·{" "}
+        {vat.creditable ? "IVA computable" : "IVA incluido en el costo"}
+      </h4>
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          ["Neto sin IVA", vat.net],
+          ["IVA discriminado", vat.tax],
+          ["Crédito fiscal", vat.credit],
+          ["Costo", vat.cost],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-muted">{label}</dt>
+            <dd className="break-all font-semibold tabular-nums">
+              {money(value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+function RateField({
+  label,
+  value,
+  change,
+}: {
+  label: string;
+  value: VatDraft["rate"];
+  change: (v: VatDraft["rate"]) => void;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-[13px] font-semibold">
+      {label}
+      <Select
+        className="form-control"
+        optionOrder="preserve"
+        value={value}
+        onChange={(e) => change(e.target.value as VatDraft["rate"])}
+      >
+        {vatRates.map((r) => (
+          <option value={r} key={r}>
+            {localAmount(r)} %
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
+}
 const kinds = {
   receipt: "Compra con ingreso de stock",
   historical: "Compra ya incluida en el stock",
@@ -236,6 +295,9 @@ function BranchInvoices(props: Props) {
     setFailure("");
     setRefresh((x) => x + 1);
   };
+  const withVat = history.flatMap((d) => (d.vat ? [d.vat] : []));
+  const vatTotal = (key: "tax" | "credit") =>
+    money(cents(withVat.reduce((s, v) => s + integer(v[key]), 0n)));
   const purchases = history.filter((v) => v.kind !== "expense");
   const sum = (entries: Invoice[]) =>
     entries.length === 0
@@ -403,6 +465,12 @@ function BranchInvoices(props: Props) {
                     "Gastos generales",
                     sum(history.filter((v) => v.kind === "expense")),
                   ],
+                  ...(withVat.length
+                    ? [
+                        ["IVA de facturas A", vatTotal("tax")],
+                        ["Crédito fiscal registrado", vatTotal("credit")],
+                      ]
+                    : []),
                 ].map(([label, value]) => (
                   <div
                     className="flex flex-wrap items-baseline gap-2 text-sm text-muted"
@@ -531,6 +599,7 @@ function BranchInvoices(props: Props) {
                         </a>
                       )}
                     </div>
+                    {doc.vat && <VatSummary vat={doc.vat} />}
                     {doc.lines.map((l, i) => {
                       const item = items.find((k) => k.id === l.itemId),
                         next = landed(l),
@@ -552,6 +621,11 @@ function BranchInvoices(props: Props) {
                               ).toFixed(6),
                             )}{" "}
                             {unitLabel(l.unit)} · {money(l.amount)}
+                            {l.vat &&
+                              " · IVA " +
+                                localAmount(l.vat.rate) +
+                                " % · " +
+                                money(l.vat.tax)}
                             {l.link && (
                               <p className="mt-1 break-words text-[13px] text-muted">
                                 Vinculación confirmada · {l.link.key}
@@ -659,6 +733,15 @@ function InvoiceForm({
     [],
   );
   const [id] = useState(() => crypto.randomUUID());
+  const [invoiceA, setInvoiceA] = useState(false);
+  const [tax, setTax] = useState<VatDraft>({
+    basis: "gross",
+    rate: "21.00",
+    rates: [],
+    shippingRate: "21.00",
+    creditable: false,
+    printed: "",
+  });
   const [payment, setPayment] = useState(() => blankPayment(options.today));
   const [kind, setKind] = useState<DocumentKind>(initialKind),
     [vendor, setVendor] = useState(""),
@@ -736,7 +819,7 @@ function InvoiceForm({
     setError("");
   }
   const allocation =
-    !allocated && purchase
+    !allocated && purchase && !invoiceA
       ? reconcileAdjustments(lines, adjustments, shipping, total)
       : null;
   function refreshCatalog() {
@@ -744,20 +827,35 @@ function InvoiceForm({
       .then(refreshOptions)
       .catch((e) => setError(errorText(e)));
   }
-  const freight = readAmount(shipping || "0");
-  let preview: InvoiceLine[] = [];
-  let reason = "";
-  if (purchase) {
-    try {
-      if (!freight) throw new Error("Revisá el flete.");
-      preview = invoiceLines(lines, available, freight);
-      if (new Set(lines.map((l) => l.itemId)).size !== lines.length)
-        reason = "Agrupá los renglones repetidos del mismo insumo.";
-    } catch (e) {
-      reason = errorText(e);
-    }
-  }
   const typedTotal = readAmount(total, 2, true);
+  const draftVat: VatDraft | undefined = invoiceA
+    ? {
+        ...tax,
+        basis: purchase ? tax.basis : "gross",
+        rates: purchase ? drafts.map((l) => l.vatRate ?? tax.rate) : [],
+      }
+    : undefined;
+  const netEntry = draftVat?.basis === "net";
+  let freight = readAmount(purchase ? shipping || "0" : "0");
+  let preview: InvoiceLine[] = [];
+  let breakdown: InvoiceVat | null = null;
+  let reason = "";
+  try {
+    if (!freight) throw new Error("Revisá el flete.");
+    const split = splitInvoiceVat(
+      purchase ? invoiceLines(lines, available, freight) : [],
+      freight,
+      typedTotal,
+      draftVat,
+    );
+    preview = split.lines;
+    freight = split.shipping;
+    breakdown = split.vat;
+    if (purchase && new Set(lines.map((l) => l.itemId)).size !== lines.length)
+      reason = "Agrupá los renglones repetidos del mismo insumo.";
+  } catch (e) {
+    reason = errorText(e);
+  }
   const settlement = paymentPreview(payment, typedTotal, options);
   const matches =
     preview.length > 0 && !!freight && totalOf(preview, freight) === typedTotal;
@@ -766,10 +864,15 @@ function InvoiceForm({
     ? cents(parsed.reduce((s, x) => s + integer(x!), 0n))
     : null;
   const expected =
-    subtotal && freight ? cents(integer(subtotal) + integer(freight)) : null;
+    breakdown && purchase
+      ? totalOf(preview, freight!)
+      : !invoiceA && subtotal && freight
+        ? cents(integer(subtotal) + integer(freight))
+        : null;
   const delta =
     expected && typedTotal ? integer(typedTotal) - integer(expected) : null;
   const dirty = !!(
+    invoiceA ||
     reading ||
     vendor ||
     supplier ||
@@ -848,6 +951,30 @@ function InvoiceForm({
       setOriginal(result);
       const info = readInvoiceText(result, available);
       setAdjustments(info.adjustments);
+      if (/\bfactura\s*["'“”]?\s*A\b/i.test(result)) {
+        setInvoiceA(true);
+        const taxes = info.adjustments.filter((a) =>
+          /^i\.?v\.?a\b/i.test(a.label),
+        );
+        if (taxes.length) {
+          const sum = taxes.reduce(
+            (s, a) => s + integer(readAmount(a.amount)!),
+            0n,
+          );
+          const input = info.lines.reduce(
+            (s, a) => s + integer(readAmount(a.amount) ?? "0.00"),
+            integer(readAmount(info.shipping) ?? "0.00"),
+          );
+          setTax((t) => ({
+            ...t,
+            printed: localAmount(cents(sum)),
+            basis:
+              input + sum === integer(readAmount(info.total) ?? "0.00")
+                ? "net"
+                : "gross",
+          }));
+        }
+      }
       // Keep manual corrections when the user retakes a photo.
       function fill(value: string, old: string, next: string) {
         return !value || value === old ? next : value;
@@ -922,6 +1049,7 @@ function InvoiceForm({
       return setError("Completá los datos del comprobante.");
     if (!typedTotal)
       return setError("Ingresá el total en pesos. Usá coma para los centavos.");
+    if (invoiceA && !breakdown) return setError(reason || "Revisá el IVA.");
     if (purchase && (reason || !matches))
       return setError(
         reason || "Revisá el total y el envío antes de continuar.",
@@ -942,6 +1070,7 @@ function InvoiceForm({
         number,
         concept,
         shipping: purchase ? shipping : "",
+        vat: draftVat,
         total,
         ...(receive
           ? {
@@ -1170,6 +1299,12 @@ function InvoiceForm({
                             </span>
                             <strong className="tabular-nums">
                               {money(l.amount)}
+                              {l.vat && (
+                                <span className="block text-xs font-medium">
+                                  IVA {localAmount(l.vat.rate)} % ·{" "}
+                                  {money(l.vat.tax)}
+                                </span>
+                              )}
                             </strong>
                           </div>
                           {learning[i] && (
@@ -1192,6 +1327,7 @@ function InvoiceForm({
                       </div>
                     </div>
                   )}
+                  {breakdown && <VatSummary vat={breakdown} />}
                 </div>
               ) : (
                 <form
@@ -1385,6 +1521,96 @@ function InvoiceForm({
                       />
                     </label>
                   </div>
+                  <section className="space-y-2 border-t border-line pt-3 text-sm">
+                    <label className="flex min-h-10 cursor-pointer items-center gap-2 font-bold">
+                      <input
+                        className="size-4"
+                        type="checkbox"
+                        checked={invoiceA}
+                        onChange={(e) => setInvoiceA(e.target.checked)}
+                      />
+                      Factura A · separar IVA
+                    </label>
+                    {invoiceA && (
+                      <>
+                        <div className="grid items-end gap-3 sm:grid-cols-2">
+                          {purchase && (
+                            <label className={field}>
+                              Importes de insumos y envío
+                              <Select
+                                className="form-control"
+                                value={tax.basis}
+                                onChange={(e) =>
+                                  setTax({
+                                    ...tax,
+                                    basis: e.target.value as VatDraft["basis"],
+                                  })
+                                }
+                              >
+                                <option value="gross">Con IVA incluido</option>
+                                <option value="net">Netos, sin IVA</option>
+                              </Select>
+                            </label>
+                          )}
+                          <RateField
+                            label={
+                              purchase
+                                ? "IVA general de los insumos"
+                                : "IVA del gasto"
+                            }
+                            value={tax.rate}
+                            change={(rate) => {
+                              setTax({ ...tax, rate });
+                              setLines(
+                                drafts.map((d) => ({
+                                  ...d,
+                                  vatRate: undefined,
+                                })),
+                              );
+                            }}
+                          />
+                          <label className={field}>
+                            IVA impreso ($) · opcional
+                            <Input
+                              inputMode="decimal"
+                              value={tax.printed}
+                              placeholder="Calcular según alícuotas"
+                              maxLength={24}
+                              onChange={(e) =>
+                                setTax({ ...tax, printed: e.target.value })
+                              }
+                            />
+                          </label>
+                          {purchase && !!Number(readAmount(shipping)) && (
+                            <RateField
+                              label="IVA del envío"
+                              value={tax.shippingRate}
+                              change={(shippingRate) =>
+                                setTax({ ...tax, shippingRate })
+                              }
+                            />
+                          )}
+                        </div>
+                        <label className="flex min-h-10 cursor-pointer items-center gap-2 font-semibold">
+                          <input
+                            className="size-4 shrink-0"
+                            type="checkbox"
+                            checked={tax.creditable}
+                            onChange={(e) =>
+                              setTax({ ...tax, creditable: e.target.checked })
+                            }
+                          />
+                          Descontar del costo el IVA computable
+                        </label>
+                        <p className="text-[13px] leading-5 text-muted">
+                          Marcá esta opción solo si podés tomar el crédito
+                          fiscal. El total a pagar siempre incluye IVA.{" "}
+                          {purchase &&
+                            "Revisá la tasa de cada insumo y del envío."}
+                        </p>
+                      </>
+                    )}
+                  </section>
                   {purchase && (
                     <section className="min-w-0 space-y-2 border-t border-line pt-3">
                       <div className="flex items-baseline justify-between gap-3">
@@ -1396,9 +1622,12 @@ function InvoiceForm({
                           <p className="mt-2 text-left leading-5 text-muted">
                             Elegí el insumo y cargá los bultos y su contenido.
                             Dos cajas de 12 litros suman 24 L. También podés
-                            escribir el total directamente. Incluí los
-                            descuentos e impuestos en cada importe y el envío
-                            una sola vez, al pie.
+                            escribir el total directamente. Cargá el importe
+                            después de descuentos y el envío una sola vez, al
+                            pie.{" "}
+                            {netEntry
+                              ? "Usá importes sin IVA."
+                              : "Incluí los impuestos."}
                           </p>
                         </details>
                       </div>
@@ -1463,7 +1692,7 @@ function InvoiceForm({
                               />
                             </label>
                             <label className={field}>
-                              Importe ($)
+                              {netEntry ? "Neto ($)" : "Importe ($)"}
                               <Input
                                 inputMode="decimal"
                                 required
@@ -1501,6 +1730,15 @@ function InvoiceForm({
                               <Trash2 />
                             </Button>
                           </div>
+                          {invoiceA && (
+                            <div className="max-w-48">
+                              <RateField
+                                label={"IVA del insumo " + (i + 1)}
+                                value={drafts[i].vatRate ?? tax.rate}
+                                change={(vatRate) => update(i, { vatRate })}
+                              />
+                            </div>
+                          )}
                           <PackEditor
                             line={l}
                             index={i}
@@ -1589,11 +1827,13 @@ function InvoiceForm({
                         </>
                       ) : (
                         <p className="text-muted">
-                          {allocated
-                            ? "Ajustes distribuidos. Revisá los importes finales."
-                            : delta === 0n
-                              ? "Los importes ya coinciden. No se aplican ajustes adicionales."
-                              : "Revisá los importes finales de cada insumo. No se sumaron ajustes automáticamente."}
+                          {invoiceA
+                            ? "Revisá los descuentos y las alícuotas. Kybo separa el IVA una sola vez."
+                            : allocated
+                              ? "Ajustes distribuidos. Revisá los importes finales."
+                              : delta === 0n
+                                ? "Los importes ya coinciden. No se aplican ajustes adicionales."
+                                : "Revisá los importes finales de cada insumo. No se sumaron ajustes automáticamente."}
                         </p>
                       )}
                     </section>
@@ -1602,7 +1842,9 @@ function InvoiceForm({
                     <div className="grid items-end gap-3 sm:grid-cols-2 sm:gap-4">
                       {purchase && (
                         <label className={field}>
-                          Envío ($) · opcional
+                          {netEntry
+                            ? "Envío neto ($) · opcional"
+                            : "Envío ($) · opcional"}
                           <Input
                             inputMode="decimal"
                             className="tabular-nums"
@@ -1631,6 +1873,10 @@ function InvoiceForm({
                       </label>
                     </div>
                   </section>
+                  {breakdown && <VatSummary vat={breakdown} />}
+                  {invoiceA && reason && typedTotal && (
+                    <p className="text-sm text-amber-900">{reason}</p>
+                  )}
                   {receive && (
                     <PaymentFields
                       value={payment}

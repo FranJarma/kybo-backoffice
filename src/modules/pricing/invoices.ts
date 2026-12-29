@@ -50,8 +50,10 @@ export type DraftLine = {
   quantity: string;
   amount: string;
   label?: string;
+  vatRate?: import("./invoice-vat").VatDraft["rate"];
 };
 export type InvoiceLine = {
+  vat?: { rate: string; tax: string; shippingTax: string; credit: string };
   link?: LearnedLink;
   itemId: string;
   name: string;
@@ -61,6 +63,7 @@ export type InvoiceLine = {
   freight: string;
 };
 export type Invoice = {
+  vat?: import("./invoice-vat").InvoiceVat | null;
   id: string;
   receiptId?: string | null;
   paidAmount?: string | null;
@@ -122,14 +125,18 @@ export function invoiceLines(
     };
   });
 }
+export function purchaseBasis(line: InvoiceLine) {
+  return (
+    integer(line.amount!) +
+    integer(line.freight) -
+    integer(line.vat?.credit ?? "0.00")
+  );
+}
 export function landed(line: InvoiceLine) {
   if (line.amount === null || integer(line.baseQuantity) <= 0n) return null;
   return six(
     roundedDivision(
-      (integer(line.amount) + integer(line.freight)) *
-        SCALE *
-        10000n *
-        factor(line.unit),
+      purchaseBasis(line) * SCALE * 10000n * factor(line.unit),
       integer(line.baseQuantity),
     ),
   );
@@ -182,7 +189,7 @@ export function priceFromInvoice(
   const fresh: QuoteLine = {
     itemId: item.id,
     quantity: localAmount(six(integer(line.baseQuantity) / factor(line.unit))),
-    amount: localAmount(cents(integer(line.amount) + integer(line.freight))),
+    amount: localAmount(cents(purchaseBasis(line))),
     currency: "ARS",
   };
   return updateLocalQuote(settings, fresh);

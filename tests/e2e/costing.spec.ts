@@ -258,6 +258,27 @@ test("admin simulates BOB, local costs and selling price before a single version
         },
       });
     if (url.pathname === "/api/finance/fudo") {
+      if (url.searchParams.get("projection") === "terminal") {
+        return route.fulfill({
+          json:
+            req.method() === "POST"
+              ? { ...req.postDataJSON(), revision: 2 }
+              : {
+                  revision: 1,
+                  settings: {
+                    since: "2026-12-09",
+                    debitTerm: "2",
+                    creditTerm: "2",
+                    rates: {
+                      debit: "2,99",
+                      credit: "5,49",
+                      qr: "0,80",
+                      vat: "21",
+                    },
+                  },
+                },
+        });
+      }
       if (url.searchParams.get("projection") === "supplies")
         return route.fulfill({
           json: [
@@ -366,6 +387,21 @@ test("admin simulates BOB, local costs and selling price before a single version
             days: 2,
             units: 100,
             groups: [{ name: "Latte", amount: 15000000, units: 100 }],
+            ...(url.searchParams.get("period") === "7d"
+              ? {
+                  payments: {
+                    since: "2026-05-01",
+                    reconciled: true,
+                    pending: "0.00",
+                    fee: "1000.00",
+                    charge: "1210.00",
+                    vat: "210.00",
+                    processed: "125000.00",
+                    sales: "150000.00",
+                    differences: [],
+                  },
+                }
+              : {}),
             links: [],
             tickets: 50,
             ticket: "3000.00",
@@ -448,6 +484,13 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(periodResult).toContainText("2 de 30 días");
   await filter.selectOption("7d");
   await expect(periodResult).toContainText("2 de 7 días");
+  const openpay = page.getByRole("region", { name: "Comisiones de Openpay" });
+  await expect(openpay).toContainText("1.210,00");
+  await expect(periodResult).toContainText("1.210,00");
+  await openpay.getByLabel(/Descontar del costo el IVA/).check();
+  await expect(periodResult).toContainText("1.000,00");
+  await openpay.getByLabel(/Usar estos cobros/).uncheck();
+  await expect(periodResult).not.toContainText("1.210,00");
   await periodResult.getByLabel(/Incluir gastos fijos/).check();
   await expect(periodResult).toContainText("Gastos fijos de 7 días");
   await filter.selectOption("custom");
@@ -917,6 +960,71 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(detail).toContainText("1.083,74");
   await action("Actualizar ventas de Fudo");
   await expect(page.getByText(/Hay costo para 1 de 1/)).toBeVisible();
+  const sheet = (rows: string[][]) =>
+    strToU8(
+      "<worksheet>" +
+        rows
+          .map(
+            (row, i) =>
+              "<row>" +
+              row
+                .map(
+                  (item, j) =>
+                    '<c r="' +
+                    String.fromCharCode(65 + j) +
+                    (i + 1) +
+                    '"><v>' +
+                    item +
+                    "</v></c>",
+                )
+                .join("") +
+              "</row>",
+          )
+          .join("") +
+        "</worksheet>",
+    );
+  const salesXlsx = zipSync({
+    "xl/workbook.xml": strToU8(
+      '<workbook xmlns:r="http://example.org/"><sheets><sheet name="Medios de pago" r:id="rId2"/><sheet name="Evolución de ventas" r:id="rId1"/></sheets></workbook>',
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>',
+    ),
+    "xl/worksheets/sheet1.xml": sheet([
+      ["Fecha", "Hora", "Ventas", "Cantidad de ventas"],
+      ["09/12/2026", "11", "10.000", "2"],
+    ]),
+    "xl/worksheets/sheet2.xml": sheet([
+      ["Fecha", "Medio de pago", "Ventas", "Cantidad de ventas"],
+      ["09/12/2026", "Tarj. Débito", "8000", "1"],
+      ["09/12/2026", "Qr", "2000", "1"],
+    ]),
+  });
+  await page.locator("#fudo-file").setInputFiles({
+    name: "Reporte-Ventas.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(salesXlsx),
+  });
+  const methods = page.getByRole("region", { name: "Medios de pago de Fudo" });
+  await expect(methods).toContainText("255,20");
+  await page.getByLabel("Cobro de Qr").selectOption("excluded");
+  await expect(methods).toContainText("239,20");
+  await page
+    .locator("summary")
+    .filter({ hasText: "Configuración del posnet" })
+    .click();
+  await page.getByLabel("Plazo de débito").selectOption("immediate");
+  await page.getByRole("button", { name: "Guardar configuración" }).click();
+  await expect(methods).toContainText("255,20");
+  await page.getByRole("button", { name: "Guardar informe" }).click();
+  await expect.poll(() => reports.length).toBe(2);
+  expect(reports[1]).toMatchObject({
+    report: {
+      kind: "sales",
+      payments: { rows: [{ name: "Tarj. Débito" }, { name: "Qr" }] },
+    },
+  });
   await page.goto("/products/ingredients/costs");
   await page.addScriptTag({ path: file });
   await expect(

@@ -14,6 +14,7 @@ type Settings = {
   budget: string | null;
   iibb: string | null;
   fee: string | null;
+  paymentFee?: string;
   includeEmptyDays?: boolean;
   estimateMissing?: boolean;
   vatOverride?: string;
@@ -124,7 +125,12 @@ export function periodResult(
   const sales = extrapolated ? total : gross;
   const net = roundedDivision(netPrecise * factor, divisor * scale);
   const supplies = roundedDivision(costPrecise * factor, divisor * scale);
-  const commission = roundedDivision(sales * integer(settings.fee), scale);
+  // The payment sheet is in pesos collected. Do not multiply it by the
+  // product revenue a second time. Prorate only for a partial cost basis.
+  const commission =
+    settings.paymentFee !== undefined && total > 0n
+      ? roundedDivision(sales * integer(settings.paymentFee), total)
+      : roundedDivision(sales * integer(settings.fee), scale);
   const iibb = roundedDivision(
     netPrecise * factor * integer(settings.iibb),
     divisor * scale * scale,

@@ -7,6 +7,8 @@ import {
 } from "@/modules/catalog/http";
 import {
   getReports,
+  getTerminal,
+  saveTerminal,
   getSalesPeriod,
   getSalesWeek,
   getSupplyInputs,
@@ -17,6 +19,8 @@ export async function GET(request: Request) {
   try {
     const actor = await operationalActor(request);
     const params = new URL(request.url).searchParams;
+    if (params.get("projection") === "terminal")
+      return privateJson(await getTerminal(await getDb(), actor));
     if (params.get("projection") === "period")
       return privateJson(
         await getSalesPeriod(await getDb(), actor, {
@@ -39,6 +43,14 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await operationalActor(request);
+    if (new URL(request.url).searchParams.get("projection") === "terminal")
+      return privateJson(
+        await saveTerminal(
+          await getDb(),
+          actor,
+          await requestInput(request, 4096),
+        ),
+      );
     return privateJson(
       await saveReport(
         await getDb(),

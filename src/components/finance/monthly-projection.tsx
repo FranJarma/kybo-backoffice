@@ -33,6 +33,7 @@ type Props = {
   goal: string | null;
   blocked: boolean;
   assumptions: ReactNode;
+  counterTaxes?: string;
   taxFields: ReactNode;
   vatOverride?: string;
   taxEdited: boolean;
@@ -68,6 +69,7 @@ function PeriodAnalysis({
   goal,
   blocked,
   assumptions,
+  counterTaxes,
   taxFields,
   vatOverride,
   taxEdited,
@@ -83,6 +85,8 @@ function PeriodAnalysis({
     [days, setDays] = useState("30");
   const [includeEmpty, setIncludeEmpty] = useState(false);
   const [estimateMissing, setEstimateMissing] = useState(false);
+  const [usePayments, setUsePayments] = useState(true);
+  const [creditFeeVat, setCreditFeeVat] = useState(false);
   const selected = useFudoData<SalesPeriod>(
     branchId,
     range.key,
@@ -186,6 +190,126 @@ function PeriodAnalysis({
     );
   if (weekly) return weekly(week, groups);
   const period = selected.data!;
+  const payments = period.payments;
+  const common =
+    period.recorded &&
+    !period.tickets &&
+    period.productDates
+      .filter((d) => d >= period.recorded!.from && d <= period.recorded!.to)
+      .join() === period.salesDates.join()
+      ? period.recorded
+      : null;
+  const eligible =
+    payments?.reconciled &&
+    payments.since &&
+    period.tickets &&
+    counterTaxes !== undefined &&
+    payments.pending === "0.00";
+  const feeMix =
+    eligible && usePayments
+      ? {
+          fee: creditFeeVat ? payments.fee : payments.charge,
+          gross: payments.sales,
+        }
+      : undefined;
+  const basis = feeMix ? (
+    <>
+      Mostrador · Openpay según Fudo {creditFeeVat ? "sin IVA" : "con IVA"} ·{" "}
+      {counterTaxes}
+    </>
+  ) : (
+    assumptions
+  );
+  const paymentInfo = counterTaxes !== undefined && (
+    <section className={panel} aria-label="Comisiones de Openpay">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold">Openpay · Comisiones estimadas</h3>
+        <button
+          type="button"
+          onClick={updateFudo}
+          className="min-h-10 text-sm font-semibold text-blue hover:underline"
+        >
+          Configurar posnet y cobros
+        </button>
+      </div>
+      {!payments || !payments.since ? (
+        <p className="text-sm text-muted">
+          {!payments
+            ? "Subí Ventas con la hoja Medios de pago para usar los cobros de Fudo."
+            : "Falta configurar el posnet."}{" "}
+          Mientras tanto se usa el medio elegido en el simulador.
+        </p>
+      ) : (
+        <div className="space-y-2 text-sm">
+          <p>
+            Desde el {displayDate(payments.since)} · Cobros por Openpay{" "}
+            <strong>{money(payments.processed)}</strong> · Arancel{" "}
+            {money(payments.fee)} + IVA {money(payments.vat)} · Descuento{" "}
+            <strong>{money(payments.charge)}</strong>
+          </p>
+          {payments.differences.length > 0 && payments.reconciled && (
+            <p className="text-amber-900">
+              Hay diferencias diarias entre Ventas y Medios de pago que se
+              compensan en el período.
+            </p>
+          )}
+          {eligible ? (
+            <>
+              <label className="flex min-h-9 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={usePayments}
+                  onChange={(e) => setUsePayments(e.target.checked)}
+                />
+                Usar estos cobros en el resultado y su proporción en la
+                proyección mensual
+              </label>
+              {usePayments && (
+                <label className="flex min-h-9 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={creditFeeVat}
+                    onChange={(e) => setCreditFeeVat(e.target.checked)}
+                  />
+                  Descontar del costo el IVA de la comisión si corresponde
+                  crédito fiscal
+                </label>
+              )}
+            </>
+          ) : (
+            <p className="text-amber-900">
+              {!payments.reconciled
+                ? "Faltan cobros o los importes no coinciden con Ventas."
+                : payments.pending !== "0.00"
+                  ? "Falta identificar cómo se cobraron " +
+                    money(payments.pending) +
+                    "."
+                  : "Productos y Ventas cubren días distintos."}{" "}
+              Para el cálculo se conserva el medio del simulador.
+            </p>
+          )}
+          {common && payments.reconciled && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto min-h-10 whitespace-normal"
+              onClick={() => range.apply("custom", common.from, common.to)}
+            >
+              Ver período común del {displayDate(common.from)} al{" "}
+              {displayDate(common.to)}
+            </Button>
+          )}
+          {feeMix && (
+            <p className="text-[13px] text-muted">
+              El gasto estimado de {money(feeMix.fee)} reemplaza la comisión del
+              simulador en estos dos resultados. Revisá los aranceles y los
+              cobros QR con tu liquidación.
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
   const result = periodResult(
     period,
     groups,
@@ -196,6 +320,7 @@ function PeriodAnalysis({
     })),
     {
       fee: blocked ? null : fee,
+      paymentFee: feeMix?.fee,
       iibb,
       budget,
       includeEmptyDays: includeEmpty,
@@ -206,7 +331,7 @@ function PeriodAnalysis({
   const resultProps = {
     period,
     result,
-    assumptions,
+    assumptions: basis,
     includeEmpty,
     estimateMissing,
     onEmpty: setIncludeEmpty,
@@ -218,6 +343,7 @@ function PeriodAnalysis({
       <>
         {selector}
         <PeriodResult {...resultProps} />
+        {paymentInfo}
         {period.trend.length > 1 && (
           <div className={panel}>
             <SalesTrend days={period.trend} />
@@ -257,10 +383,15 @@ function PeriodAnalysis({
           Number(days),
           goal,
           pace,
+          feeMix,
         )
       : null;
   const simulated =
-    taxEdited || ticket !== undefined || visits !== undefined || days !== "30";
+    (!!eligible && (!usePayments || creditFeeVat)) ||
+    taxEdited ||
+    ticket !== undefined ||
+    visits !== undefined ||
+    days !== "30";
   const missing = groups.filter(
     (g) => !g.history && sales.get(g.id)?.total == null,
   );
@@ -274,7 +405,7 @@ function PeriodAnalysis({
         daily={daily}
         days={days}
         goal={goal}
-        assumptions={assumptions}
+        assumptions={basis}
         simulated={simulated}
       />
     ) : null;
@@ -305,6 +436,7 @@ function PeriodAnalysis({
       >
         {selector}
         <PeriodResult {...resultProps} />
+        {paymentInfo}
         <section aria-label="Proyección mensual" className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold">
@@ -406,6 +538,8 @@ function PeriodAnalysis({
                 variant="outline"
                 disabled={!simulated}
                 onClick={() => {
+                  setUsePayments(true);
+                  setCreditFeeVat(false);
                   setTicket(undefined);
                   setVisits(undefined);
                   setDays("30");

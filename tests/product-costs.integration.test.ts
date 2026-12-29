@@ -716,6 +716,9 @@ it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre suc
   await ctx.client.exec(
     await readFile("drizzle/0048_fudo_reports.sql", "utf8"),
   );
+  await ctx.client.exec(
+    await readFile("drizzle/0052_invoice_vat_fudo_payments.sql", "utf8"),
+  );
   const entry = { day: "2026-05-01", name: "Café", units: 3, amount: 1080000 };
   const input = {
     report: {
@@ -836,4 +839,66 @@ it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre suc
   await expect(
     getReports(ctx.db, actor, saved.header.id),
   ).resolves.toMatchObject({ links: update.links });
+  const { getTerminal, saveTerminal } =
+    await import("../src/modules/fudo/service");
+  const { defaultPayments, referenceRates } =
+    await import("../src/modules/fudo/payments");
+  const config = {
+    revision: 0,
+    settings: {
+      since: entry.day,
+      creditTerm: "2",
+      debitTerm: "2",
+      rates: referenceRates,
+    },
+  };
+  await expect(
+    saveTerminal(ctx.db, { ...actor, role: "manager" }, config),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(saveTerminal(ctx.db, actor, config)).resolves.toMatchObject({
+    revision: 1,
+  });
+  await expect(saveTerminal(ctx.db, actor, config)).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(await getTerminal(ctx.db, other)).toBeNull();
+  const sales = { kind: "sales", rows: [{ ...entry, name: "11:00" }] };
+  const late = await saveReport(ctx.db, actor, { ...input, report: sales });
+  const payments = defaultPayments([{ ...entry, name: "Qr" }]);
+  const enriched = await saveReport(ctx.db, actor, {
+    ...input,
+    report: { ...sales, payments },
+  });
+  expect(enriched.header).toMatchObject({ id: late.header.id, revision: 2 });
+  const repeated = await saveReport(ctx.db, actor, { ...input, report: sales });
+  expect(repeated.report.payments).toEqual(payments);
+  expect(await getReports(ctx.db, actor)).toHaveLength(2);
+  await expect(getSalesPeriod(ctx.db, actor, period)).resolves.toMatchObject({
+    tickets: 3,
+    payments: {
+      processed: "10800.00",
+      fee: "86.40",
+      vat: "18.14",
+      reconciled: true,
+    },
+  });
+  await saveReport(ctx.db, actor, {
+    ...input,
+    revision: 2,
+    report: {
+      ...sales,
+      payments: { ...payments, methods: [{ name: "Qr", kind: "excluded" }] },
+    },
+  });
+  await expect(getSalesPeriod(ctx.db, actor, period)).resolves.toMatchObject({
+    tickets: 3,
+    payments: { processed: "0.00", fee: "0.00" },
+  });
+  await expect(
+    saveReport(ctx.db, actor, {
+      ...input,
+      revision: 2,
+      report: { ...sales, payments },
+    }),
+  ).rejects.toMatchObject({ status: 409 });
 });
