@@ -15,6 +15,7 @@ import { sql } from "drizzle-orm";
 import { branches } from "./branch-schema";
 import { user } from "./auth-schema";
 import { purchaseReceipts } from "./inventory-schema";
+import type { InvoiceVat } from "@/modules/pricing/invoice-vat";
 import type { InvoiceLine, DocumentKind } from "@/modules/pricing/invoices";
 export const costDocuments = pgTable(
   "cost_documents",
@@ -36,6 +37,7 @@ export const costDocuments = pgTable(
     concept: text("concept").notNull(),
     total: numeric("total", { precision: 18, scale: 2 }).notNull(),
     shipping: numeric("shipping", { precision: 18, scale: 2 }).notNull(),
+    vat: jsonb("vat").$type<InvoiceVat>(),
     lines: jsonb("lines").$type<InvoiceLine[]>().notNull(),
     receiptId: uuid("receipt_id").unique(),
     photoKey: text("photo_key"),

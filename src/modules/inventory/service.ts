@@ -614,7 +614,11 @@ export function createInventoryService(
         accessMode: "read only",
       });
     },
-    async receive(actor: Actor, raw: unknown): Promise<ReceiptDetail> {
+    async receive(
+      actor: Actor,
+      raw: unknown,
+      vatCredits?: readonly string[],
+    ): Promise<ReceiptDetail> {
       requireCatalogAccess(actor);
       const ctx = await requireOperationalContext(
         db,
@@ -626,7 +630,12 @@ export function createInventoryService(
       const input = parseReceive(raw);
       if (input.receivedOn > branchBusinessDate(clock(), ctx.timeZone))
         invalid("La recepción no puede tener fecha futura.");
-      const hash = fingerprint("receive", input);
+      if (vatCredits && vatCredits.length !== input.lines.length)
+        invalid("Revisá el IVA de la compra.");
+      const hash = fingerprint(
+        "receive",
+        vatCredits ? { input, vatCredits } : input,
+      );
       return db.transaction(async (tx) => {
         const receiptId = randomUUID();
         const prior = await claim(
@@ -850,6 +859,13 @@ export function createInventoryService(
           position,
           orderLine,
         } of prepared) {
+          const credit = vatCredits ? integer(vatCredits[position]) : 0n;
+          if (
+            credit < 0n ||
+            (credit > 0n &&
+              (net === null || credit >= net + allocations[position]))
+          )
+            invalid("El crédito de IVA supera el valor recibido.");
           const lockedItem = locked.get(line.itemId)!;
           const [lot] = await tx
             .insert(inventoryLots)
@@ -906,7 +922,7 @@ export function createInventoryService(
                 incomingValue:
                   net === null
                     ? null
-                    : six((net + allocations[position]) * 10000n),
+                    : six((net + allocations[position] - credit) * 10000n),
               },
             ],
           });

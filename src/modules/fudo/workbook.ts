@@ -1,7 +1,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { parseFudoRows } from "./report";
 
-// Read only the detail sheet. The rankings and breakdowns repeat the same sales.
+// Payment totals describe the same sales. Keep them separate from revenue.
 export async function readFudoFile(file: File) {
   if (!/\.xlsx$/i.test(file.name) || file.size > 5 * 1024 * 1024)
     throw new Error("Elegí un reporte .xlsx de Fudo de hasta 5 MB.");
@@ -13,7 +13,7 @@ export async function readFudoFile(file: File) {
     );
   const sizeError = () =>
     new Error("El informe es demasiado grande. Exportá un período más corto.");
-  let files;
+  let files: ReturnType<typeof unzipSync>;
   try {
     files = unzipSync(bytes, {
       filter(entry) {
@@ -57,34 +57,49 @@ export async function readFudoFile(file: File) {
     throw new Error(
       "Elegí Reporte-Productos o Reporte-Ventas de Fudo, sin combinar archivos.",
     );
-  const rel = targets[0].getAttribute("r:id");
-  const ref = Array.from(
-    xml("xl/_rels/workbook.xml.rels").getElementsByTagName("Relationship"),
-  )
-    .find((r) => r.getAttribute("Id") === rel)
-    ?.getAttribute("Target")
-    ?.replace(/^\/?xl\//, "");
-  if (!ref || !/^worksheets\/sheet\d+\.xml$/.test(ref)) throw invalid();
-  const strings = files["xl/sharedStrings.xml"]
-    ? Array.from(
-        xml("xl/sharedStrings.xml").getElementsByTagName("si"),
-        (s) => s.textContent ?? "",
-      )
-    : [];
-  const rows = xml("xl/" + ref).getElementsByTagName("row");
-  if (rows.length > 15001) throw sizeError();
-  const table = Array.from(rows, (row) => {
-    const cells: string[] = [];
-    for (const c of Array.from(row.getElementsByTagName("c"))) {
-      const letter = c.getAttribute("r")?.match(/^([A-Z])\d+$/)?.[1];
-      if (!letter) continue;
-      if (c.getElementsByTagName("f").length || c.getAttribute("t") === "e")
-        throw invalid();
-      const value = c.textContent ?? "";
-      cells[letter.charCodeAt(0) - 65] =
-        c.getAttribute("t") === "s" ? (strings[Number(value)] ?? "") : value;
-    }
-    return cells;
-  });
-  return parseFudoRows(table);
+  const paymentSheets = Array.from(
+    workbook.getElementsByTagName("sheet"),
+  ).filter(
+    (s) => s.getAttribute("name")?.trim().toLowerCase() === "medios de pago",
+  );
+  if (paymentSheets.length > 1) throw invalid();
+  function sheet(target: Element) {
+    const rel = target.getAttribute("r:id");
+    const ref = Array.from(
+      xml("xl/_rels/workbook.xml.rels").getElementsByTagName("Relationship"),
+    )
+      .find((r) => r.getAttribute("Id") === rel)
+      ?.getAttribute("Target")
+      ?.replace(/^\/?xl\//, "");
+    if (!ref || !/^worksheets\/sheet\d+\.xml$/.test(ref)) throw invalid();
+    const strings = files["xl/sharedStrings.xml"]
+      ? Array.from(
+          xml("xl/sharedStrings.xml").getElementsByTagName("si"),
+          (s) => s.textContent ?? "",
+        )
+      : [];
+    const rows = xml("xl/" + ref).getElementsByTagName("row");
+    if (rows.length > 15001) throw sizeError();
+    const table = Array.from(rows, (row) => {
+      const cells: string[] = [];
+      for (const c of Array.from(row.getElementsByTagName("c"))) {
+        const letter = c.getAttribute("r")?.match(/^([A-Z])\d+$/)?.[1];
+        if (!letter) continue;
+        if (c.getElementsByTagName("f").length || c.getAttribute("t") === "e")
+          throw invalid();
+        const value = c.textContent ?? "";
+        cells[letter.charCodeAt(0) - 65] =
+          c.getAttribute("t") === "s" ? (strings[Number(value)] ?? "") : value;
+      }
+      return cells;
+    });
+    return table;
+  }
+  return parseFudoRows(
+    sheet(targets[0]),
+    paymentSheets.length &&
+      targets[0].getAttribute("name")?.trim().toLowerCase() !== "detalle"
+      ? sheet(paymentSheets[0])
+      : undefined,
+  );
 }

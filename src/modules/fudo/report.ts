@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rowInput, paymentInput, defaultPayments } from "./payments";
 import { cents, integer, roundedDivision } from "@/modules/inventory/decimal";
 import { vatRates } from "@/modules/pricing/amounts";
 
@@ -11,26 +12,18 @@ const text = z
 export const reportInput = z
   .object({
     kind: z.enum(["products", "sales"]),
-    rows: z
-      .array(
-        z
-          .object({
-            day: z.iso.date(),
-            name: text,
-            units: z.number().int().positive().max(10000000),
-            amount: z.number().int().min(0).max(100000000000),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(15000),
+    rows: z.array(rowInput).min(1).max(15000),
+    payments: paymentInput.optional(),
   })
   .strict()
-  .refine(
-    ({ kind, rows }) =>
-      kind !== "sales" ||
-      rows.every((r) => /^([01]\d|2[0-3]):00$/.test(r.name)),
-  );
+  .refine(({ kind, rows, payments }) => {
+    if (kind !== "sales") return !payments;
+    const dates = new Set(rows.map((r) => r.day));
+    return (
+      rows.every((r) => /^([01]\d|2[0-3]):00$/.test(r.name)) &&
+      (!payments || payments.rows.every((r) => dates.has(r.day)))
+    );
+  });
 // A single Fudo export owns the historical basis. It must never become a
 // catalog alias or get picked up by stock and purchasing as a recipe.
 const historyInput = z
@@ -100,7 +93,7 @@ function parseCents(raw: string) {
   const [units, fraction = ""] = s.split(".");
   return 100 * Number(units) + Number(fraction.padEnd(2, "0"));
 }
-export function parseFudoRows(sheet: string[][]): Report {
+export function parseFudoRows(sheet: string[][], methods?: string[][]): Report {
   const headers = (sheet[0] ?? []).map(normalize);
   const date = headers.indexOf("fecha");
   const kind = headers.includes("producto") ? "products" : "sales";
@@ -139,6 +132,46 @@ export function parseFudoRows(sheet: string[][]): Report {
   });
   if (!rows.length || rows.length > 15000)
     throw new Error("Elegí un período con entre 1 y 15.000 filas de detalle.");
+  if (
+    kind === "sales" &&
+    methods &&
+    methods.slice(1).some((r) => r.some((v) => v?.trim()))
+  ) {
+    const header = methods[0].map(normalize);
+    const [day, method, gross, count] = [
+      "fecha",
+      "medio de pago",
+      "ventas",
+      "cantidad de ventas",
+    ].map((k) => header.indexOf(k));
+    if ([day, method, gross, count].some((i) => i < 0))
+      throw new Error(
+        "Revisá los encabezados de Medios de pago en el Excel de Ventas.",
+      );
+    const details = methods.slice(1).flatMap((r, i) => {
+      if (!r.some((v) => v?.trim())) return [];
+      const val = (n: number) => r[n]?.trim() ?? "";
+      const parsed = rowInput.safeParse({
+        day: isoDay(val(day)),
+        name: val(method),
+        amount: parseCents(val(gross)),
+        units: /^\d+$/.test(val(count)) ? Number(val(count)) : 0,
+      });
+      if (!parsed.success)
+        throw new Error("Revisá la fila " + (i + 2) + " de Medios de pago.");
+      return [parsed.data];
+    });
+    const report = reportInput.safeParse({
+      kind,
+      rows,
+      payments: defaultPayments(details),
+    });
+    if (!report.success)
+      throw new Error(
+        "Revisá las fechas y los medios de pago. Deben corresponder al mismo informe de Ventas.",
+      );
+    return report.data;
+  }
   return { kind, rows };
 }
 type Group = { name: string; units: number; amount: number };

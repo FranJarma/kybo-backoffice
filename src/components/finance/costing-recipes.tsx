@@ -510,6 +510,7 @@ export function CostRecipes({
         </div>
       )}
       <MonthlyProjection
+        counterTaxes={channel === "counter" ? taxText : undefined}
         key={weekRevision}
         active={compare || weekly || products}
         productsOnly={products}

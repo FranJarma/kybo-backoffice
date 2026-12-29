@@ -539,6 +539,13 @@ function HistoryBody({
                         </td>
                         <td className="whitespace-nowrap px-2 font-bold">
                           {money(p.price)}
+                          {line.vat && (
+                            <span className="block text-xs font-normal text-muted">
+                              {line.vat.credit === "0.00"
+                                ? "Sin crédito fiscal"
+                                : "IVA descontado · " + money(line.vat.credit)}
+                            </span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-2">
                           {delta === null ? "—" : percent(delta)}

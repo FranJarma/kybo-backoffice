@@ -9,6 +9,7 @@ import {
   type PeriodGroup,
 } from "./report";
 
+import { paymentSummary, type TerminalSettings } from "./payments";
 export const periods = {
   month: "Mes actual",
   previous: "Mes anterior",
@@ -68,13 +69,14 @@ export function summarizePeriod(
   bounds: ReturnType<typeof periodBounds>,
   reports: ReportSource[],
   costs: MonthCost[],
+  settings?: TerminalSettings,
 ) {
   const { from, to } = bounds;
   const products = new Map<string, ReportSource>();
   const sales = new Map<string, ReportSource>();
   const sold = new Map<string, PeriodGroup>();
   const tickets: Report["rows"] = [];
-  for (const report of reports) {
+  for (const report of new Set(reports)) {
     const days = report.kind === "sales" ? sales : products;
     const links = new Map(report.links.map((l) => [l.name, l]));
     for (const row of report.rows) {
@@ -124,6 +126,9 @@ export function summarizePeriod(
     ...bounds,
     productDates,
     salesDates,
+    ...(sales.size
+      ? { payments: paymentSummary(sales, settings) ?? undefined }
+      : {}),
     costs,
     calendarDays: 1 + (Date.parse(to) - Date.parse(from)) / 86400000,
     days: productDates.length,

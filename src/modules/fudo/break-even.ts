@@ -196,6 +196,7 @@ export function projectMonth(
   days: number | null,
   goal: string | null = null,
   pace?: { tickets: number; days: number; gross?: string },
+  payments?: { fee: string; gross: string },
 ) {
   if (
     !ticket ||
@@ -244,6 +245,15 @@ export function projectMonth(
     }
   }
   if (!units || sales <= 0n || net <= 0n) return null;
+  if (payments) {
+    if (!split || integer(payments.gross) <= 0n) return null;
+    const estimated = roundedDivision(
+      sales * integer(payments.fee),
+      integer(payments.gross),
+    );
+    contribution += fees - estimated;
+    fees = estimated;
+  }
   const round = (v: bigint, d: bigint) =>
     v < 0n ? -roundedDivision(-v, d) : roundedDivision(v, d);
   const target = integer(budget),

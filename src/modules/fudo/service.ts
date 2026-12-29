@@ -5,11 +5,25 @@ import { lotLocationBalances } from "@/db/stock-schema";
 import { businessDate } from "../operations/business-date";
 import { availableQuantity } from "../inventory/availability";
 import { integer, six } from "../inventory/decimal";
-import { and, desc, eq, gte, inArray, isNull, lte, min } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  min,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "@/lib/access";
 import type { AppDb } from "@/db/client";
-import { fudoReports as reports } from "@/db/fudo-schema";
+import { terminalInput } from "./payments";
+import {
+  fudoReports as reports,
+  terminalSettings as terminals,
+} from "@/db/fudo-schema";
 import { branchProducts } from "@/db/branch-schema";
 import { AppError } from "@/lib/errors";
 import { expensePeriods, expenseClosures } from "@/db/overhead-schema";
@@ -43,7 +57,7 @@ function asSaved(row: typeof reports.$inferSelect): SavedReport {
   const { id, kind, from, to, units, amount, revision, rows, links } = row;
   return {
     header: { id, kind, from, to, units, amount, revision },
-    report: { kind, rows },
+    report: { kind, rows, ...(row.payments ? { payments: row.payments } : {}) },
     links,
   };
 }
@@ -124,6 +138,56 @@ export async function getSupplyInputs(db: AppDb, actor: Actor) {
   );
 }
 
+const fields = { settings: terminals.settings, revision: terminals.revision };
+export async function getTerminal(db: AppDb, actor: Actor) {
+  const { branchId } = await requireCostingAdmin(db, actor);
+  const [saved] = await db
+    .select(fields)
+    .from(terminals)
+    .where(eq(terminals.branchId, branchId));
+  return saved ?? null;
+}
+export async function saveTerminal(db: AppDb, actor: Actor, raw: unknown) {
+  const { branchId } = await requireCostingAdmin(db, actor);
+  const { settings, revision } = z
+    .object({
+      settings: terminalInput,
+      revision: z.number().int().min(0).max(2147483646),
+    })
+    .strict()
+    .parse(raw);
+  const values = {
+    settings,
+    updatedBy: actor.id,
+    revision: revision + 1,
+    updatedAt: new Date(),
+  };
+  const [saved] =
+    revision === 0
+      ? await db
+          .insert(terminals)
+          .values({ ...values, branchId })
+          .onConflictDoNothing()
+          .returning(fields)
+      : await db
+          .update(terminals)
+          .set(values)
+          .where(
+            and(
+              eq(terminals.branchId, branchId),
+              eq(terminals.revision, revision),
+            ),
+          )
+          .returning(fields);
+  if (!saved)
+    throw new AppError(
+      "CONFLICT",
+      "Cambió la configuración del posnet. Volvé a abrirla antes de guardar.",
+      409,
+    );
+  return saved;
+}
+
 export async function getSalesPeriod(
   db: AppDb,
   actor: Actor,
@@ -136,6 +200,7 @@ export async function getSalesPeriod(
       const sources = await tx
         .select({
           kind: reports.kind,
+          payments: reports.payments,
           rows: reports.rows,
           links: reports.links,
         })
@@ -188,7 +253,16 @@ export async function getSalesPeriod(
         else if (!totals.budgetPending)
           costs.push({ month, amount: totals.budgetTotal, source: "budget" });
       }
-      return summarizePeriod(range, sources as ReportSource[], costs);
+      const [terminal] = await tx
+        .select(fields)
+        .from(terminals)
+        .where(eq(terminals.branchId, branchId));
+      return summarizePeriod(
+        range,
+        sources as ReportSource[],
+        costs,
+        terminal?.settings,
+      );
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
@@ -301,12 +375,26 @@ export async function saveReport(db: AppDb, actor: Actor, raw: unknown) {
           units,
           amount,
           rows,
+          payments: report.payments,
           links,
           updatedBy: actor.id,
         })
         .onConflictDoNothing()
         .returning();
       if (created) return { ...asSaved(created), duplicate: false };
+      // Enrich an older export in place without changing which export owns a day.
+      if (report.payments) {
+        const [enriched] = await tx
+          .update(reports)
+          .set({
+            payments: report.payments,
+            updatedBy: actor.id,
+            revision: sql`${reports.revision} + 1`,
+          })
+          .where(and(filter, isNull(reports.payments)))
+          .returning();
+        if (enriched) return { ...asSaved(enriched), duplicate: false };
+      }
       const [existing] = await tx.select().from(reports).where(filter);
       return { ...asSaved(existing), duplicate: true };
     }
@@ -315,7 +403,8 @@ export async function saveReport(db: AppDb, actor: Actor, raw: unknown) {
       .set({
         links,
         updatedBy: actor.id,
-        updatedAt: new Date(),
+        payments: report.payments,
+        updatedAt: kind === "products" ? new Date() : undefined,
         revision: revision + 1,
       })
       .where(and(filter, eq(reports.revision, revision)))

@@ -374,6 +374,44 @@ async function scannedPurchase(page: Page) {
   ).toBeChecked();
   return ui;
 }
+test("separa el IVA impreso de una foto de factura A y confirma solo el importe original", async ({
+  page,
+}) => {
+  const { button, posted } = await setup(page);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      testReceipt:
+        "Cosalta\nFACTURA A 0001-00002418\n12 L Leche 12.000,00\nIVA 21% 2.520,00\nTOTAL 14.520,00",
+    });
+  });
+  const [file] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    button("Subir archivo").click(),
+  ]);
+  await file.setFiles({
+    name: "factura-a.png",
+    mimeType: "image/png",
+    buffer: await page.screenshot(),
+  });
+  await expect(page.getByLabel("Factura A · separar IVA")).toBeChecked();
+  await expect(page.getByLabel("Importes de insumos y envío")).toHaveValue(
+    "net",
+  );
+  await page.getByLabel("Descontar del costo el IVA computable").check();
+  await expect(page.getByText("El total coincide")).toBeVisible();
+  await expect(page.getByLabel("IVA impreso ($) · opcional")).toHaveValue(
+    "2520",
+  );
+  await button("Revisar comprobante").click();
+  await expect(page.getByText("Factura A · IVA computable")).toBeVisible();
+  expect(posted).toHaveLength(0);
+  await button("Confirmar comprobante").click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toMatchObject({
+    vat: { basis: "net", rates: ["21.00"], creditable: true, printed: "2520" },
+  });
+});
+
 test("mantiene pendiente por defecto y descarta el pago al cambiar de tipo", async ({
   page,
 }) => {

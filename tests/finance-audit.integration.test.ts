@@ -52,6 +52,9 @@ beforeAll(async () => {
   );
   for (const row of journal.entries.slice(38, 51))
     await fx.client.exec(await readFile("drizzle/" + row.tag + ".sql", "utf8"));
+  await fx.client.exec(
+    await readFile("drizzle/0052_invoice_vat_fudo_payments.sql", "utf8"),
+  );
   actor.branchId = fx.mapping.initialBranch.id;
   await db
     .insert(s.user)
@@ -761,6 +764,86 @@ it("cotiza una importación, exige revisión y conserva historial y compras al a
   ]);
   expect(history.purchases).toEqual([]);
   expect(history.stock).toBeNull();
+});
+
+it("Factura A separa IVA del valor recibido y mantiene deuda y pagos por el bruto", async () => {
+  const { db } = fx;
+  const [vendor] = await db
+    .insert(s.suppliers)
+    .values({ name: "Proveedor IVA" })
+    .returning();
+  const [item] = await db
+    .insert(s.items)
+    .values({
+      code: "TEST-VAT",
+      name: "Leche A",
+      baseUnit: "ml",
+      class: "food",
+      purchasable: true,
+      recipeUsable: true,
+    })
+    .returning();
+  const method = (await invoiceOptions(db, actor)).paymentMethods.find(
+    (m) => m.kind === "other",
+  )!;
+  const day = (await invoiceOptions(db, actor)).today;
+  const purchase = {
+    id: randomUUID(),
+    day,
+    kind: "receipt",
+    vendor: vendor.name,
+    supplierId: vendor.id,
+    locationId: fx.mapping.initialLocation.id,
+    number: "IVA A 1",
+    concept: "",
+    total: "1331",
+    shipping: "100",
+    vat: {
+      basis: "net",
+      rates: ["21.00"],
+      rate: "21.00",
+      shippingRate: "21.00",
+      creditable: true,
+      printed: "231",
+    },
+    lines: [{ itemId: item.id, unit: "ml", quantity: "1", amount: "1000" }],
+    payment: {
+      status: "partial",
+      amount: "1200",
+      paymentMethodId: method.id,
+      source: "external",
+      paidOn: day,
+      reference: "Pago",
+    },
+  };
+  await expect(
+    registerDocument(db, actor, {
+      ...purchase,
+      vat: { ...purchase.vat, printed: "300" },
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await registerDocument(db, actor, purchase);
+  const invoice = (await invoiceHistory(db, actor, day, day)).find(
+    (d) => d.id === purchase.id,
+  );
+  expect(invoice).toMatchObject({
+    total: "1331.00",
+    shipping: "121.00",
+    paidAmount: "1200.00",
+    vat: { net: "1100.00", tax: "231.00", credit: "231.00", cost: "1100.00" },
+  });
+  expect(
+    await db
+      .select()
+      .from(s.inventoryValuations)
+      .where(eq(s.inventoryValuations.itemId, item.id)),
+  ).toMatchObject([{ quantity: "1000.000000", value: "1100.000000" }]);
+  const history = await ingredientHistory(db, actor, item.id);
+  expect(history.purchases).toMatchObject([{ price: "1100.000000" }]);
+  expect(history.average).toBe("1100.000000");
+  await expect(registerDocument(db, actor, purchase)).rejects.toMatchObject({
+    status: 409,
+  });
 });
 
 it("ordena la reposición por kg, litro o unidad antes de paginar y deja pendientes al final", async () => {

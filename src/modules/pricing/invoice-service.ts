@@ -53,6 +53,7 @@ import {
   totalOf,
   type Invoice,
 } from "./invoices";
+import { vatInput, splitInvoiceVat } from "./invoice-vat";
 const documentSchema = z
   .object({
     id: z.uuid(),
@@ -65,6 +66,7 @@ const documentSchema = z
     concept: z.string().trim().max(180),
     total: z.string().max(25),
     shipping: z.string().max(25),
+    vat: vatInput.optional(),
     payment: z
       .object({
         status: z.enum(["paid", "partial"]),
@@ -120,7 +122,7 @@ export async function registerDocument(
   if (v.day > businessDate(new Date(), ctx.timeZone))
     throw error("La fecha es futura.");
   const total = decimal(v.total, 2, true, true)!,
-    shipping = decimal(v.shipping || "0", 2)!;
+    inputShipping = decimal(v.shipping || "0", 2)!;
   const expense = v.kind === "expense";
   if (v.payment) {
     if (v.kind !== "receipt")
@@ -138,7 +140,7 @@ export async function registerDocument(
   }
   if (
     expense
-      ? v.lines.length || !v.concept || integer(shipping) > 0n
+      ? v.lines.length || !v.concept || integer(inputShipping) > 0n
       : !v.lines.length
   )
     throw error("Revisá el concepto o los insumos del comprobante.");
@@ -159,9 +161,12 @@ export async function registerDocument(
           ),
         )
     : [];
-  const lines: Invoice["lines"] = expense
-    ? []
-    : invoiceLines(v.lines, catalog, shipping);
+  const { lines, shipping, vat } = splitInvoiceVat(
+    expense ? [] : invoiceLines(v.lines, catalog, inputShipping),
+    inputShipping,
+    total,
+    v.vat,
+  );
   if (!expense && totalOf(lines, shipping) !== total)
     throw error(
       "La suma de los renglones y el envío debe coincidir con el total.",
@@ -239,24 +244,28 @@ export async function registerDocument(
       const inventory = createInventoryService(tx as unknown as AppDb);
       const receipt =
         v.kind === "receipt"
-          ? await inventory.receive(actor, {
-              requestId: v.id,
-              receivedOn: v.day,
-              documentNumber: number,
-              supplierId: v.supplierId,
-              locationId: v.locationId,
-              notes: v.concept || null,
-              lines: lines.map(toReceiptLine),
-              ...(integer(shipping) > 0n
-                ? {
-                    shipping: {
-                      amount: localAmount(shipping),
-                      supplierId: v.supplierId,
-                      allocation: "value",
-                    },
-                  }
-                : {}),
-            })
+          ? await inventory.receive(
+              actor,
+              {
+                requestId: v.id,
+                receivedOn: v.day,
+                documentNumber: number,
+                supplierId: v.supplierId,
+                locationId: v.locationId,
+                notes: v.concept || null,
+                lines: lines.map(toReceiptLine),
+                ...(integer(shipping) > 0n
+                  ? {
+                      shipping: {
+                        amount: localAmount(shipping),
+                        supplierId: v.supplierId,
+                        allocation: "value",
+                      },
+                    }
+                  : {}),
+              },
+              vat?.creditable ? lines.map((l) => l.vat!.credit) : undefined,
+            )
           : null;
       if (receipt && receipt.landedAmount !== total)
         throw error("Revisá el importe de la recepción.");
@@ -274,6 +283,7 @@ export async function registerDocument(
           total,
           shipping,
           lines,
+          vat,
           receiptId: receipt?.id ?? null,
           photoKey: key,
           photoHash: photo ? hash(photo.data) : null,
@@ -425,6 +435,7 @@ export async function invoiceHistory(
           vendor: docs.vendor,
           total: docs.total,
           shipping: docs.shipping,
+          vat: docs.vat,
           concept: docs.concept,
           lines: docs.lines,
           photo: sql<boolean>`${docs.photoKey} is not null`,
