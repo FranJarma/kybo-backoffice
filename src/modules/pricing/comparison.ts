@@ -1,8 +1,11 @@
 import { vatRates } from "./amounts";
-import { percentInput } from "./recommend";
+import { cents, integer, roundedDivision } from "@/modules/inventory/decimal";
+import { percentInput, recommendPrice } from "./recommend";
 import type { ProductSales } from "../fudo/break-even";
 import { compareNames } from "@/lib/name-order";
 import type { ConfiguredGroup } from "@/modules/modifiers/types";
+import type { SaleChannel } from "@/modules/sales/types";
+import type { OverheadBasis } from "@/modules/overheads/types";
 import type { CostProduct, analyzeRecipe } from "./recipe-analysis";
 
 export type RecipeResult = ReturnType<typeof analyzeRecipe>;
@@ -14,6 +17,8 @@ export type SortColumn =
   | "cost"
   | "grossMargin"
   | "grossMarginPercent"
+  | "overhead"
+  | "floor"
   | "markupPercent"
   | "contribution"
   | "contributionPercent"
@@ -52,15 +57,109 @@ export function scenarioTaxes(
   };
 }
 
+// A profitable contribution can coexist with a loss after the allocation.
 export function marginSignal({
   contribution,
-  status,
-}: Pick<RecipeResult["advice"], "contribution" | "status">) {
+}: Pick<RecipeResult["advice"], "contribution">) {
   if (contribution === null) return "pending";
-  if (Number(contribution) < 0) return "negative";
-  if (Number(contribution) === 0) return "zero";
-  if (status === "pending") return "pending";
-  return status === "keep" ? "meets" : "below";
+  return integer(contribution) > 0n
+    ? "positive"
+    : integer(contribution) < 0n
+      ? "negative"
+      : "zero";
+}
+export function targetSignal(
+  a: Pick<RecipeResult["advice"], "status" | "margin">,
+) {
+  if (a.margin === null || a.status === "pending") return "pending";
+  if (a.status === "unreachable") return "unreachable";
+  if (a.status === "loss") return "loss";
+  return a.status === "keep" ? "meets" : "below";
+}
+
+export type PriceScenario = {
+  overhead: OverheadBasis;
+  perListing: boolean;
+  channel: SaleChannel;
+  fee: string | null;
+  goal: string | null;
+};
+
+// The trial amount is the final price of this configuration, including extras.
+// Keep the original base/extra split so the same rounding rules apply as in the recipe.
+export function trialPrice(
+  row: RecipeResult,
+  scenario: PriceScenario,
+  price: string | null,
+) {
+  const { product, advice } = row;
+  const { overhead, channel, goal, fee, perListing } = scenario;
+  const base = product.channels.find(
+    (c) => c.enabled && c.id === channel,
+  )?.finalBase;
+  const extra =
+    base && advice.price ? integer(advice.price) - integer(base) : 0n;
+  const finalBase =
+    price &&
+    advice.price &&
+    base &&
+    integer(price) > 0n &&
+    integer(price) > extra
+      ? cents(integer(price) - extra)
+      : null;
+  const units = product.combo?.reduce((n, g) => n + g.quantity, 0) ?? 1;
+  return recommendPrice(
+    {
+      productId: product.id,
+      vatRate: product.vatRate,
+      channels: [{ id: channel, enabled: true, finalBase }],
+      finalUnits: perListing && units > 0 ? 1 : units,
+      overhead,
+      methods: [],
+      groups: [],
+      basis: {
+        cost: advice.cost,
+        labels: row.labels,
+        extras: { [channel]: cents(extra) },
+      },
+    },
+    channel,
+    fee,
+    goal,
+  );
+}
+
+export function commercialTotals(
+  sales: ReadonlyMap<string, ProductSales>,
+  fixed: string | null,
+) {
+  let amount = 0n,
+    covered = 0;
+  const positive: { id: string; sold: number; total: string }[] = [];
+  for (const [id, { sold, total }] of sales) {
+    if (!id || total === null || !sold) continue;
+    covered += sold;
+    amount += integer(total);
+    if (integer(total) > 0n) positive.push({ id, sold, total });
+  }
+  const top = positive
+    .sort(
+      (a, b) =>
+        Number(integer(b.total) - integer(a.total)) || a.id.localeCompare(b.id),
+    )
+    .slice(0, 3);
+  const costs = fixed === null ? null : integer(fixed);
+  const balance = costs !== null && covered ? amount - costs : null;
+  return {
+    top,
+    covered,
+    contribution: covered ? cents(amount) : null,
+    balance: balance === null ? null : cents(balance),
+    coverage:
+      covered && costs !== null && costs > 0n
+        ? cents(roundedDivision((amount > 0n ? amount : 0n) * 10000n, costs))
+        : null,
+  };
 }
 
 export function compareResults(

@@ -93,6 +93,13 @@ export function FinancialSummary({
                   style={{ width: covering + "%" }}
                 />
               </div>
+              <p className="text-sm font-semibold">
+                {loss
+                  ? "Faltan " +
+                    money(m.profit.slice(1)) +
+                    " de aporte para cubrir los gastos fijos del mes."
+                  : "El aporte proyectado cubre los gastos fijos del mes."}
+              </p>
               <p className="text-sm leading-relaxed text-muted">
                 Después de los costos variables y las tasas simuladas, las
                 ventas dejan{" "}
