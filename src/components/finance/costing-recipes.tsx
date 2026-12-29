@@ -543,25 +543,24 @@ export function CostRecipes({
         blocked={blocked}
         branchId={snapshot.branchId}
         budget={data.overhead.budgetTotal}
+        fee={fee}
+        iibb={data.overhead.iibbRate}
+        audit={(period) => (
+          <InventoryAudit
+            key={period.from + period.to}
+            selected={period}
+            branchId={snapshot.branchId}
+            results={results}
+            items={snapshot.items}
+            rates={simulation.overrides}
+            blocked={blocked}
+          />
+        )}
         results={results}
         assumptions={assumptions}
         goal={percentInput(settings.target)}
         openRecipe={openRecipe}
       >
-        {compare && (
-          <details className={panel}>
-            <summary className="cursor-pointer font-semibold">
-              Compras y consumo del período
-            </summary>
-            <InventoryAudit
-              branchId={snapshot.branchId}
-              results={results}
-              items={snapshot.items}
-              rates={simulation.overrides}
-              blocked={blocked}
-            />
-          </details>
-        )}
         <details className={panel} key="assumptions">
           <summary className="cursor-pointer text-sm font-semibold">
             Ajustar gastos fijos, canal y margen objetivo

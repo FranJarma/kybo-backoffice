@@ -155,7 +155,7 @@ export function summarizeReport(report: Report, from = "", to = "") {
   };
 }
 export function matchProducts(
-  groups: Group[],
+  groups: (Group & { link?: string })[],
   options: { id: string; name: string }[],
   links: Mapping,
 ) {
@@ -167,7 +167,8 @@ export function matchProducts(
   }
   const custom = new Map(links.map((l) => [l.name, l.id]));
   return groups.map((g) => {
-    const candidate = custom.get(g.name) ?? index.get(normalize(g.name)) ?? "";
+    const candidate =
+      g.link ?? custom.get(g.name) ?? index.get(normalize(g.name)) ?? "";
     return { ...g, id: ids.has(candidate) ? candidate : "" };
   });
 }

@@ -277,11 +277,78 @@ test("admin simulates BOB, local costs and selling price before a single version
             },
           ],
         });
-      if (url.searchParams.get("projection") === "week")
+      if (url.searchParams.get("projection") === "period") {
+        const selected = url.searchParams.get("period");
+        if (selected === "previous")
+          return route.fulfill({
+            json: {
+              today: "2026-05-02",
+              from: "2026-04-01",
+              to: "2026-04-30",
+              productDates: [],
+              salesDates: [],
+              calendarDays: 30,
+              days: 0,
+              units: 0,
+              gross: "0.00",
+              groups: [],
+              links: [],
+              recorded: null,
+              tickets: null,
+              ticket: null,
+              trend: [],
+              costs: [],
+            },
+          });
+        if (selected === "custom")
+          return route.fulfill({
+            json: {
+              today: "2026-05-02",
+              from: url.searchParams.get("from"),
+              to: url.searchParams.get("to"),
+              productDates: ["2026-05-01"],
+              salesDates: ["2026-05-01"],
+              calendarDays: 1,
+              days: 1,
+              units: 50,
+              gross: "90000.00",
+              groups: [{ name: "Latte", amount: 9000000, units: 50 }],
+              links: [],
+              costs: [],
+              recorded: {
+                from: "2026-05-01",
+                to: "2026-05-01",
+                tickets: 30,
+                gross: "90000.00",
+                ticket: "3000.00",
+              },
+              tickets: 30,
+              ticket: "3000.00",
+              trend: [{ day: "2026-05-01", gross: "90000.00", tickets: 30 }],
+            },
+          });
+      }
+      if (["week", "period"].includes(url.searchParams.get("projection") ?? ""))
         return route.fulfill({
           json: {
-            from: "2026-05-01",
+            from:
+              url.searchParams.get("period") === "7d"
+                ? "2026-04-26"
+                : url.searchParams.get("period") === "30d"
+                  ? "2026-04-03"
+                  : "2026-05-01",
             to: "2026-05-02",
+            today: "2026-05-02",
+            costs: [],
+            gross: "150000.00",
+            productDates: ["2026-05-01", "2026-05-02"],
+            salesDates: ["2026-05-01", "2026-05-02"],
+            calendarDays:
+              url.searchParams.get("period") === "7d"
+                ? 7
+                : url.searchParams.get("period") === "30d"
+                  ? 30
+                  : 2,
             days: 2,
             units: 100,
             groups: [{ name: "Latte", amount: 15000000, units: 100 }],
@@ -347,6 +414,54 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(
     summary.getByRole("figure", { name: "Evolución de ventas de Fudo" }),
   ).toBeVisible();
+  const filter = page.getByRole("combobox", { name: "Período de análisis" });
+  const periodResult = page.getByRole("region", {
+    name: "Resultado del período",
+    exact: true,
+  });
+  const projection = page.getByRole("region", {
+    name: "Proyección mensual",
+    exact: true,
+  });
+  await expect(filter).toHaveValue("month");
+  await expect(periodResult).toContainText("150.000,00");
+  await expect(periodResult).toContainText("64.516,13");
+  await expect(projection).toContainText("2.250.000,00");
+  await filter.selectOption("previous");
+  await expect(periodResult).toContainText("Falta el informe de Productos");
+  await expect(projection).toHaveCount(0);
+  await filter.selectOption("30d");
+  await expect(periodResult).toContainText("2 de 30 días");
+  await filter.selectOption("7d");
+  await expect(periodResult).toContainText("2 de 7 días");
+  await periodResult.getByLabel(/Incluir gastos fijos/).check();
+  await expect(periodResult).toContainText("Gastos fijos de 7 días");
+  await filter.selectOption("custom");
+  await page
+    .getByLabel("Desde", { exact: true })
+    .filter({ visible: true })
+    .first()
+    .fill("2026-05-02");
+  await page
+    .getByLabel("Hasta", { exact: true })
+    .filter({ visible: true })
+    .first()
+    .fill("2026-05-01");
+  await page.getByRole("button", { name: "Aplicar período" }).click();
+  await expect(
+    page.getByText(/La fecha inicial debe ser anterior/),
+  ).toBeVisible();
+  await page
+    .getByLabel("Desde", { exact: true })
+    .filter({ visible: true })
+    .first()
+    .fill("2026-05-01");
+  await page.getByRole("button", { name: "Aplicar período" }).click();
+  await expect(periodResult).toContainText("90.000,00");
+  await expect(projection).toContainText("2.700.000,00");
+  await expect(page).toHaveURL(/profitTo=2026-05-01/);
+  await filter.selectOption("month");
+  await expect(periodResult).toContainText("150.000,00");
   await page
     .getByText("Compras y consumo del período", { exact: true })
     .click();
@@ -534,7 +649,10 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(approval).toBeHidden();
   expect(writes).toHaveLength(0);
   await scenario();
+  const observedBefore = await periodResult.textContent();
   await summary.getByLabel("Ticket promedio ($)").fill("12000");
+  await expect(projection).toContainText("9.000.000,00");
+  expect(await periodResult.textContent()).toEqual(observedBefore);
   await expect(summary).toContainText("Ganancia estimada");
   await showDetail();
   const detail = page.getByRole("region", { name: "Análisis de la receta" });
