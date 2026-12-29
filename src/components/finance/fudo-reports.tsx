@@ -397,7 +397,8 @@ export function FudoReports({
           <li>
             En Fudo, exportá <strong>Productos</strong> (hoja Detalle) y{" "}
             <strong>Ventas</strong> (hoja Evolución de ventas) en formato .xlsx.
-            Usá las mismas fechas y los últimos siete días completos.
+            Usá las mismas fechas en ambos archivos. Podés importar el mes
+            completo.
           </li>
           <li>
             Elegí <strong>Abrir Excel</strong>, revisá las cantidades y los
@@ -405,9 +406,10 @@ export function FudoReports({
             Repetí con el segundo archivo.
           </li>
           <li>
-            Rentabilidad y Plan de compras usan los últimos siete días del
-            informe de Productos con el corte más reciente. Ventas completa los
-            tickets si coinciden los días y la fecha final.
+            Elegí el período en Rentabilidad. Si se superponen informes del
+            mismo tipo, se toma la última versión de cada día. Ventas completa
+            los tickets si coinciden los días. El Plan de compras mantiene su
+            base semanal.
           </li>
         </ol>
         {history?.length ? (
@@ -438,8 +440,8 @@ export function FudoReports({
         ) : null}
         <p className="text-xs leading-relaxed text-muted">
           El Excel se lee en este dispositivo. Al guardar se conserva el detalle
-          de productos o los totales por hora de todo el archivo. Cada informe
-          se consulta por separado para evitar sumar períodos superpuestos.
+          de productos o los totales por hora de todo el archivo. Acá podés
+          consultar cada informe por separado.
         </p>
         {busy && (
           <p role="status" className="text-sm">

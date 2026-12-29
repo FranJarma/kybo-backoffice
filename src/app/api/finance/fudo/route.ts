@@ -7,6 +7,7 @@ import {
 } from "@/modules/catalog/http";
 import {
   getReports,
+  getSalesPeriod,
   getSalesWeek,
   getSupplyInputs,
   saveReport,
@@ -16,6 +17,14 @@ export async function GET(request: Request) {
   try {
     const actor = await operationalActor(request);
     const params = new URL(request.url).searchParams;
+    if (params.get("projection") === "period")
+      return privateJson(
+        await getSalesPeriod(await getDb(), actor, {
+          period: params.get("period") ?? "month",
+          from: params.get("from") ?? undefined,
+          to: params.get("to") ?? undefined,
+        }),
+      );
     if (params.get("projection") === "supplies")
       return privateJson(await getSupplyInputs(await getDb(), actor));
     if (params.get("projection") === "week")

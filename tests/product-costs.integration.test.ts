@@ -1,5 +1,6 @@
 import {
   getReports,
+  getSalesPeriod,
   getSupplyInputs,
   saveReport,
 } from "@/modules/fudo/service";
@@ -748,6 +749,22 @@ it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre suc
     report: { ...input.report, rows: [...input.report.rows].reverse() },
   });
   expect(again.header.id).toBe(saved.header.id);
+  const period = { period: "custom", from: "2026-05-01", to: "2026-05-01" };
+  await expect(getSalesPeriod(ctx.db, actor, period)).resolves.toMatchObject({
+    units: 3,
+    gross: "10800.00",
+    days: 1,
+    recorded: null,
+  });
+  await expect(
+    getSalesPeriod(ctx.db, { ...actor, branchId: otherBranch }, period),
+  ).resolves.toMatchObject({ units: 0 });
+  await expect(
+    getSalesPeriod(ctx.db, { ...actor, role: "manager" }, period),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    getSalesPeriod(ctx.db, { ...actor, accountKind: "store" }, period),
+  ).rejects.toMatchObject({ status: 403 });
   const other = { ...actor, branchId: otherBranch };
   expect(await getReports(ctx.db, other)).toEqual([]);
   await expect(

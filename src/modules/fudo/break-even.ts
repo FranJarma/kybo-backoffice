@@ -185,6 +185,7 @@ export function projectMonth(
   visits: number | null,
   days: number | null,
   goal: string | null = null,
+  pace?: { tickets: number; days: number; gross?: string },
 ) {
   if (
     !ticket ||
@@ -196,7 +197,12 @@ export function projectMonth(
     !days ||
     !Number.isSafeInteger(days) ||
     days < 1 ||
-    days > 31
+    days > 31 ||
+    (pace &&
+      (!Number.isSafeInteger(pace.tickets) ||
+        pace.tickets < 1 ||
+        !Number.isSafeInteger(pace.days) ||
+        pace.days < 1))
   )
     return null;
   const prices = new Map(quotes.map((q) => [q.id, q]));
@@ -233,8 +239,14 @@ export function projectMonth(
   const target = integer(budget),
     avg = integer(ticket),
     open = BigInt(days),
-    orders = BigInt(visits) * open;
-  const gross = avg * orders,
+    orders = BigInt(pace?.tickets ?? visits) * open,
+    basis = BigInt(pace?.days ?? 1);
+  // Keep the exact observed pace. Rounding tickets per day first distorts
+  // both monthly revenue and the ticket needed to break even.
+  const gross = roundedDivision(
+      pace?.gross ? integer(pace.gross) * open : avg * orders,
+      basis,
+    ),
     profit = gross * contribution - target * sales;
   const required =
     contribution > 0n ? ceil(target * sales, contribution) : null;
@@ -272,12 +284,14 @@ export function projectMonth(
     dailyGap:
       count === null
         ? null
-        : positive(ceil(count, open) - BigInt(visits)).toString(),
+        : positive(ceil(count, open) - orders / (basis * open)).toString(),
     ticketGap:
-      required === null ? null : cents(positive(ceil(required, orders) - avg)),
+      required === null
+        ? null
+        : cents(positive(ceil(required * basis, orders) - avg)),
     goalTicket:
       headroom !== null && headroom > 0n
-        ? cents(ceil(target * sales * 10000n, headroom * orders))
+        ? cents(ceil(target * sales * 10000n * basis, headroom * orders))
         : null,
     units,
     average: cents(round(contribution, BigInt(units))),
@@ -286,7 +300,8 @@ export function projectMonth(
     profit: cents(earned - target),
     margin: cents(round(profit * 10000n, gross * net)),
     revenue: required === null ? null : cents(required),
-    minimumTicket: required === null ? null : cents(ceil(required, orders)),
+    minimumTicket:
+      required === null ? null : cents(ceil(required * basis, orders)),
     monthlyTickets: count?.toString() ?? null,
     dailyTickets: count === null ? null : ceil(count, open).toString(),
     monthlyUnits: quantity?.toString() ?? null,

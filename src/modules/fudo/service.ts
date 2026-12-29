@@ -5,13 +5,22 @@ import { lotLocationBalances } from "@/db/stock-schema";
 import { businessDate } from "../operations/business-date";
 import { availableQuantity } from "../inventory/availability";
 import { integer, six } from "../inventory/decimal";
-import { and, desc, eq, inArray, isNull, min } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, min } from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "@/lib/access";
 import type { AppDb } from "@/db/client";
 import { fudoReports as reports } from "@/db/fudo-schema";
 import { branchProducts } from "@/db/branch-schema";
 import { AppError } from "@/lib/errors";
+import { expensePeriods, expenseClosures } from "@/db/overhead-schema";
+import { summarizeExpenses } from "../overheads/calculation";
+import {
+  periodBounds,
+  summarizePeriod,
+  type MonthCost,
+  type PeriodRequest,
+  type ReportSource,
+} from "./period";
 import { salesWeek } from "./break-even";
 import { requireCostingAdmin } from "../pricing/costing-service";
 import {
@@ -110,6 +119,76 @@ export async function getSupplyInputs(db: AppDb, actor: Actor) {
         supplier: vendors.get(i.id)?.supplier ?? null,
         today,
       }));
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
+export async function getSalesPeriod(
+  db: AppDb,
+  actor: Actor,
+  request: PeriodRequest,
+) {
+  const { branchId, timeZone } = await requireCostingAdmin(db, actor);
+  const range = periodBounds(businessDate(new Date(), timeZone), request);
+  return db.transaction(
+    async (tx) => {
+      const sources = await tx
+        .select({
+          kind: reports.kind,
+          rows: reports.rows,
+          links: reports.links,
+        })
+        .from(reports)
+        .where(
+          and(
+            eq(reports.branchId, branchId),
+            lte(reports.from, range.to),
+            gte(reports.to, range.from),
+          ),
+        )
+        .orderBy(desc(reports.updatedAt), desc(reports.id));
+      const months = await tx
+        .select({
+          id: expensePeriods.id,
+          month: expensePeriods.month,
+          status: expensePeriods.status,
+          entries: expensePeriods.entries,
+        })
+        .from(expensePeriods)
+        .where(
+          and(
+            eq(expensePeriods.branchId, branchId),
+            gte(expensePeriods.month, range.from.slice(0, 7) + "-01"),
+            lte(expensePeriods.month, range.to),
+          ),
+        );
+      const closed = months
+        .filter((m) => m.status === "closed")
+        .map((m) => m.id);
+      const snapshots = closed.length
+        ? await tx
+            .selectDistinctOn([expenseClosures.periodId], {
+              periodId: expenseClosures.periodId,
+              entries: expenseClosures.entries,
+            })
+            .from(expenseClosures)
+            .where(inArray(expenseClosures.periodId, closed))
+            .orderBy(expenseClosures.periodId, desc(expenseClosures.sequence))
+        : [];
+      const costs: MonthCost[] = [];
+      for (const m of months) {
+        const actual = snapshots.find((c) => c.periodId === m.id);
+        const entries = actual?.entries ?? m.entries;
+        if (!entries.length) continue;
+        const totals = summarizeExpenses(entries, null, 0);
+        const month = m.month.slice(0, 7);
+        if (actual && !totals.actualPending)
+          costs.push({ month, amount: totals.actualTotal, source: "actual" });
+        else if (!totals.budgetPending)
+          costs.push({ month, amount: totals.budgetTotal, source: "budget" });
+      }
+      return summarizePeriod(range, sources as ReportSource[], costs);
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );

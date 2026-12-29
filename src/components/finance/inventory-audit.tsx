@@ -5,17 +5,20 @@ import { Input } from "@/components/ui/input";
 import { useUrlQuery } from "@/components/ui/use-query-state";
 import { money, quantity } from "@/lib/number-format";
 import { reconcile, type Period } from "@/modules/pricing/reconciliation";
+import type { SalesPeriod } from "@/modules/fudo/period";
 import type { RecipeResult } from "@/modules/pricing/comparison";
 import type { Ingredient } from "@/modules/pricing/shipments";
 import { displayDate } from "./financial-summary";
 
 export function InventoryAudit({
+  selected,
   branchId,
   results,
   items,
   rates,
   blocked,
 }: {
+  selected: SalesPeriod;
   branchId: string;
   results: RecipeResult[];
   items: Ingredient[];
@@ -23,7 +26,9 @@ export function InventoryAudit({
   blocked: boolean;
 }) {
   const [period, setPeriod] = useState<Period | null>(null),
-    [range, setRange] = useState(""),
+    [range, setRange] = useState(
+      "?from=" + selected.from + "&to=" + selected.to,
+    ),
     [message, setMessage] = useState(""),
     [refresh, setRefresh] = useState(0);
   const { updateQuery } = useUrlQuery();
@@ -39,7 +44,18 @@ export function InventoryAudit({
         const j = await r.json();
         if (!r.ok || !j.groups)
           throw new Error(j.error ?? "No se pudo cargar la auditoría.");
-        if (!ctrl.signal.aborted) setPeriod(j);
+        if (!ctrl.signal.aborted)
+          setPeriod(
+            j.from === selected.from && j.to === selected.to
+              ? {
+                  ...j,
+                  groups: selected.groups,
+                  links: selected.links,
+                  units: selected.units,
+                  days: selected.days,
+                }
+              : j,
+          );
       })
       .catch((e) => {
         if (!ctrl.signal.aborted)
@@ -50,7 +66,7 @@ export function InventoryAudit({
           );
       });
     return () => ctrl.abort();
-  }, [branchId, range, refresh]);
+  }, [branchId, range, refresh, selected]);
   const data = useMemo(
     () =>
       period ? reconcile(period, blocked ? [] : results, items, rates) : null,
