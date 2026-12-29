@@ -15,7 +15,9 @@ import {
   type Ingredient,
 } from "./shipments";
 
-export type SupplyInputs = Awaited<ReturnType<typeof getSupplyInputs>>;
+type Supply = Awaited<ReturnType<typeof getSupplyInputs>>[number];
+export type SupplyInputs = (Omit<Supply, "supplier" | "today"> &
+  Partial<Pick<Supply, "supplier" | "today">>)[];
 export type WeeklyPlan = {
   sales: Parameters<typeof expandUsage>[0];
   results: Parameters<typeof expandUsage>[1];
@@ -26,6 +28,7 @@ export type WeeklyPlan = {
   expected: string;
   buffer: string;
   useStock: boolean;
+  leadDays?: string;
   edits: Record<string, { stock?: string; pack?: string }>;
 };
 const toText = (value: bigint, scale: bigint) =>
@@ -45,6 +48,7 @@ export function weeklyPurchases({
   expected,
   buffer,
   useStock,
+  leadDays = "3",
   edits,
 }: WeeklyPlan) {
   const sold = sales.reduce((n, s) => n + s.units, 0);
@@ -53,6 +57,7 @@ export function weeklyPurchases({
     !sold ||
     !/^\d{1,7}$/.test(expected) ||
     Number(expected) < 1 ||
+    (useStock && !/^\d{1,3}$/.test(leadDays)) ||
     extra === null
   )
     return null;
@@ -189,9 +194,32 @@ export function weeklyPurchases({
         : kit && item.pack === "cup"
           ? "Vaso de 500 ml con tapa"
           : item.name;
+    const vendors = new Set(
+      group.map((i) => meta.get(i.id)?.supplier || "Sin proveedor"),
+    );
+    const supplier =
+      vendors.size === 1 ? [...vendors][0] : "Verificar proveedor";
+    const today = meta.get(item.id)?.today;
+    // Days of raw material at the simulated pace, before the safety reserve.
+    const coverage =
+      useStock && !error && onHand !== null && usage > 0n
+        ? Number((7n * onHand) / usage)
+        : null;
+    let orderOn: string | null = null;
+    if (today && coverage !== null && onHand !== null && coverage < 3650) {
+      const surplus = onHand * 10000n - usage * integer(extra);
+      const days = surplus > 0n ? Number((7n * surplus) / (usage * 10000n)) : 0;
+      const delay = Math.max(0, days - Number(leadDays));
+      orderOn = new Date(Date.parse(today) + delay * 86400000)
+        .toISOString()
+        .slice(0, 10);
+    }
     return {
       id,
       name,
+      supplier,
+      coverage,
+      orderOn,
       simulatedFlavor:
         item.pack === "frozenFruit" ||
         item.pack === "iceCream" ||
@@ -222,4 +250,16 @@ export function weeklyPurchases({
     invalid,
     partial: base.covered < sold || rows.length === 0,
   };
+}
+export function groupWeeklySpend(
+  rows: NonNullable<ReturnType<typeof weeklyPurchases>>["rows"],
+) {
+  const totals = new Map<string, { total: bigint; partial: boolean }>();
+  for (const row of rows) {
+    const entry = totals.get(row.supplier) ?? { total: 0n, partial: false };
+    if (row.spend === null) entry.partial = true;
+    else entry.total += integer(row.spend);
+    totals.set(row.supplier, entry);
+  }
+  return totals;
 }

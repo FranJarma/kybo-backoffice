@@ -1,5 +1,6 @@
 "use client";
-import { useState, useEffect } from "react";
+import Link from "next/link";
+import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import { useUrlQuery } from "@/components/ui/use-query-state";
@@ -24,6 +25,7 @@ import {
   type Ingredient,
   type CostSettings,
 } from "@/modules/pricing/shipments";
+import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 import { replacement } from "@/modules/pricing/replacement-impact";
 import { CostField } from "./costing-fields";
 import { displayDate } from "./financial-summary";
@@ -122,6 +124,8 @@ function Trend({ priced, unit }: { priced: PurchasePoint[]; unit: string }) {
   );
 }
 type Props = {
+  ingredients: boolean;
+  snapshot: CostSnapshot;
   items: Ingredient[];
   settings: CostSettings;
   approved: CostSettings;
@@ -185,6 +189,9 @@ export function IngredientHistory(props: Props) {
 }
 function HistoryBody({
   branchId,
+  ingredients,
+  snapshot,
+  approved,
   item,
   quote,
   settings,
@@ -321,6 +328,40 @@ function HistoryBody({
             </div>
           ))}
         </dl>
+        <IngredientUsage item={item} snapshot={snapshot} />
+        {approved.local
+          ?.filter((line) => line.itemId === item.id)
+          .map((line) => (
+            <p key={line.itemId} className="text-sm">
+              Cotización guardada · {line.quantity} {unit} por{" "}
+              {line.currency === "ARS" ? "$" : "Bs"} {line.amount}
+            </p>
+          ))}
+        {importSource === "shipment" &&
+          approved.shipments.map((shipment, i) =>
+            shipment.lines.map((line, j) => {
+              if (
+                line.itemId !== item.id &&
+                !(line.itemId === "all-pearls" && item.pack === "pearls")
+              )
+                return null;
+              const cost = quote.shipments[i]?.lines[j];
+              return (
+                <p key={i + "-" + j}>
+                  Pedido · {line.quantity} {unit} por{" "}
+                  {line.currency === "BOB" ? "Bs" : "$"} {line.amount} · Cambio
+                  ${approved.rate} por Bs · Envío{" "}
+                  {money(cost?.freightPerUnit ?? null)} por {unit}
+                </p>
+              );
+            }),
+          )}
+        {importSource === "box" && quote.pearlBox && (
+          <p>
+            Precio por kg · Bs {approved.pearlsBobPerKg} × ${approved.rate} +{" "}
+            {money(quote.pearlBox.freightPerKg)} de envío
+          </p>
+        )}
         {canQuoteLocally(item, settings) ? (
           <form
             className="flex flex-wrap items-end gap-3 border-t border-line pt-3"
@@ -406,12 +447,21 @@ function HistoryBody({
         {!data.purchases.length ? (
           <p className="text-muted">
             Todavía no hay compras de este insumo.{" "}
-            <button
-              className="font-semibold text-blue underline"
-              onClick={() => updateQuery({ view: "invoices" }, "replace")}
-            >
-              Cargar comprobante
-            </button>
+            {ingredients ? (
+              <Link
+                className="font-semibold text-blue underline"
+                href="/finance/costing?view=invoices"
+              >
+                Cargar comprobante
+              </Link>
+            ) : (
+              <button
+                className="font-semibold text-blue underline"
+                onClick={() => updateQuery({ view: "invoices" }, "replace")}
+              >
+                Cargar comprobante
+              </button>
+            )}
           </p>
         ) : (
           <>
@@ -611,5 +661,81 @@ function HistoryBody({
         </section>
       </div>
     </>
+  );
+}
+function IngredientUsage({
+  snapshot,
+  item,
+}: {
+  snapshot: CostSnapshot;
+  item: Ingredient;
+}) {
+  const related = useMemo(() => {
+    // Include prepared ingredients and all enabled choices, even non-default flavors.
+    const ingredients = new Set([item.id]);
+    const products = new Set<string>();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const i of snapshot.items) {
+        if (
+          !ingredients.has(i.id) &&
+          i.preparation?.parts.some((p) => ingredients.has(p.itemId))
+        ) {
+          ingredients.add(i.id);
+          changed = true;
+        }
+      }
+    }
+    for (const product of snapshot.products) {
+      const recipe = product.recipe;
+      if (
+        (product.direct && ingredients.has(product.direct.itemId)) ||
+        recipe?.fixed.some((c) => ingredients.has(c.itemId)) ||
+        recipe?.groups.some((g) =>
+          g.options.some(
+            (o) =>
+              o.enabled && o.components.some((c) => ingredients.has(c.itemId)),
+          ),
+        )
+      ) {
+        products.add(product.id);
+      }
+    }
+    return snapshot.products
+      .filter(
+        (p) =>
+          products.has(p.id) ||
+          p.combo?.some((g) => g.options.some((o) => products.has(o.id))),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+  }, [item.id, snapshot]);
+  return (
+    <details>
+      <summary className="cursor-pointer font-semibold text-blue">
+        Productos que lo usan · {related.length}
+      </summary>
+      <p className="my-2 text-muted">
+        Incluye preparaciones, opciones habilitadas y combos. Cada análisis se
+        abre con la variante predeterminada.
+      </p>
+      <ul className="grid sm:grid-cols-2">
+        {related.map((p) => (
+          <li key={p.id}>
+            <a
+              target="_blank"
+              rel="noopener"
+              className="inline-flex min-h-11 items-center font-semibold text-blue hover:underline"
+              href={
+                "/finance/costing?view=recipes&product=" +
+                encodeURIComponent(p.id)
+              }
+            >
+              {p.name}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

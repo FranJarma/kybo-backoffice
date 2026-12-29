@@ -367,6 +367,9 @@ for (const width of [390, 768, 1280]) {
   }) => {
     await page.setViewportSize({ width, height: 990 });
     const c = await mount(page, "ingredients");
+    await expect(
+      page.getByRole("link", { name: "Gestionar costos" }),
+    ).toHaveAttribute("href", "/products/ingredients/costs");
     const row = page
       .getByRole(width < 768 ? "article" : "row")
       .filter({ hasText: "Leche" });
@@ -374,7 +377,7 @@ for (const width of [390, 768, 1280]) {
     await expect(row).toContainText("Costo local");
     await expect(row.getByRole("link")).toHaveAttribute(
       "href",
-      "/finance/costing?view=history&ingredient=" + milk,
+      "/products/ingredients/costs?view=history&ingredient=" + milk,
     );
     await expect(
       page.getByText("Pendiente", { exact: true }).filter({ visible: true }),

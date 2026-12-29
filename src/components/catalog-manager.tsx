@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useQuerySearch } from "@/components/ui/use-query-search";
 import { workspaceRecord, queryFlag } from "@/lib/workspace-query";
 import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
@@ -259,7 +260,7 @@ function ReplacementValue({ row }: { row: CatalogRow }) {
     return (
       <a
         href={
-          "/finance/costing?view=history&ingredient=" +
+          "/products/ingredients/costs?view=history&ingredient=" +
           encodeURIComponent(String(row.includedIn))
         }
         className="font-medium text-blue underline-offset-4 hover:underline"
@@ -282,7 +283,7 @@ function ReplacementValue({ row }: { row: CatalogRow }) {
       ) : (
         <a
           href={
-            "/finance/costing?view=history&ingredient=" +
+            "/products/ingredients/costs?view=history&ingredient=" +
             encodeURIComponent(row.id)
           }
           title={"Ver histórico de " + row.name}
@@ -1332,17 +1333,24 @@ export function CatalogManager({
             {definition.description}
           </p>
         </div>
-        <Button
-          onClick={() => openForm(null)}
-          disabled={!!actionId}
-          className="w-fit"
-          size="lg"
-        >
-          <Plus size={20} aria-hidden="true" />
-          {entity === "categories"
-            ? "Crear categoría"
-            : `Nuevo ${definition.singular}`}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {ingredientsOnly && costingBranchId && (
+            <Button size="lg" variant="outline" asChild>
+              <Link href="/products/ingredients/costs">Gestionar costos</Link>
+            </Button>
+          )}
+          <Button
+            onClick={() => openForm(null)}
+            disabled={!!actionId}
+            className="w-fit"
+            size="lg"
+          >
+            <Plus size={20} aria-hidden="true" />
+            {entity === "categories"
+              ? "Crear categoría"
+              : `Nuevo ${definition.singular}`}
+          </Button>
+        </div>
       </div>
 
       <div

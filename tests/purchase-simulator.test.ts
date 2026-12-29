@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  groupWeeklySpend,
   weeklyPurchases,
   type WeeklyPlan,
 } from "@/modules/pricing/purchase-simulator";
@@ -69,6 +70,46 @@ it("separa consumo de compra, redistribuye por volumen y descuenta solo cuando s
     weeklyPurchases({ ...plan, edits: { milk: { pack: "0" } } })?.invalid,
   ).toBe(1);
 });
+it("calcula cobertura, fecha de pedido con reserva y subtotales sin inventar proveedor ni costo", () => {
+  const plan = opts({
+    inputs: [
+      {
+        ...opts().inputs[0],
+        today: "2026-12-29",
+        supplier: "Lácteos",
+        available: "40000.000000",
+      },
+    ],
+    buffer: "20",
+  });
+  const all = weeklyPurchases(plan)!;
+  expect(all.rows[0]).toMatchObject({
+    coverage: null,
+    orderOn: null,
+    supplier: "Lácteos",
+  });
+  const net = weeklyPurchases({ ...plan, useStock: true })!;
+  expect(net.rows[0]).toMatchObject({
+    coverage: 14,
+    orderOn: "2027-01-07",
+    buy: "0.000000",
+  });
+  expect(
+    weeklyPurchases({ ...plan, useStock: true, leadDays: "-1" }),
+  ).toBeNull();
+  expect(
+    weeklyPurchases({
+      ...plan,
+      useStock: true,
+      edits: { milk: { stock: "0" } },
+    })?.rows[0],
+  ).toMatchObject({ coverage: 0, orderOn: "2026-12-29" });
+  const unknown = weeklyPurchases(opts({ rates: new Map([["milk", null]]) }))!;
+  const totals = groupWeeklySpend([...all.rows, ...unknown.rows, ...net.rows]);
+  expect(totals.get("Lácteos")).toEqual({ total: 4056000n, partial: false });
+  expect(totals.get("Sin proveedor")).toEqual({ total: 0n, partial: true });
+});
+
 it("descuenta una preparación disponible solo una vez antes de requerir sus insumos", () => {
   const plan = opts({ useStock: true });
   plan.items.push({

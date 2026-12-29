@@ -734,6 +734,8 @@ it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre suc
     "id",
     "purchasable",
     "size",
+    "supplier",
+    "today",
   ]);
   const saved = await saveReport(ctx.db, actor, input);
   expect(saved.header).toMatchObject({

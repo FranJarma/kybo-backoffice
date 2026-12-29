@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useQueryState } from "@/components/ui/use-query-state";
 import { queryEnum, queryString } from "@/lib/query-state";
 import { useVisitedTabs } from "@/components/ui/use-visited-tabs";
@@ -39,7 +40,13 @@ const editable = (entries: ExpenseEntry[]): DraftEntry[] =>
     budget: e.budget?.replace(".", ",") ?? "",
     actual: e.actual?.replace(".", ",") ?? "",
   }));
-export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
+export function ExpensesManager({
+  initialMonth,
+  canRegister,
+}: {
+  initialMonth: string;
+  canRegister?: boolean;
+}) {
   const [view, setView] = useQueryState(
     "selectedTab",
     queryEnum<string>(["expenses", "break-even"], "expenses"),
@@ -234,6 +241,13 @@ export function ExpensesManager({ initialMonth }: { initialMonth: string }) {
             cubrirlos.
           </p>
         </div>
+        {canRegister && (
+          <Button variant="outline" asChild>
+            <Link href="/finance/costing?view=invoices&kind=expense">
+              Registrar comprobante de gasto
+            </Link>
+          </Button>
+        )}
         <label className="grid gap-2 text-sm font-medium">
           <FieldCaption required>Mes de gastos</FieldCaption>
           <input

@@ -8,6 +8,9 @@ const snapshot = JSON.parse(
 ) as CostSnapshot;
 createRoot(document.getElementById("root")!).render(
   <QueryStateProvider>
-    <CostingManager snapshot={snapshot} />
+    <CostingManager
+      snapshot={snapshot}
+      ingredients={window.location.pathname === "/products/ingredients/costs"}
+    />
   </QueryStateProvider>,
 );

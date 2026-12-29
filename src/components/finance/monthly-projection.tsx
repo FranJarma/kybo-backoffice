@@ -17,6 +17,9 @@ import { CostField } from "./costing-fields";
 
 type Props = {
   active: boolean;
+  productsOnly: boolean;
+  detail: boolean;
+  showProducts: () => void;
   branchId: string;
   budget: string | null;
   results: RecipeResult[];
@@ -39,6 +42,9 @@ const panel =
 
 export function MonthlyProjection({
   active,
+  productsOnly,
+  detail,
+  showProducts,
   branchId,
   budget,
   results,
@@ -101,22 +107,38 @@ export function MonthlyProjection({
     commission: advice.commission,
   }));
   const sales = salesByProduct(groups, quotes);
-  const refreshSales = (
-    <Button type="button" variant="outline" size="sm" onClick={updateFudo}>
-      Actualizar ventas de Fudo
-    </Button>
-  );
-  const table = !blocked && (
-    <CostComparison
-      results={results}
-      open={openRecipe}
-      sales={sales}
-      goal={goal}
-      period={
-        week ? displayDate(week.from) + " al " + displayDate(week.to) : null
-      }
-    />
-  );
+  if (productsOnly)
+    return (
+      <div hidden={detail || blocked}>
+        {!week && (
+          <p className="mb-3 text-sm text-muted">
+            {failed
+              ? "Fudo no está disponible. Mostramos los costos actuales."
+              : week === undefined
+                ? "Consultando ventas de Fudo…"
+                : "Cargá ventas de Fudo para comparar el aporte total."}
+            {failed && (
+              <Button variant="outline" onClick={() => setFailed(false)}>
+                Volver a intentar
+              </Button>
+            )}
+          </p>
+        )}
+        {!blocked && (
+          <CostComparison
+            results={results}
+            open={openRecipe}
+            sales={sales}
+            goal={goal}
+            period={
+              week
+                ? displayDate(week.from) + " al " + displayDate(week.to)
+                : null
+            }
+          />
+        )}
+      </div>
+    );
   if (!week)
     return (
       <>
@@ -138,12 +160,10 @@ export function MonthlyProjection({
             ticket promedio.
           </p>
         )}
-        {week !== undefined || failed ? refreshSales : null}
         {!weekly && (
           <>
             <div className={panel}>{taxFields}</div>
             {children}
-            {table}
           </>
         )}
       </>
@@ -208,6 +228,14 @@ export function MonthlyProjection({
       </p>
     </div>
   );
+  const losses = results
+    .filter((r) => Number(r.advice.contribution) < 0)
+    .sort(
+      (a, b) =>
+        Number(sales.get(a.product.id)?.total ?? 0) -
+        Number(sales.get(b.product.id)?.total ?? 0),
+    );
+  const unpriced = results.filter((r) => r.advice.cost === null);
   const top = results
     .map((r) => ({
       id: r.product.id,
@@ -227,7 +255,6 @@ export function MonthlyProjection({
             {simulated ? "Simulación mensual" : "Proyección al ritmo de Fudo"}
           </h2>
           <div className="flex flex-wrap gap-2">
-            {refreshSales}
             {summary && (
               <Button
                 type="button"
@@ -247,7 +274,72 @@ export function MonthlyProjection({
               : "Revisá los gastos fijos, las tasas y las comisiones. Hace falta al menos un producto de Fudo con precio y costo completos en este canal."}
           </p>
         )}
-        <div className="space-y-3 border-t border-line pt-3">
+        {!blocked &&
+          (missing.length > 0 || losses.length > 0 || unpriced.length > 0) && (
+            <section
+              aria-label="Para revisar"
+              className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950"
+            >
+              <h3 className="font-bold">Para revisar</h3>
+              {losses.length > 0 && (
+                <p>
+                  El aporte por venta es negativo en {losses.length} de{" "}
+                  {results.length} productos.{" "}
+                  <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={() => openRecipe(losses[0].product.id)}
+                  >
+                    Revisar {losses[0].product.name} (
+                    {money(losses[0].advice.contribution!)} por venta)
+                  </button>
+                </p>
+              )}
+              {unpriced.length > 0 && (
+                <p>
+                  Falta el costo en {unpriced.length} de {results.length}{" "}
+                  productos.{" "}
+                  <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={() => openRecipe(unpriced[0].product.id)}
+                  >
+                    Completar {unpriced[0].product.name}
+                  </button>
+                </p>
+              )}
+              {missing.length > 0 && (
+                <p>
+                  La proyección excluye{" "}
+                  {missing.reduce((sum, g) => sum + g.units, 0)} unidades sin
+                  aporte calculable.{" "}
+                  <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={updateFudo}
+                  >
+                    Revisar vínculos de Fudo
+                  </button>
+                </p>
+              )}
+            </section>
+          )}
+        {week.trend?.length > 1 && <SalesTrend days={week.trend} />}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+          <Button type="button" variant="outline" onClick={showProducts}>
+            Ver productos y precios
+          </Button>
+          <span className="text-sm text-muted">
+            {week.days} días con ventas en la base de cálculo
+          </span>
+        </div>
+        <details
+          className="space-y-3 border-t border-line pt-3"
+          open={!week.ticket || undefined}
+        >
+          <summary className="cursor-pointer py-1 text-sm font-semibold text-blue">
+            Simular escenario{simulated ? " · Editado" : ""}
+          </summary>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-bold">Simular ventas del mes</h3>
             <Button
@@ -341,7 +433,7 @@ export function MonthlyProjection({
               resto de las ventas se usa para estimar el promedio.
             </p>
           )}
-        </div>
+        </details>
         <dialog
           ref={dialog}
           aria-label="Resumen para el equipo"
@@ -388,7 +480,59 @@ export function MonthlyProjection({
         </dialog>
       </section>
       {children}
-      {table}
     </>
+  );
+}
+function SalesTrend({ days }: { days: SalesWeek["trend"] }) {
+  const max = Math.max(...days.map((d) => Number(d.gross)), 1);
+  return (
+    <figure
+      className="border-t border-line pt-3"
+      aria-label="Evolución de ventas de Fudo"
+    >
+      <figcaption className="flex flex-wrap justify-between gap-1 text-sm">
+        <strong>Ventas por día</strong>
+        <span className="text-muted">
+          Últimos {days.length} días informados · Fudo
+        </span>
+      </figcaption>
+      <div className="mt-2 flex gap-1 sm:gap-2">
+        {days.map((d, i) => {
+          const value = money(d.gross);
+          const label =
+            displayDate(d.day) + " · " + value + " · " + d.tickets + " tickets";
+          return (
+            <div
+              className="group relative flex min-w-0 flex-1 flex-col items-center"
+              key={d.day}
+              tabIndex={0}
+              aria-label={label}
+              role="img"
+            >
+              <div className="flex h-16 w-full max-w-16 items-end">
+                <div
+                  className="w-full rounded-t bg-blue/70 group-hover:bg-blue group-focus:bg-blue"
+                  style={{
+                    height: Math.max(0, (100 * Number(d.gross)) / max) + "%",
+                  }}
+                />
+              </div>
+              <span className="pt-1 text-xs tabular-nums text-muted">
+                {d.day.slice(8)}
+                <span className="hidden sm:inline">/{d.day.slice(5, 7)}</span>
+              </span>
+              <span
+                className={
+                  "pointer-events-none absolute bottom-full z-10 hidden w-36 rounded-lg bg-brand p-2 text-center text-xs text-white group-hover:block group-focus:block " +
+                  (i < days.length / 2 ? "left-0" : "right-0")
+                }
+              >
+                {label}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </figure>
   );
 }

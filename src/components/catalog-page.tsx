@@ -18,7 +18,11 @@ export async function CatalogPage({
       canManagePurchases={actor.role === "admin" || actor.role === "manager"}
       ingredientsOnly={ingredientsOnly}
       costingBranchId={
-        ingredientsOnly && actor.role === "admin" ? actor.branchId : undefined
+        ingredientsOnly &&
+        actor.role === "admin" &&
+        actor.accountKind !== "store"
+          ? actor.branchId
+          : undefined
       }
       definition={
         ingredientsOnly
