@@ -11,6 +11,7 @@ import { ReplacementReview } from "./replacement-review";
 import type { PriceReview } from "@/modules/pricing/replacement-impact";
 import { InvoiceDesk } from "./invoice-desk";
 import { CostRecipes } from "./costing-recipes";
+import { ConsumptionControl } from "./consumption-control";
 import { OrderFrequency } from "./costing-frequency";
 import { quoteShipments, type CostSettings } from "@/modules/pricing/shipments";
 import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
@@ -18,6 +19,7 @@ import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 const views = [
   ["profitability", "Rentabilidad"],
   ["weekly", "Compras semanales"],
+  ["consumption", "Control de consumo"],
   ["invoices", "Facturas y gastos"],
   ["history", "Histórico de costos"],
   ["recipes", "Costos por producto"],
@@ -44,9 +46,13 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
       list.scrollLeft +=
         box.left - bounds.left - (list.clientWidth - box.width) / 2;
   }, [view]);
-  const overview = view === "profitability" || view === "weekly";
+  const overview =
+    view === "profitability" || view === "weekly" || view === "consumption";
   const setView = (value: string) => updateQuery({ view: value }, "replace");
-  const analyze = view === "recipes" || view === "fudo" || overview;
+  const analyze =
+    view === "recipes" ||
+    view === "fudo" ||
+    (overview && view !== "consumption");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [success, setSuccess] = useState("");
@@ -311,6 +317,13 @@ export function CostingManager({ snapshot }: { snapshot: CostSnapshot }) {
               settings={settings}
               change={change}
               quote={quote}
+            />
+          </Tabs.Content>
+          <Tabs.Content value="consumption">
+            <ConsumptionControl
+              key={saved.branchId}
+              snapshot={saved}
+              rates={savedQuote.overrides}
             />
           </Tabs.Content>
           <Tabs.Content

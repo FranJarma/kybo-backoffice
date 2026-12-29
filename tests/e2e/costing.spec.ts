@@ -135,6 +135,58 @@ test("admin simulates BOB, local costs and selling price before a single version
           "</script></body></html>",
       });
     if (url.pathname === "/api/finance/invoices") {
+      if (url.searchParams.has("consumption")) {
+        const day = url.searchParams.get("from") ?? "2026-12-22";
+        const end = url.searchParams.get("to") ?? day;
+        const first = { phase: "opening", day, qty: "5000.000000" };
+        return route.fulfill({
+          json: {
+            today: "2026-12-29",
+            latestReport: end,
+            catalog: ["milk", "cup", "mango"],
+            days:
+              day === end
+                ? [{ day, rows: [{ name: "Latte", units: 100 }] }]
+                : [
+                    { day, rows: [{ name: "Latte", units: 50 }] },
+                    { day: "2026-12-25", rows: [] },
+                    { day: end, rows: [{ name: "Latte", units: 50 }] },
+                  ],
+            measurements: [
+              {
+                id: "milk",
+                unit: "ml",
+                from: day,
+                to: end,
+                first,
+                last: { day: end, phase: "closing", qty: "102000.000000" },
+                bought: "120000.000000",
+                made: "0.000000",
+                waste: "500.000000",
+                internal: "0.000000",
+                used: "23000.000000",
+                thresholds: null,
+                problem: "",
+              },
+              {
+                id: "cup",
+                unit: "unit",
+                from: day,
+                to: null,
+                first: { ...first, qty: "950.000000" },
+                last: null,
+                bought: "0.000000",
+                made: null,
+                waste: null,
+                internal: null,
+                used: null,
+                thresholds: null,
+                problem: "Falta otro conteo",
+              },
+            ],
+          },
+        });
+      }
       const purchase = {
         id: "milk-receipt",
         day: "2026-12-20",
@@ -317,6 +369,48 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(
     page.getByRole("button", { name: "Guardar costeo" }),
   ).toHaveCount(0);
+  await audit.getByRole("button", { name: "Control de consumo" }).click();
+  const control = page.getByRole("region", { name: "Control de consumo" });
+  const measured = control.getByRole("row").filter({ hasText: "Leche" });
+  await expect(measured).toContainText("23 L");
+  await expect(measured).toContainText("20 L");
+  await expect(measured).toContainText("+3 L");
+  await expect(measured).toContainText("+15 %");
+  await expect(measured).toContainText("4.050,00");
+  await expect(control).toContainText("Falta otro conteo");
+  await control.getByRole("button", { name: "Ver cálculo de Leche" }).click();
+  await expect(control).toContainText("120 L");
+  await control.getByRole("button", { name: /Pendientes ·/ }).click();
+  await expect(measured).toHaveCount(0);
+  await control.getByRole("button", { name: /Para revisar ·/ }).click();
+  await expect(measured).toBeVisible();
+  await control.getByLabel("Buscar insumo en consumo").fill("café");
+  await expect(control).toContainText("No hay insumos para mostrar");
+  await control.getByLabel("Buscar insumo en consumo").fill("");
+  await control
+    .locator("summary")
+    .filter({ hasText: "Elegir período" })
+    .click();
+  await control.getByLabel("Desde", { exact: true }).fill("2026-12-24");
+  await control.getByLabel("Hasta", { exact: true }).fill("2026-12-26");
+  const interval = page.waitForRequest((req) =>
+    req.url().includes("consumption=1&from=2026-12-24&to=2026-12-26"),
+  );
+  await control.getByRole("button", { name: "Comparar período" }).click();
+  await interval;
+  await expect(measured).toContainText("Faltan días de Fudo");
+  await control
+    .locator("summary")
+    .filter({ hasText: "Fechas sin ventas" })
+    .click();
+  await control.getByLabel("Cerrado el 25/12/2026").check();
+  await expect(measured).toContainText("+3 L");
+  await control.getByLabel("Cerrado el 25/12/2026").uncheck();
+  await expect(measured).toContainText("Faltan días de Fudo");
+  await control.getByRole("button", { name: "Últimos cortes" }).click();
+  await expect(measured).toBeVisible();
+  await control.getByRole("button", { name: "Actualizar consumo" }).click();
+  await expect(measured).toBeVisible();
   await tab("Compras semanales").click();
   const planner = page.getByRole("region", {
     name: "Simulador de compras semanales",

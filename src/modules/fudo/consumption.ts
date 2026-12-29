@@ -36,6 +36,9 @@ export function expandUsage(
   const catalog = new Map(results.map((r) => [r.product.id, r]));
   const ingredients = new Map(items.map((item) => [item.id, item]));
   const totals: Allocation = new Map();
+  // Track demand for prepared items separately from their raw ingredients.
+  const preparations: Allocation = new Map();
+  const batch: Allocation = new Map();
   const sources = new Map<string, Allocation>();
   const add = (map: Allocation, key: string, value: bigint) =>
     map.set(key, (map.get(key) ?? 0n) + value);
@@ -53,6 +56,7 @@ export function expandUsage(
       add(out, id, qty);
       return true;
     }
+    add(batch, id, qty);
     const prepared = remaining.get(id) ?? 0n;
     if (prepared > 0n) {
       const take = qty < prepared ? qty : prepared;
@@ -79,6 +83,7 @@ export function expandUsage(
   const skipped: string[] = [];
   for (const sale of sales) {
     used.clear();
+    batch.clear();
     const r = catalog.get(sale.id);
     const parts: Allocation = new Map();
     if (
@@ -102,6 +107,7 @@ export function expandUsage(
       continue;
     }
     covered += sale.units;
+    for (const [id, qty] of batch) add(preparations, id, qty);
     for (const [id, qty] of parts) {
       add(totals, id, qty);
       const map = sources.get(id) ?? new Map<string, bigint>();
@@ -109,7 +115,7 @@ export function expandUsage(
       sources.set(id, map);
     }
   }
-  return { totals, sources, covered, skipped };
+  return { totals, preparations, sources, covered, skipped };
 }
 
 export function ingredientUsage(

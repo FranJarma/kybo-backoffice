@@ -398,7 +398,7 @@ export async function invoiceOptions(db: AppDb, actor: Actor) {
     today: businessDate(new Date(), ctx.timeZone),
   };
 }
-function checkRange(from: string, to: string) {
+export function checkRange(from: string, to: string) {
   z.iso.date().parse(from);
   z.iso.date().parse(to);
   if (from > to || Date.parse(to) - Date.parse(from) > 365 * 86400000)
@@ -564,7 +564,17 @@ export async function auditPeriod(
         ),
       ),
   ]);
-  const opening = bounds.some((x) => x.phase === "opening" && x.date === from);
+  const opening = new Set(
+    bounds
+      .filter(
+        (x) =>
+          x.phase === "opening" &&
+          x.date === from &&
+          !x.station &&
+          x.qty !== null,
+      )
+      .map((x) => x.itemId),
+  );
   const sales = report
     ? summarizeReport({ kind: "products", rows: report.rows }, from, to)
     : null;
@@ -578,7 +588,7 @@ export async function auditPeriod(
     days: sales?.days ?? 0,
     links: report?.links ?? [],
     counts: bounds.flatMap((x) => {
-      const first = opening
+      const first = opening.has(x.itemId)
         ? x.phase === "opening" && x.date === from
         : x.phase === "closing" && x.date === previous;
       if (!first && !(x.phase === "closing" && x.date === to)) return [];

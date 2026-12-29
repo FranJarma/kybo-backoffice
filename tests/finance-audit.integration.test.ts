@@ -1,4 +1,5 @@
 import { ingredientHistory } from "@/modules/pricing/price-history";
+import { readConsumption } from "@/modules/pricing/consumption-service";
 import { createCatalogService } from "@/modules/catalog/service";
 import { eq } from "drizzle-orm";
 import {
@@ -167,6 +168,55 @@ it("registra una sola recepción, separa compras históricas y gastos y protege 
   const audit = await auditPeriod(db, actor, day, day);
   expect(audit.invoices.filter((i) => i.kind === "receipt")).toHaveLength(1);
   expect(audit.groups).toEqual([]);
+  const opening = randomUUID(),
+    closing = randomUUID();
+  await db.insert(s.dailyInventoryCounts).values([
+    {
+      id: opening,
+      branchId: actor.branchId!,
+      businessDate: day,
+      phase: "opening",
+      actorId: actor.id,
+      submittedAt: new Date(),
+    },
+    {
+      id: closing,
+      branchId: actor.branchId!,
+      businessDate: day,
+      phase: "closing",
+      actorId: actor.id,
+      submittedAt: new Date(),
+    },
+  ]);
+  const counted = { itemId: item.id, name: item.name, baseUnit: item.baseUnit };
+  await db.insert(s.dailyInventoryEntries).values([
+    { ...counted, countId: opening, quantity: "5000", movementTotals: {} },
+    {
+      ...counted,
+      countId: closing,
+      quantity: "9000",
+      movementTotals: { receipt: "12000.000000" },
+    },
+  ]);
+  const control = await readConsumption(db, actor);
+  expect(control.measurements).toContainEqual(
+    expect.objectContaining({
+      id: item.id,
+      from: day,
+      to: day,
+      bought: "24000.000000",
+      used: "20000.000000",
+      problem: "",
+    }),
+  );
+  expect((await readConsumption(db, actor, day, day)).measurements).toEqual(
+    control.measurements,
+  );
+  await expect(
+    readConsumption(db, { ...actor, role: "staff" }),
+  ).rejects.toThrow();
+  await expect(readConsumption(db, actor, day, "2026-09-30")).rejects.toThrow();
+  expect(await db.select().from(s.purchaseReceipts)).toHaveLength(1);
   const history = await ingredientHistory(db, actor, item.id);
   expect(history.average).toBe("1700.000000");
   expect(history.purchases).toHaveLength(2);

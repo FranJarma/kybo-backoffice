@@ -78,12 +78,23 @@ export function InventoryAudit({
             </p>
           )}
         </div>
-        <Button
-          variant="outline"
-          onClick={() => updateQuery({ view: "invoices" }, "replace")}
-        >
-          Facturas y gastos
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              updateQuery({ view: "consumption" }, "replace");
+              window.scrollTo({ top: 0 });
+            }}
+          >
+            Control de consumo
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => updateQuery({ view: "invoices" }, "replace")}
+          >
+            Facturas y gastos
+          </Button>
+        </div>
       </div>
       {message ? (
         <div role="alert">
