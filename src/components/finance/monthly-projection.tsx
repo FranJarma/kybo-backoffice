@@ -34,6 +34,7 @@ type Props = {
   blocked: boolean;
   assumptions: ReactNode;
   taxFields: ReactNode;
+  vatOverride?: string;
   taxEdited: boolean;
   resetTaxes: () => void;
   updateFudo: () => void;
@@ -68,6 +69,7 @@ function PeriodAnalysis({
   blocked,
   assumptions,
   taxFields,
+  vatOverride,
   taxEdited,
   resetTaxes,
   updateFudo,
@@ -187,14 +189,19 @@ function PeriodAnalysis({
   const result = periodResult(
     period,
     groups,
-    blocked
-      ? []
-      : results.map((r) => ({
-          id: r.product.id,
-          cost: r.advice.cost,
-          vatRate: r.product.vatRate,
-        })),
-    { fee, iibb, budget, includeEmptyDays: includeEmpty, estimateMissing },
+    results.map((r) => ({
+      id: r.product.id,
+      cost: r.advice.cost,
+      vatRate: r.product.vatRate,
+    })),
+    {
+      fee: blocked ? null : fee,
+      iibb,
+      budget,
+      includeEmptyDays: includeEmpty,
+      estimateMissing,
+      vatOverride,
+    },
   );
   const resultProps = {
     period,
@@ -254,7 +261,9 @@ function PeriodAnalysis({
       : null;
   const simulated =
     taxEdited || ticket !== undefined || visits !== undefined || days !== "30";
-  const missing = groups.filter((g) => sales.get(g.id)?.total == null);
+  const missing = groups.filter(
+    (g) => !g.history && sales.get(g.id)?.total == null,
+  );
   const summary =
     model && parsed && budget ? (
       <FinancialSummary

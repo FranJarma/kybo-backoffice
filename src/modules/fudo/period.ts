@@ -2,7 +2,12 @@ import { z } from "zod";
 import { cents, roundedDivision } from "../inventory/decimal";
 import { shiftDay } from "../pricing/consumption-control";
 import { AppError } from "@/lib/errors";
-import { summarizeReport, type Mapping, type Report } from "./report";
+import {
+  summarizeReport,
+  type Mapping,
+  type Report,
+  type PeriodGroup,
+} from "./report";
 
 export const periods = {
   month: "Mes actual",
@@ -67,14 +72,11 @@ export function summarizePeriod(
   const { from, to } = bounds;
   const products = new Map<string, ReportSource>();
   const sales = new Map<string, ReportSource>();
-  const sold = new Map<
-    string,
-    { name: string; units: number; amount: number; link?: string }
-  >();
+  const sold = new Map<string, PeriodGroup>();
   const tickets: Report["rows"] = [];
   for (const report of reports) {
     const days = report.kind === "sales" ? sales : products;
-    const links = new Map(report.links.map((l) => [l.name, l.id]));
+    const links = new Map(report.links.map((l) => [l.name, l]));
     for (const row of report.rows) {
       if (row.day < from || row.day > to) continue;
       if (!days.has(row.day)) days.set(row.day, report);
@@ -83,13 +85,16 @@ export function summarizePeriod(
         tickets.push(row);
         continue;
       }
-      const link = links.get(row.name);
-      const key = JSON.stringify([row.name, link]);
+      const mapping = links.get(row.name);
+      const link = mapping?.id;
+      const history = mapping?.history;
+      const key = JSON.stringify([row.name, link, history]);
       const group = sold.get(key) ?? {
         name: row.name,
         units: 0,
         amount: 0,
         link,
+        history,
       };
       group.units += row.units;
       group.amount += row.amount;

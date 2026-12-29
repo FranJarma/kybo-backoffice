@@ -795,4 +795,45 @@ it("guarda solo resúmenes privados de Fudo, sin duplicar ni compartir entre suc
       links: [{ name: "Café", id: randomUUID() }],
     }),
   ).rejects.toMatchObject({ status: 400 });
+  const history = {
+    cost: "125.500000",
+    vatRate: "21.00",
+    estimated: true,
+    note: "Referencia del proveedor",
+  };
+  const update = {
+    ...input,
+    revision: 2,
+    links: [{ name: entry.name, id: "", history }],
+  };
+  await expect(saveReport(ctx.db, other, update)).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(
+    saveReport(ctx.db, { ...actor, role: "manager" }, update),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(saveReport(ctx.db, actor, update)).resolves.toMatchObject({
+    header: { id: saved.header.id, revision: 3, amount: 2160000 },
+    report: input.report,
+    links: update.links,
+  });
+  await expect(getSalesPeriod(ctx.db, actor, period)).resolves.toMatchObject({
+    units: 3,
+    gross: "10800.00",
+    groups: [{ name: entry.name, amount: entry.amount, link: "", history }],
+  });
+  await expect(saveReport(ctx.db, actor, input)).resolves.toMatchObject({
+    duplicate: true,
+    links: update.links,
+  });
+  await expect(
+    saveReport(ctx.db, actor, {
+      ...update,
+      revision: 3,
+      links: [{ ...update.links[0], name: "Otro" }],
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    getReports(ctx.db, actor, saved.header.id),
+  ).resolves.toMatchObject({ links: update.links });
 });

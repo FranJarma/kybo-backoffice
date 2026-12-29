@@ -27,7 +27,16 @@ export function PeriodResult({
   presentation?: boolean;
 }) {
   const { recorded, productDates, units, days, calendarDays } = period;
-  const { figures: f, covered, missing, extrapolated, fixed } = result;
+  const {
+    figures: f,
+    covered,
+    missing,
+    extrapolated,
+    fixed,
+    historical,
+    unresolved,
+  } = result;
+  const partialContribution = f && missing > 0 && !extrapolated;
   const difference =
     recorded && period.tickets !== null
       ? integer(recorded.gross) - integer(period.gross)
@@ -114,14 +123,26 @@ export function PeriodResult({
           <div className="grid gap-3 sm:grid-cols-[1fr_1.2fr] sm:gap-6">
             <div className="min-w-0">
               <p className="font-semibold">
-                {f?.profit == null
-                  ? "Resultado pendiente"
-                  : negative
-                    ? "Pérdida estimada"
-                    : "Resultado estimado"}
+                {partialContribution
+                  ? "Aporte de las ventas con costo"
+                  : f?.profit == null
+                    ? "Resultado pendiente"
+                    : negative
+                      ? "Pérdida estimada"
+                      : "Resultado estimado"}
                 {partial && !includeEmpty ? " · Parcial" : ""}
               </p>
-              {f?.profit != null ? (
+              {partialContribution && f ? (
+                <>
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums">
+                    {money(f.contribution)}
+                  </p>
+                  <p className="mt-1 text-sm text-muted">
+                    Antes de gastos fijos. Revisá las ventas pendientes para
+                    calcular el resultado.
+                  </p>
+                </>
+              ) : f?.profit != null ? (
                 <>
                   <p
                     className={
@@ -141,17 +162,10 @@ export function PeriodResult({
                 <p className="mt-1 text-amber-900">
                   {!f
                     ? "Revisá costos, tasas, comisiones y vínculos de productos."
-                    : fixed.amount === null
-                      ? "Completá los gastos fijos para calcular el resultado."
-                      : "Faltan costos para calcular el resultado completo."}
+                    : "Completá los gastos fijos para calcular el resultado."}
                 </p>
               )}
-              <p className="mt-2 text-xs leading-relaxed text-muted">
-                Importes de Productos y costos de reposición de las recetas
-                actuales. {quantity(String(covered))} de{" "}
-                {quantity(String(units))} unidades con costo e IVA.
-              </p>
-              {extrapolated && (
+              {f && extrapolated && (
                 <p className="mt-1 text-xs font-semibold text-amber-900">
                   Estimación con margen promedio para las ventas sin costo.
                 </p>
@@ -161,10 +175,14 @@ export function PeriodResult({
               {[
                 ["Importe de Productos", money(period.gross)],
                 [
-                  missing && !extrapolated
-                    ? "Aporte de unidades con costo"
+                  partialContribution
+                    ? "Ventas consideradas"
                     : "Aporte tras costos e impuestos",
-                  money(f?.contribution ?? null),
+                  money(
+                    partialContribution
+                      ? result.knownGross
+                      : (f?.contribution ?? null),
+                  ),
                 ],
                 [
                   "Gastos fijos de " +
@@ -183,6 +201,80 @@ export function PeriodResult({
               ))}
             </dl>
           </div>
+          {unresolved.length > 0 && (
+            <details className="rounded-lg bg-amber-50 px-3 text-amber-950">
+              <summary className="cursor-pointer py-3 font-semibold">
+                {quantity(String(missing))}{" "}
+                {missing === 1 ? "unidad por revisar" : "unidades por revisar"}{" "}
+                ·{" "}
+                {money(
+                  cents(integer(period.gross) - integer(result.knownGross)),
+                )}
+              </summary>
+              <ul className="divide-y divide-amber-200 pb-2">
+                {unresolved.map((row, i) => (
+                  <li
+                    className="flex flex-wrap justify-between gap-x-3 py-2"
+                    key={i}
+                  >
+                    <span className="break-words">
+                      {row.name} × {row.units} · {row.reason}
+                    </span>
+                    <strong className="tabular-nums">
+                      {money(cents(BigInt(row.amount)))}
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+              {!presentation && (
+                <button
+                  type="button"
+                  onClick={updateFudo}
+                  className="min-h-11 font-semibold underline"
+                >
+                  Revisar productos en Fudo
+                </button>
+              )}
+            </details>
+          )}
+          {historical.length > 0 && (
+            <details className="border-t border-line">
+              <summary className="cursor-pointer py-3 font-semibold text-blue">
+                Costos históricos ·{" "}
+                {quantity(
+                  String(historical.reduce((sum, r) => sum + r.units, 0)),
+                )}{" "}
+                unid.
+                {historical.some((r) => r.history.estimated) &&
+                  " · Incluye estimaciones"}
+              </summary>
+              <p className="text-sm text-muted">
+                Estos importes se usan en el período. La proyección mensual usa
+                las recetas en venta.
+              </p>
+              <ul className="divide-y divide-line">
+                {historical.map((row, i) => (
+                  <li
+                    className="flex flex-wrap items-baseline justify-between gap-x-4 py-2"
+                    key={i}
+                  >
+                    <div className="min-w-0 break-words">
+                      <span className="font-semibold">{row.name}</span>
+                      {row.history.estimated && " · Estimado"}
+                      {row.history.note && (
+                        <p className="mt-1 text-sm text-muted">
+                          {row.history.note}
+                        </p>
+                      )}
+                    </div>
+                    <span className="tabular-nums">
+                      {row.units} × {money(row.history.cost)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {difference !== null && difference !== 0n && (
             <p className="text-xs text-amber-900">
               Ventas menos Productos da {money(cents(difference))}. Usamos

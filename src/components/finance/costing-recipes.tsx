@@ -518,6 +518,11 @@ export function CostRecipes({
           updateQuery({ view: "recipes", product: null }, "replace")
         }
         taxFields={taxFields}
+        vatOverride={
+          useTaxDraft && taxDraft.vat !== undefined && !tax.error
+            ? (percentInput(taxDraft.vat) ?? undefined)
+            : undefined
+        }
         taxEdited={taxEdited}
         resetTaxes={resetTaxes}
         updateFudo={() => {
