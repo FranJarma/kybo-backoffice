@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { usePriceSimulation } from "./price-simulation";
 import { ProfitabilityBreakdown } from "./profitability-breakdown";
 import { ArrowDown, ArrowUp, ArrowUpDown, Calculator } from "lucide-react";
 import { money, quantity } from "@/lib/number-format";
@@ -11,26 +12,36 @@ import { Select } from "@/components/ui/select";
 import {
   compareResults,
   marginSignal,
+  targetSignal,
+  type PriceScenario,
   type RecipeResult,
   type SortColumn,
 } from "@/modules/pricing/comparison";
 
-const allColumns: [SortColumn, string][] = [
+const commercialColumns: [SortColumn, string][] = [
   ["name", "Producto"],
-  ["price", "Precio final"],
-  ["cost", "Costo"],
-  ["grossMargin", "Margen $"],
-  ["grossMarginPercent", "Margen %"],
-  ["markupPercent", "Markup %"],
-  ["contributionPercent", "Margen de aporte"],
-  ["contribution", "Aporte unitario"],
-  ["sold", "Vendidos"],
   ["total", "Aporte total"],
+  ["sold", "Vendidos"],
+  ["contribution", "Aporte unitario"],
+  ["contributionPercent", "Margen de aporte"],
+  ["price", "Precio actual"],
+  ["cost", "Costo de reposición"],
+  ["grossMargin", "Margen bruto $"],
+  ["grossMarginPercent", "Margen bruto %"],
+];
+const simulationColumns: [SortColumn, string][] = [
+  ["name", "Producto"],
+  ["price", "Precio a probar ($)"],
+  ["overhead", "Fijos asignados"],
   ["margin", "Ganancia con reparto"],
-  ["marginPercent", "Margen con reparto"],
+  ["marginPercent", "Margen tras fijos"],
+  ["floor", "Precio de equilibrio"],
   ["suggestedFinal", "Precio con objetivo"],
 ];
 const signals = {
+  positive: ["Aporte positivo", "text-emerald-800", "bg-emerald-50"],
+  loss: ["Pérdida con reparto", "text-red-800", "bg-red-50"],
+  unreachable: ["Meta inalcanzable", "text-red-800", "bg-red-50"],
   meets: ["Cumple objetivo", "text-emerald-800", "bg-emerald-50"],
   below: ["Bajo objetivo", "text-amber-900", "bg-amber-50"],
   zero: ["Aporte cero", "text-amber-900", "bg-amber-50"],
@@ -66,57 +77,84 @@ export function CostComparison({
   open,
   sales,
   period,
-  goal,
+  pricing,
 }: {
-  goal: string | null;
+  pricing?: PriceScenario;
   sales: ReadonlyMap<string, ProductSales>;
   period: string | null;
   results: RecipeResult[];
   open: (id: string) => void;
 }) {
+  const simulation = usePriceSimulation(pricing, results);
+  const current = simulation?.rows ?? results;
   const [expanded, setExpanded] = useState<string>();
-  const detail = results.find((r) => r.product.id === expanded);
-  const [field, setSort] = useState<SortColumn>();
-  const [ascending, setAscending] = useState(false);
-  const [allocation, setAllocation] = useState(false);
-  const sort = field ?? (period ? "total" : "name");
-  const asc = field ? ascending : !period;
-  const columns = allColumns.filter(
-    ([key]) =>
-      (period || (key !== "total" && key !== "sold")) &&
-      (allocation ||
-        !["margin", "marginPercent", "suggestedFinal"].includes(key)),
-  );
+  const detail = current.find((r) => r.product.id === expanded);
+  const mode = simulation ? "simulation" : "commercial";
+  const [orders, setOrders] = useState<
+    Partial<
+      Record<
+        "simulation" | "commercial",
+        { field: SortColumn; ascending: boolean }
+      >
+    >
+  >({});
+  const { field, ascending } = orders[mode] ?? {};
+  const orderBy = (field: SortColumn, ascending: boolean) =>
+    setOrders({ ...orders, [mode]: { field, ascending } });
+  const columns = simulation
+    ? simulationColumns
+    : commercialColumns.filter(
+        ([key]) => period || (key !== "total" && key !== "sold"),
+      );
+  const byVolume = !!period && !simulation;
+  const visibleSort = field && columns.some(([key]) => key === field);
+  const sort = visibleSort ? field : byVolume ? "total" : "name";
+  const asc = visibleSort ? !!ascending : !byVolume;
   const largest = Math.max(
     0,
     ...Array.from(sales.values(), (p) => Number(p.total)),
   );
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all");
+  const [choice, setFilter] = useState("all");
+  const [editing, setEditing] = useState<{ id: string; index: number }>();
+  const excluded = simulation ? "loss" : "review";
+  const filter = choice === excluded ? "all" : choice;
 
   const term = nameOrderKey(search.trim());
-  const rows = results
+  const rows = current
     .filter(
-      (r) => matches(r, filter) && nameOrderKey(r.product.name).includes(term),
+      (r) =>
+        (matches(r, filter) || (simulation && editing?.id === r.product.id)) &&
+        nameOrderKey(r.product.name).includes(term),
     )
     .sort((a, b) => compareResults(a, b, sort, asc, sales));
+  // Keep the focused input in place until the user finishes typing.
+  if (simulation && editing) {
+    const index = rows.findIndex((r) => r.product.id === editing.id);
+    if (index >= 0 && index !== editing.index) {
+      const [row] = rows.splice(index, 1);
+      rows.splice(editing.index, 0, row);
+    }
+  }
   const missing = results.filter((r) => matches(r, "missing")).length;
   const references = results.filter((r) => matches(r, "reference")).length;
   const count = results.length - missing;
 
   return (
     <section
-      aria-label="Rentabilidad por producto"
+      aria-label={
+        simulation ? "Simulación de precios" : "Rentabilidad por producto"
+      }
       className="min-w-0 space-y-4 rounded-[13px] border border-line bg-white p-4"
     >
+      {simulation?.controls}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">Productos y precios</h2>
-          {period && (
-            <p className="mt-1 text-sm text-muted">
-              Unidades de Fudo · {period}
-            </p>
-          )}
+          <h2 className="text-lg font-bold">
+            {simulation
+              ? "Precio y resultado por unidad"
+              : "Aporte por producto"}
+          </h2>
           <p className="mt-1 text-sm text-muted" role="status">
             {count} de {results.length} con costo · {references} provisorios
           </p>
@@ -136,70 +174,96 @@ export function CostComparison({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >
-            {Object.entries(filters).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label} ({results.filter((r) => matches(r, id)).length})
-              </option>
-            ))}
+            {Object.entries(filters)
+              .filter(([id]) => id !== excluded)
+              .map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label} ({current.filter((r) => matches(r, id)).length})
+                </option>
+              ))}
+          </Select>
+          <Select
+            className="form-control max-w-full sm:col-span-2 md:hidden"
+            aria-label="Ordenar productos por"
+            value={sort + (asc ? ":asc" : ":desc")}
+            onChange={(e) => {
+              const [key, direction] = e.target.value.split(":");
+              orderBy(key as SortColumn, direction === "asc");
+            }}
+          >
+            {columns.flatMap(([id, label]) => [
+              <option key={id + "desc"} value={id + ":desc"}>
+                {label} · {id === "name" ? "Z a A" : "mayor primero"}
+              </option>,
+              <option key={id + "asc"} value={id + ":asc"}>
+                {label} · {id === "name" ? "A a Z" : "menor primero"}
+              </option>,
+            ])}
           </Select>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm leading-relaxed">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm leading-relaxed">
+        <p className="text-muted">
+          {simulation
+            ? "La meta se compara con la ganancia después de asignar los gastos fijos."
+            : "El aporte es lo que queda de la venta sin IVA después de insumos, envases, IIBB y comisiones."}
+        </p>
         <details className="open:w-full">
-          <summary className="cursor-pointer py-2 font-semibold text-blue">
-            Cómo leer los márgenes
+          <summary className="cursor-pointer py-1 font-semibold text-blue">
+            {simulation
+              ? "Cómo se calcula el precio"
+              : "Cómo leer los márgenes"}
           </summary>
-          <p>
-            El margen bruto es la venta sin IVA menos el costo. Margen % lo
-            compara con la venta sin IVA y Markup % con el costo.
-          </p>
-          <p className="mt-2">
-            El <strong>aporte</strong> es lo que queda del margen bruto después
-            de IIBB y comisiones para pagar los gastos fijos. El margen de
-            aporte lo expresa sobre la venta neta.
-          </p>
-          {period && (
-            <p className="text-muted">
-              Aporte total = unidades de Fudo del {period} × aporte unitario
-              actual. La variante es la simulada para todo el producto.
-            </p>
+          {simulation ? (
+            <div className="space-y-1">
+              <p>
+                Dividimos los gastos del mes entre los productos previstos.
+                Restamos esa parte del aporte unitario y comparamos la ganancia
+                con el precio sin IVA.
+              </p>
+              <p>
+                El precio de equilibrio cubre los costos y los fijos asignados.
+                Si el precio probado alcanza la meta, lo conservamos como
+                referencia. Si queda por debajo, sugerimos uno que la alcance,
+                redondeando la base hacia arriba de a $100.
+              </p>
+              <p>
+                Podés tener aporte positivo y quedar bajo el objetivo. El
+                resultado del local depende de la suma de todos los aportes.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <p>
+                El margen bruto es la venta sin IVA menos el costo de
+                reposición. El margen bruto y el margen de aporte se expresan
+                como porcentaje de la venta sin IVA. En «Ver cálculo» también
+                podés consultar el markup sobre el costo.
+              </p>
+              {period && (
+                <p>
+                  El aporte total multiplica las unidades de Fudo por el aporte
+                  unitario actual de la variante elegida. El resumen incluye
+                  todo el catálogo, aun cuando filtres la tabla.
+                </p>
+              )}
+              <p>
+                Verde indica que la venta suma para cubrir gastos fijos. Ámbar
+                indica aporte cero y rojo significa que cada venta genera una
+                pérdida antes de los fijos.
+              </p>
+            </div>
           )}
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 border-t border-line pt-2 font-semibold">
-            <span className="text-emerald-800">
-              Verde · Cumple el objetivo
-              {goal !== null ? " del " + quantity(goal) + " %" : ""} con fijos
-              repartidos
-            </span>
-            <span className="text-amber-900">
-              Ámbar · Cubre variables, queda bajo el objetivo
-            </span>
-            <span className="text-red-800">Rojo · Aporte negativo</span>
-          </div>
         </details>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={allocation}
-            onChange={(e) => {
-              setAllocation(e.target.checked);
-              if (
-                !e.target.checked &&
-                ["margin", "marginPercent", "suggestedFinal"].includes(sort)
-              )
-                setSort(undefined);
-            }}
-          />
-          Mostrar precios y márgenes con gastos fijos repartidos
-        </label>
       </div>
       {rows.length ? (
-        <div className="max-h-[68dvh] overflow-auto rounded-[9px] border border-line">
+        <div className="md:max-h-[68dvh] md:overflow-auto md:rounded-[9px] md:border md:border-line">
           <table
             aria-label="Comparación por unidad vendida"
-            className="w-full text-right text-sm tabular-nums"
+            className="w-full text-right text-sm tabular-nums max-md:block"
           >
-            <thead className="sticky top-0 z-20 bg-brand text-white">
+            <thead className="sticky top-0 z-20 bg-brand text-white max-md:hidden">
               <tr>
                 {columns.map(([id, label]) => {
                   const Icon =
@@ -218,12 +282,12 @@ export function CostComparison({
                       <button
                         type="button"
                         className={
-                          "inline-flex min-h-11 w-full items-center gap-1 px-3 whitespace-nowrap hover:underline " +
-                          (id === "name" ? "" : "justify-end")
+                          "inline-flex min-h-12 w-full items-center gap-1 px-2 py-2 text-right text-xs leading-tight hover:underline [&_svg]:shrink-0 " +
+                          (id === "name" ? "text-left" : "justify-end")
                         }
                         onClick={() => {
-                          setSort(id);
-                          setAscending(
+                          orderBy(
+                            id,
                             id === sort
                               ? !asc
                               : id !== "total" && id !== "sold",
@@ -238,18 +302,27 @@ export function CostComparison({
                 })}
               </tr>
             </thead>
-            <tbody className="divide-y divide-line">
-              {rows.map(({ product, recipe, issues, advice: a, labels }) => {
+            <tbody className="max-md:grid max-md:gap-3 md:divide-y md:divide-line">
+              {rows.map((row, index) => {
+                const { product, recipe, issues, advice: a, labels } = row;
                 const pending = [...issues, ...recipe.missing].join(" · ");
                 const selected = [...new Set(labels)].join(" · ");
-                const [label, tone, tint] = signals[marginSignal(a)];
+                const [label, tone, tint] =
+                  signals[simulation ? targetSignal(a) : marginSignal(a)];
                 return (
                   <tr
                     key={product.id}
-                    className="group cursor-pointer hover:bg-surface"
+                    className="group cursor-pointer hover:bg-surface max-md:grid max-md:grid-cols-2 max-md:gap-1 max-md:rounded-lg max-md:border max-md:border-line max-md:p-2"
+                    onFocus={(e) => {
+                      if ((e.target as Element).matches("input"))
+                        setEditing({ id: product.id, index });
+                    }}
+                    onBlur={() => setEditing(undefined)}
                     onClick={(event) => {
                       if (
-                        !(event.target as Element).closest("button, a") &&
+                        !(event.target as Element).closest(
+                          "button, a, input, label",
+                        ) &&
                         !window.getSelection()?.toString()
                       )
                         open(product.id);
@@ -257,10 +330,11 @@ export function CostComparison({
                   >
                     <th
                       scope="row"
-                      className="sticky left-0 z-10 w-1/4 min-w-36 bg-white px-3 py-2 text-left font-normal group-hover:bg-surface sm:min-w-52"
+                      className="bg-white px-2 py-2 text-left font-normal group-hover:bg-surface max-md:col-span-2 max-md:grid max-md:grid-cols-[1fr_auto] max-md:items-center max-md:border-b max-md:border-line md:sticky md:left-0 md:z-10 md:w-1/5 md:min-w-44"
                     >
                       <button
-                        className="block min-h-11 text-left font-bold text-blue hover:underline"
+                        title="Abrir ficha con el precio actual"
+                        className="block min-h-9 text-left font-bold text-blue hover:underline"
                         onClick={() => open(product.id)}
                         type="button"
                       >
@@ -268,7 +342,7 @@ export function CostComparison({
                       </button>
                       {selected && (
                         <span
-                          className="block max-w-36 truncate text-xs text-muted sm:max-w-60"
+                          className="block max-w-48 truncate text-xs text-muted max-md:col-start-1 max-md:row-start-2"
                           title={selected}
                         >
                           {selected}
@@ -278,7 +352,7 @@ export function CostComparison({
                         type="button"
                         aria-label={"Ver cálculo de " + product.name}
                         onClick={() => setExpanded(product.id)}
-                        className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-blue hover:underline"
+                        className="inline-flex min-h-9 items-center gap-1.5 text-xs font-semibold text-blue hover:underline max-md:col-start-2 max-md:row-start-1"
                       >
                         <Calculator size={15} aria-hidden />
                         Ver cálculo
@@ -298,7 +372,7 @@ export function CostComparison({
                         )
                       )}
                     </th>
-                    {columns.slice(1).map(([key]) => {
+                    {columns.slice(1).map(([key, heading]) => {
                       if (key === "name") return null;
                       const impact = sales.get(product.id);
                       const value =
@@ -307,38 +381,42 @@ export function CostComparison({
                           : key === "sold"
                             ? (impact?.sold.toString() ?? null)
                             : a[key];
-                      const color =
-                        value === null
+                      const statusCell =
+                        key === "contributionPercent" ||
+                        key === "marginPercent";
+                      const color = statusCell
+                        ? tint + " " + tone + " font-bold"
+                        : value === null
                           ? "text-muted"
                           : Number(value) < 0
-                            ? "font-bold text-red-700"
-                            : key === "contribution" ||
-                                key === "contributionPercent" ||
-                                key === "grossMargin" ||
-                                key === "grossMarginPercent" ||
-                                key === "markupPercent" ||
-                                key === "margin" ||
-                                key === "marginPercent"
-                              ? "font-bold " +
-                                (key === "contributionPercent"
-                                  ? tint + " "
-                                  : "") +
-                                tone
-                              : key === "suggestedFinal" &&
-                                  a.status === "review"
-                                ? "font-bold text-amber-800"
+                            ? "font-bold text-red-800"
+                            : key === "margin" || key === "contribution"
+                              ? "font-bold " + tone
+                              : key === "suggestedFinal"
+                                ? "font-bold"
                                 : "";
                       return (
                         <td
                           key={key}
-                          className={"px-3 py-3 whitespace-nowrap " + color}
+                          className={
+                            "px-2 py-2 whitespace-nowrap max-md:rounded-md max-md:text-left " +
+                            color +
+                            (key === "price" && simulation
+                              ? " max-md:col-span-2 max-md:flex max-md:items-center"
+                              : "")
+                          }
                         >
-                          {key === "contributionPercent" ? (
+                          <span className="block text-xs font-normal whitespace-normal text-muted md:hidden">
+                            {heading}
+                          </span>
+                          {key === "price" && simulation ? (
+                            simulation.priceField(row)
+                          ) : statusCell ? (
                             <>
                               <span>
                                 {value === null ? "—" : quantity(value) + " %"}
                               </span>
-                              <span className="mt-0.5 block text-xs font-semibold">
+                              <span className="mt-0.5 block text-xs font-semibold whitespace-normal">
                                 {label}
                               </span>
                             </>
@@ -356,7 +434,7 @@ export function CostComparison({
                           ) : key === "sold" ? (
                             quantity(value)
                           ) : key === "total" ? (
-                            <div className="min-w-28 font-bold">
+                            <div className="font-bold md:min-w-28">
                               {money(value)}
                               {largest > 0 && Number(value) > 0 && (
                                 <div
@@ -377,8 +455,7 @@ export function CostComparison({
                               )}
                             </div>
                           ) : key === "grossMarginPercent" ||
-                            key === "markupPercent" ||
-                            key === "marginPercent" ? (
+                            key === "markupPercent" ? (
                             quantity(value) + " %"
                           ) : (
                             money(value)
@@ -399,7 +476,8 @@ export function CostComparison({
         <ProfitabilityBreakdown
           row={detail}
           period={period}
-          volume={sales.get(detail.product.id)}
+          simulation={!!simulation}
+          volume={simulation ? undefined : sales.get(detail.product.id)}
           close={() => setExpanded(undefined)}
         />
       )}

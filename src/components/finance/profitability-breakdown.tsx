@@ -13,16 +13,19 @@ const pct = (v: string | null) =>
   v === null ? "Pendiente" : quantity(v) + " %";
 export function ProfitabilityBreakdown({
   row,
+  simulation,
   volume,
   period,
   close,
 }: {
   row: RecipeResult;
+  simulation?: boolean;
   volume?: ProductSales;
   period: string | null;
   close: () => void;
 }) {
   const { advice: a, recipe } = row;
+  const pending = simulation || a.contribution === null ? a.pending : [];
   const line = (
     title: string,
     value: string | null,
@@ -64,7 +67,7 @@ export function ProfitabilityBreakdown({
         </DialogHeader>
         <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 text-sm">
           <dl>
-            {line("Precio final", a.price)}
+            {line(simulation ? "Precio simulado" : "Precio final", a.price)}
             {line("IVA incluido en el precio", a.vat, true)}
             {line("Venta neta", a.netPrice, false, true)}
             {line("Insumos y envases", a.cost, true)}
@@ -117,7 +120,7 @@ export function ProfitabilityBreakdown({
               </p>
             </div>
           )}
-          {a.overhead !== null && a.margin !== null && (
+          {simulation && a.overhead !== null && a.margin !== null && (
             <p className="border-t border-line pt-3">
               Si le asignás {money(a.overhead)} de gastos fijos a esta unidad,
               el resultado estimado es{" "}
@@ -145,12 +148,12 @@ export function ProfitabilityBreakdown({
               </dl>
             </details>
           )}
-          {(a.pending.length > 0 ||
+          {(pending.length > 0 ||
             row.issues.length > 0 ||
             recipe.missing.length > 0) && (
             <p className="text-amber-900">
               Revisá{" "}
-              {[...row.issues, ...recipe.missing, ...a.pending].join(" · ")}.
+              {[...row.issues, ...recipe.missing, ...pending].join(" · ")}.
             </p>
           )}
         </div>

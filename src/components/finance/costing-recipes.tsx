@@ -90,6 +90,7 @@ export function CostRecipes({
 }: Props) {
   const { query, updateQuery } = useUrlQuery();
   const products = active && !settingsOpen && !fudo && !compare && !weekly;
+  const priceView = products && query.get("pricing") === "simulation";
   const detail = products && !!query.get("product");
   const [channel, setChannel] = useState<SaleChannel>("counter");
   const [method, setMethod] = useState(
@@ -302,7 +303,12 @@ export function CostRecipes({
   );
   const controls = (
     <section className={compare ? "space-y-3" : panel + " space-y-3"}>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div
+        className={
+          "grid gap-3 sm:grid-cols-2 " +
+          (!products || detail ? "lg:grid-cols-3" : "")
+        }
+      >
         <label className="grid gap-1 text-sm font-medium">
           Canal de venta
           <Select
@@ -343,100 +349,107 @@ export function CostRecipes({
             placeholder="Incluí el cobro y la plataforma"
           />
         )}
-        <CostField
-          label="Margen objetivo después de fijos (%)"
-          value={settings.target}
-          onChange={(target) => change({ target })}
-          placeholder="Ej. 20"
-        />
+        {(!products || detail) && (
+          <CostField
+            label="Margen objetivo después de fijos (%)"
+            value={settings.target}
+            onChange={(target) => change({ target })}
+            placeholder="Ej. 20"
+          />
+        )}
       </div>
-      <p className="text-xs text-muted">
-        El objetivo se usa para simular precios después de cubrir los gastos. El
-        aporte de cada producto se calcula antes de repartirlos.{" "}
-        {channel !== "counter"
-          ? "La comisión total reemplaza a la del medio de pago."
-          : ""}
-      </p>
-      <details
-        className="border-t border-line pt-3"
-        open={expensesOpen}
-        onToggle={(event) => setExpensesOpen(event.currentTarget.open)}
-      >
-        <summary className="cursor-pointer text-sm font-semibold">
-          Gastos fijos ·{" "}
-          {unknown
-            ? "Completá los datos"
-            : money(data.overhead.budgetTotal) +
-              " al mes · " +
-              quantity(expected) +
-              " productos · IIBB " +
-              quantity(data.overhead.iibbRate!) +
-              " %"}{" "}
-          <span className="font-normal text-muted">
-            {draft ? "(simulación)" : "(presupuesto del mes)"}
-          </span>
-        </summary>
-        <div
-          className={
-            "mt-3 grid gap-3 " +
-            (compare || settingsOpen || taxEdited
-              ? "sm:grid-cols-2"
-              : "sm:grid-cols-3")
-          }
-        >
-          <CostField
-            label="Gastos fijos del mes ($)"
-            value={budget}
-            onChange={(v) => revise("budget", v)}
-          />
-          <CostField
-            label="Productos previstos al mes"
-            integer
-            value={expected}
-            onChange={(v) =>
-              revise(
-                "units",
-                /^\d{1,3}(\.\d{3})+$/.test(v) ? v.replaceAll(".", "") : v,
-              )
-            }
-          />
-          {!compare && !settingsOpen && !taxEdited && (
-            <CostField
-              label="IIBB (%)"
-              value={iibb}
-              onChange={(v) => revise("iibb", v)}
-            />
-          )}
-        </div>
-        <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={perListing}
-            onChange={(e) => setPerListing(e.target.checked)}
-          />
-          Contar cada combo como un producto al repartir los gastos, igual que
-          en Fudo
-        </label>
-        <p className="mt-2 text-sm text-muted">
-          Sumá alquiler, sueldos, servicios y otros fijos. Los insumos ya están
-          en las recetas. La cantidad de productos sirve solo para repartir
-          gastos al simular precios. Un ticket puede incluir varios productos.
-        </p>
-        <p className="mt-1 text-xs text-muted">
-          Guardar costeo conserva las estimaciones de los campos sin
-          presupuesto. Si ya hay presupuesto, sus cambios acá son temporales.
-          Podés registrar el mes en{" "}
-          <Link
-            className="font-semibold text-blue underline"
-            target="_blank"
-            rel="noopener"
-            href={"/finance/expenses?month=" + saved.month}
+      {(!products || detail) && (
+        <>
+          <p className="text-xs text-muted">
+            El objetivo se usa para simular precios después de cubrir los
+            gastos. El aporte de cada producto se calcula antes de repartirlos.{" "}
+            {channel !== "counter"
+              ? "La comisión total reemplaza a la del medio de pago."
+              : ""}
+          </p>
+          <details
+            className="border-t border-line pt-3"
+            open={expensesOpen}
+            onToggle={(event) => setExpensesOpen(event.currentTarget.open)}
           >
-            Gastos del negocio
-          </Link>
-          .
-        </p>
-      </details>
+            <summary className="cursor-pointer text-sm font-semibold">
+              Gastos fijos ·{" "}
+              {unknown
+                ? "Completá los datos"
+                : money(data.overhead.budgetTotal) +
+                  " al mes · " +
+                  quantity(expected) +
+                  " productos · IIBB " +
+                  quantity(data.overhead.iibbRate!) +
+                  " %"}{" "}
+              <span className="font-normal text-muted">
+                {draft ? "(simulación)" : "(presupuesto del mes)"}
+              </span>
+            </summary>
+            <div
+              className={
+                "mt-3 grid gap-3 " +
+                (compare || settingsOpen || taxEdited
+                  ? "sm:grid-cols-2"
+                  : "sm:grid-cols-3")
+              }
+            >
+              <CostField
+                label="Gastos fijos del mes ($)"
+                value={budget}
+                onChange={(v) => revise("budget", v)}
+              />
+              <CostField
+                label="Productos previstos al mes"
+                integer
+                value={expected}
+                onChange={(v) =>
+                  revise(
+                    "units",
+                    /^\d{1,3}(\.\d{3})+$/.test(v) ? v.replaceAll(".", "") : v,
+                  )
+                }
+              />
+              {!compare && !settingsOpen && !taxEdited && (
+                <CostField
+                  label="IIBB (%)"
+                  value={iibb}
+                  onChange={(v) => revise("iibb", v)}
+                />
+              )}
+            </div>
+            <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={perListing}
+                onChange={(e) => setPerListing(e.target.checked)}
+              />
+              Contar cada combo como un producto al repartir los gastos, igual
+              que en Fudo
+            </label>
+            <p className="mt-2 text-sm text-muted">
+              Sumá alquiler, sueldos, servicios y otros fijos. Los insumos ya
+              están en las recetas. La cantidad de productos sirve solo para
+              repartir gastos al simular precios. Un ticket puede incluir varios
+              productos.
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Guardar costeo conserva las estimaciones de los campos sin
+              presupuesto. Si ya hay presupuesto, sus cambios acá son
+              temporales. Podés registrar el mes en{" "}
+              <Link
+                className="font-semibold text-blue underline"
+                target="_blank"
+                rel="noopener"
+                href={"/finance/expenses?month=" + saved.month}
+              >
+                Gastos del negocio
+              </Link>
+              .
+            </p>
+          </details>
+        </>
+      )}
     </section>
   );
   const scenarios = (
@@ -471,52 +484,110 @@ export function CostRecipes({
         </Button>
       )}
       {products && (
-        <details className={panel}>
-          <summary className="cursor-pointer text-sm font-semibold">
-            Simular precios, canal y porciones
-          </summary>
-          <div className="mt-3 space-y-3">
-            {controls}
-            {scenarios}
-          </div>
-        </details>
-      )}
-      {products && taxEdited && <div className={panel}>{taxFields}</div>}
-      {products && !blocked && results.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-muted">{scenario}</p>
-          <div className="flex flex-wrap gap-2">
-            {detail && selected && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          {!detail && (
+            <div
+              role="group"
+              aria-label="Vista de productos y precios"
+              className="grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-line bg-white p-1 max-sm:w-full"
+            >
+              {[
+                ["commercial", "Rentabilidad comercial"],
+                ["simulation", "Simulación de precios"],
+              ].map(([id, label]) => (
+                <Button
+                  key={id}
+                  type="button"
+                  variant="ghost"
+                  aria-pressed={priceView === (id === "simulation")}
+                  className="min-h-11 min-w-0 px-3 text-sm leading-tight whitespace-normal text-muted aria-pressed:bg-blue-50 aria-pressed:text-blue"
+                  onClick={() =>
+                    updateQuery(
+                      { pricing: id === "simulation" ? id : null },
+                      "replace",
+                    )
+                  }
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          )}
+          <details className="min-w-0 flex-auto open:order-last open:basis-full open:rounded-[13px] open:border open:border-line open:bg-white open:p-4">
+            <summary className="cursor-pointer py-2 text-sm font-semibold text-blue">
+              {detail ? (
+                "Simular precios, canal y porciones"
+              ) : (
+                <>
+                  Ajustar canal, cobro y porciones{" "}
+                  <span className="block text-xs font-normal leading-relaxed text-muted">
+                    {assumptions}
+                  </span>
+                </>
+              )}
+            </summary>
+            <div className="mt-3 space-y-3">
+              {controls}
+              {scenarios}
+            </div>
+          </details>
+          {!blocked && results.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {detail && selected && (
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    const m = await import("@/modules/pricing/excel");
+                    m.exportCosts([selected], scenario);
+                  }}
+                >
+                  Exportar producto
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={async () => {
                   const m = await import("@/modules/pricing/excel");
-                  m.exportCosts([selected], scenario);
+                  m.exportCosts(results, scenario);
                 }}
               >
-                Exportar producto
+                Excel de costos y fichas
               </Button>
-            )}
-            <Button
-              variant="outline"
-              onClick={async () => {
-                const m = await import("@/modules/pricing/excel");
-                m.exportCosts(results, scenario);
-              }}
-            >
-              Excel de costos y fichas
-            </Button>
-          </div>
+            </div>
+          )}
         </div>
       )}
+      {detail && <p className="text-sm text-muted">{assumptions}</p>}
+      {products && taxEdited && <div className={panel}>{taxFields}</div>}
       <MonthlyProjection
         counterTaxes={channel === "counter" ? taxText : undefined}
         key={weekRevision}
         active={compare || weekly || products}
+        showProfit={() => {
+          updateQuery(
+            { view: "profitability", product: null, pricing: null },
+            "replace",
+          );
+          window.scrollTo({ top: 0 });
+        }}
         productsOnly={products}
+        pricing={
+          priceView
+            ? {
+                overhead: data.overhead,
+                channel,
+                fee,
+                goal: percentInput(settings.target),
+                perListing,
+              }
+            : undefined
+        }
         detail={detail}
         showProducts={() =>
-          updateQuery({ view: "recipes", product: null }, "replace")
+          updateQuery(
+            { view: "recipes", product: null, pricing: null },
+            "replace",
+          )
         }
         taxFields={taxFields}
         vatOverride={
@@ -907,6 +978,11 @@ export function CostRecipes({
                   <dl className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                     <Stat label="Gastos asignados" value={a.overhead} />
                     <Stat label="Resultado con reparto" value={a.margin} />
+                    <Stat
+                      label="Margen después de fijos"
+                      value={a.marginPercent}
+                      percent
+                    />
                     <Stat
                       label="Precio de referencia"
                       value={a.suggestedFinal}

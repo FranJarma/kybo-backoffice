@@ -9,11 +9,16 @@ import {
   salesByProduct,
   type SalesWeek,
 } from "@/modules/fudo/break-even";
-import type { RecipeResult } from "@/modules/pricing/comparison";
+import {
+  commercialTotals,
+  type PriceScenario,
+  type RecipeResult,
+} from "@/modules/pricing/comparison";
+import { CommercialOverview, ContributionLeaders } from "./commercial-overview";
 import { readAmount } from "@/modules/pricing/shipments";
 import { FinancialSummary, displayDate } from "./financial-summary";
 import { CostComparison } from "./costing-comparison";
-import { periodResult } from "@/modules/fudo/period-result";
+import { fixedExpenses, periodResult } from "@/modules/fudo/period-result";
 import type { SalesPeriod } from "@/modules/fudo/period";
 import { PeriodResult } from "./period-result";
 import { ProfitRange, useProfitRange, useFudoData } from "./profit-period";
@@ -22,8 +27,10 @@ import { CostField } from "./costing-fields";
 type Props = {
   active: boolean;
   productsOnly: boolean;
+  pricing?: PriceScenario;
   detail: boolean;
   showProducts: () => void;
+  showProfit: () => void;
   branchId: string;
   budget: string | null;
   fee: string | null;
@@ -61,8 +68,10 @@ function PeriodAnalysis({
   audit,
   active,
   productsOnly,
+  pricing,
   detail,
   showProducts,
+  showProfit,
   branchId,
   budget,
   results,
@@ -90,7 +99,7 @@ function PeriodAnalysis({
   const selected = useFudoData<SalesPeriod>(
     branchId,
     range.key,
-    active && !weekly,
+    active && !weekly && !pricing,
   );
   const plan = useFudoData<SalesWeek>(
     branchId,
@@ -125,11 +134,26 @@ function PeriodAnalysis({
     commission: advice.commission,
   }));
   const sales = salesByProduct(groups, quotes);
+  const fixed =
+    productsOnly && !pricing && selected.data?.units
+      ? fixedExpenses(selected.data, { budget, includeEmptyDays: includeEmpty })
+      : null;
+  const commercial = commercialTotals(sales, fixed?.amount ?? null);
   if (productsOnly)
     return (
       <div hidden={detail || blocked} className="space-y-3">
-        {selector}
-        {!week && (
+        {!pricing && selector}
+        {!pricing && !blocked && selected.data && fixed && (
+          <CommercialOverview
+            showProfit={showProfit}
+            summary={commercial}
+            period={selected.data}
+            fixed={fixed}
+            results={results}
+            open={openRecipe}
+          />
+        )}
+        {!pricing && !week?.units && (
           <p className="mb-3 text-sm text-muted">
             {failed
               ? failed + " Mostramos los costos actuales."
@@ -148,9 +172,9 @@ function PeriodAnalysis({
             results={results}
             open={openRecipe}
             sales={sales}
-            goal={goal}
+            pricing={pricing}
             period={
-              week?.days
+              !pricing && week?.units
                 ? displayDate(week.from) + " al " + displayDate(week.to)
                 : null
             }
@@ -417,16 +441,12 @@ function PeriodAnalysis({
         Number(sales.get(b.product.id)?.total ?? 0),
     );
   const unpriced = results.filter((r) => r.advice.cost === null);
-  const top = results
-    .map((r) => ({
-      id: r.product.id,
-      name: r.product.name,
-      unit: r.advice.contribution,
-      volume: sales.get(r.product.id),
-    }))
-    .filter((r) => Number(r.volume?.total) > 0)
-    .sort((a, b) => Number(b.volume?.total) - Number(a.volume?.total))
-    .slice(0, 3);
+  const leaderProps = {
+    top: commercial.top,
+    results,
+    period: displayDate(week.from) + " al " + displayDate(week.to),
+    assumptions,
+  };
   return (
     <>
       <div
@@ -515,6 +535,11 @@ function PeriodAnalysis({
                 )}
               </section>
             )}
+          {!blocked && commercial.top.length > 0 && (
+            <div className="border-t border-line pt-4">
+              <ContributionLeaders {...leaderProps} open={openRecipe} />
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
             <Button type="button" variant="outline" onClick={showProducts}>
               Ver productos y precios
@@ -648,27 +673,10 @@ function PeriodAnalysis({
               <PeriodResult {...resultProps} presentation />
               <h3 className="font-bold text-lg">Proyección mensual</h3>
               {summary}
-              {top.length > 0 && (
-                <section className="border-t border-line pt-4">
-                  <h3 className="font-bold">
-                    Productos con mayor aporte estimado
-                  </h3>
-                  <p className="mb-1 text-sm text-muted">
-                    Cantidades vendidas del {displayDate(week.from)} al{" "}
-                    {displayDate(week.to)} a precios y costos actuales.
-                  </p>
-                  {top.map(({ id, name, unit, volume }) => (
-                    <p
-                      key={id}
-                      className="flex flex-wrap justify-between gap-x-3 border-b border-line py-2 text-sm"
-                    >
-                      <span>
-                        {name} · {volume?.sold} × {money(unit)} de aporte
-                      </span>
-                      <strong>{money(volume!.total)}</strong>
-                    </p>
-                  ))}
-                </section>
+              {commercial.top.length > 0 && (
+                <div className="border-t border-line pt-4">
+                  <ContributionLeaders {...leaderProps} />
+                </div>
               )}
             </div>
           </dialog>

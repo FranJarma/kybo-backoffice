@@ -20,9 +20,9 @@ type Settings = {
   vatOverride?: string;
 };
 
-function fixedExpenses(
+export function fixedExpenses(
   period: SalesPeriod,
-  { budget, includeEmptyDays }: Settings,
+  { budget, includeEmptyDays }: Pick<Settings, "budget" | "includeEmptyDays">,
 ) {
   const months = new Map<string, number>();
   for (const day of period.productDates) {

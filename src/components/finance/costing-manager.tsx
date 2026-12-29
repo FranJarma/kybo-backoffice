@@ -95,7 +95,11 @@ export function CostingManager({
   }, [view, editing]);
   const setView = (value: string) =>
     updateQuery(
-      { view: value, ...(value === "recipes" ? { product: null } : {}) },
+      {
+        view: value,
+        pricing: null,
+        ...(value === "recipes" ? { product: null } : {}),
+      },
       "replace",
     );
   const analyze = !editing && view !== "invoices" && view !== "consumption";

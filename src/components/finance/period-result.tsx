@@ -150,8 +150,22 @@ export function PeriodResult({
                       (negative ? "text-red-800" : "text-emerald-800")
                     }
                   >
-                    {money(f.profit)}
+                    {negative ? (
+                      <>
+                        Faltan {money(f.profit.slice(1))}{" "}
+                        <span className="block text-sm font-semibold">
+                          de aporte para cubrir los gastos fijos del período.
+                        </span>
+                      </>
+                    ) : (
+                      money(f.profit)
+                    )}
                   </p>
+                  {!negative && (
+                    <p className="mt-1 text-sm font-semibold">
+                      El aporte cubre los gastos fijos del período.
+                    </p>
+                  )}
                   {f.margin !== null && (
                     <p className="mt-1">
                       Margen del {quantity(f.margin)} % sobre la venta sin IVA

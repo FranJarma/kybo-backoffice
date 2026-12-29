@@ -5,6 +5,10 @@ import {
   compareResults,
   scenarioTaxes,
   marginSignal,
+  commercialTotals,
+  targetSignal,
+  trialPrice,
+  type PriceScenario,
   sharedChoices,
   type RecipeResult,
 } from "@/modules/pricing/comparison";
@@ -229,16 +233,146 @@ it("preserva alícuotas mixtas, admite coma y 0 explícito y no modifica el cat�
   ])
     expect(scenarioTaxes(products, "4", draft).error).not.toBe("");
 });
-it("distingue un aporte positivo bajo objetivo de perder en cada venta", () => {
-  expect(marginSignal({ status: "loss", contribution: "1562.13" })).toBe(
-    "below",
+it("distingue el aporte comercial de la meta tras repartir fijos", () => {
+  expect(marginSignal({ contribution: null })).toBe("pending");
+  expect(marginSignal({ contribution: "0.00" })).toBe("zero");
+  expect(marginSignal({ contribution: "-0.01" })).toBe("negative");
+  const product = {
+    ...drink("Té"),
+    vatRate: "21.00",
+    channels: [{ id: "counter" as const, enabled: true, finalBase: "5400.00" }],
+  };
+  const row = {
+    product,
+    advice: { cost: "1841.496369", price: "5400.00" },
+    labels: [],
+  } as unknown as RecipeResult;
+  const scenario: PriceScenario = {
+    channel: "counter",
+    perListing: true,
+    overhead: {
+      month: "2026-12",
+      budgetTotal: "15000000.00",
+      expectedUnits: 6360,
+      iibbRate: "4.00",
+    },
+    goal: "10.00",
+    fee: "0.00",
+  };
+  const current = trialPrice(row, scenario, "5400.00");
+  expect(current).toMatchObject({
+    contribution: "2442.80",
+    contributionPercent: "54.74",
+    margin: "84.31",
+    marginPercent: "1.89",
+    floor: "5300.00",
+    suggestedFinal: "6000.00",
+  });
+  expect(marginSignal(current)).toBe("positive");
+  expect(targetSignal(current)).toBe("below");
+  const higher = trialPrice(row, scenario, "6000.00");
+  expect(higher.marginPercent).toBe("11.30");
+  expect(targetSignal(higher)).toBe("meets");
+  const few = trialPrice(
+    row,
+    { ...scenario, overhead: { ...scenario.overhead, expectedUnits: 4073 } },
+    "5400.00",
   );
-  expect(marginSignal({ status: "keep", contribution: "1.00" })).toBe("meets");
-  expect(marginSignal({ status: "loss", contribution: "0.00" })).toBe("zero");
-  expect(marginSignal({ status: "loss", contribution: "-0.01" })).toBe(
-    "negative",
-  );
-  expect(marginSignal({ status: "pending", contribution: null })).toBe(
-    "pending",
-  );
+  expect(targetSignal(few)).toBe("loss");
+  expect(marginSignal(few)).toBe("positive");
+  expect(few.contribution).toBe(current.contribution);
+  expect(targetSignal(trialPrice(row, scenario, null))).toBe("pending");
+  expect(
+    targetSignal(trialPrice(row, { ...scenario, goal: null }, "5400.00")),
+  ).toBe("pending");
+  expect(product.channels[0].finalBase).toBe("5400.00");
+});
+
+it("suma aportes negativos y omite importes pendientes en el total del catálogo", () => {
+  const sales = new Map([
+    ["a", { sold: 2, total: "250.00" }],
+    ["b", { sold: 20, total: "180.00" }],
+    ["c", { sold: 3, total: "-25.02" }],
+    ["d", { sold: 1, total: null }],
+    ["e", { sold: 7, total: "0.00" }],
+    ["f", { sold: 1, total: "401.02" }],
+    ["g", { sold: 1, total: "24.00" }],
+  ]);
+  const summary = commercialTotals(sales, "1000.00");
+  expect(summary).toMatchObject({
+    covered: 34,
+    contribution: "830.00",
+    balance: "-170.00",
+    coverage: "83.00",
+  });
+  expect(summary.top.map((x) => x.id)).toEqual(["f", "a", "b"]);
+  expect(commercialTotals(sales, "830.00").balance).toBe("0.00");
+  expect(commercialTotals(sales, "0.00")).toMatchObject({
+    balance: "830.00",
+    coverage: null,
+  });
+  expect(commercialTotals(sales, null).balance).toBeNull();
+  expect(commercialTotals(new Map(), "10.00")).toMatchObject({
+    contribution: null,
+    balance: null,
+    top: [],
+    coverage: null,
+  });
+  expect(
+    commercialTotals(new Map([["x", { sold: 1, total: "-1.50" }]]), "20.00"),
+  ).toMatchObject({ balance: "-21.50", coverage: "0.00", top: [] });
+});
+
+it("conserva recargos del combo, comisiones y unidades según el reparto elegido", () => {
+  const product: CostProduct = {
+    id: "combo",
+    name: "Combo",
+    channels: [{ id: "counter", enabled: true, finalBase: "4900.00" }],
+    vatRate: "0.00",
+    combo: [{ id: "bebida", name: "Bebida", quantity: 2, options: [] }],
+  };
+  const row = {
+    product,
+    advice: { cost: "2500.000000", price: "5050.00" },
+    labels: [],
+  } as unknown as RecipeResult;
+  const scenario: PriceScenario = {
+    channel: "counter",
+    perListing: true,
+    overhead: {
+      month: "2026-12",
+      budgetTotal: "10000.00",
+      expectedUnits: 10,
+      iibbRate: "0.00",
+    },
+    fee: "5.00",
+    goal: "10.00",
+  };
+  const advice = trialPrice(row, scenario, "4150.00");
+  expect(advice).toMatchObject({
+    price: "4150.00",
+    commission: "207.50",
+    overhead: "1000.000000",
+    margin: "442.50",
+    suggestedBase: "4000.00",
+    suggestedFinal: "4150.00",
+  });
+  const two = trialPrice(row, { ...scenario, perListing: false }, "4150.00");
+  expect(two).toMatchObject({
+    margin: "-557.50",
+    overhead: "2000.000000",
+    suggestedFinal: "5350.00",
+    suggestedBase: "5200.00",
+  });
+  expect(
+    targetSignal(trialPrice(row, { ...scenario, goal: "96.00" }, "4150.00")),
+  ).toBe("unreachable");
+  expect(trialPrice(row, scenario, "150.00").price).toBeNull();
+  expect(
+    trialPrice(
+      { ...row, advice: { ...row.advice, price: null } },
+      scenario,
+      "4150.00",
+    ).price,
+  ).toBeNull();
 });

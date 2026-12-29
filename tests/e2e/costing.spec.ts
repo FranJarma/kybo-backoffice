@@ -477,6 +477,17 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(periodResult).toContainText("150.000,00");
   await expect(periodResult).toContainText("64.516,13");
   await expect(projection).toContainText("2.250.000,00");
+  await expect(projection).toContainText(
+    "de aporte para cubrir los gastos fijos del mes",
+  );
+  await expect(periodResult).toContainText(
+    "de aporte para cubrir los gastos fijos del período",
+  );
+  await expect(
+    projection.getByRole("region", {
+      name: "Productos con mayor aporte estimado",
+    }),
+  ).toContainText("29.234,00");
   await filter.selectOption("previous");
   await expect(periodResult).toContainText("Falta el informe de Productos");
   await expect(projection).toHaveCount(0);
@@ -522,6 +533,19 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(projection).not.toContainText("unidades sin aporte");
   await expect(projection).toContainText("2.700.000,00");
   await expect(page).toHaveURL(/profitTo=2026-05-01/);
+  await page
+    .getByRole("tab", { name: "Productos y precios", exact: true })
+    .click();
+  const customCoverage = page.getByRole("region", {
+    name: "Cobertura comercial de gastos fijos",
+  });
+  await expect(customCoverage).toContainText("49 de 50 unidades");
+  await expect(customCoverage).toContainText("Cálculo parcial");
+  await customCoverage
+    .getByRole("button", { name: "Ver resultado con los importes vendidos" })
+    .click();
+  await expect(periodResult).toContainText("90.000,00");
+  await expect(page).toHaveURL(/profitTo=2026-05-01/);
   await filter.selectOption("month");
   await expect(periodResult).toContainText("150.000,00");
   await page
@@ -561,11 +585,55 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(table).toHaveCount(0);
   await list();
   await expect(table).toContainText("292,34");
+  await expect(table).toContainText("Aporte positivo");
+  await expect(table).not.toContainText("objetivo");
+  await expect(
+    table.getByRole("columnheader", { name: "Aporte total" }),
+  ).toHaveAttribute("aria-sort", "descending");
+  await expect(table).not.toContainText("Markup");
+  const coverage = page.getByRole("region", {
+    name: "Cobertura comercial de gastos fijos",
+  });
+  await expect(coverage).toContainText("35.282,13");
+  await expect(coverage).toContainText("29.234,00");
+  await expect(coverage).toContainText("45,31 %");
+  await page.getByLabel("Buscar en rentabilidad").fill("inexistente");
+  await expect(coverage).toContainText("35.282,13");
+  await page.getByLabel("Buscar en rentabilidad").clear();
+  await action("Simulación de precios");
+  await expect(page).toHaveURL(/pricing=simulation/);
+  await expect(coverage).toHaveCount(0);
+  await expect(table).not.toContainText("Aporte total");
+  await expect(table).toContainText("Pérdida con reparto");
+  const trial = page.getByLabel("Precio a probar de Latte");
+  await trial.fill("0");
+  await expect(trial).toHaveAttribute("aria-invalid", "true");
+  await expect(table).toContainText("Faltan datos");
+  await trial.fill("2.500,00");
+  await table.getByRole("button", { name: "Ver cálculo de Latte" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Cómo se calcula · Latte" }),
+  ).toContainText("Precio simulado");
+  await page.keyboard.press("Escape");
+  await expect(table).toContainText("Cumple objetivo");
+  await page.getByLabel("Margen objetivo (%)", { exact: true }).fill("80");
+  await expect(table).toContainText("Bajo objetivo");
+  await page.getByLabel("Productos previstos al mes").fill("0");
+  await expect(table).toContainText("Faltan datos");
+  await action("Restablecer simulación");
+  await expect(trial).toHaveValue("");
+  await expect(table).toContainText("Pérdida con reparto");
+  await trial.fill("2500");
+  await action("Rentabilidad comercial");
+  await expect(coverage).toContainText("35.282,13");
+  await expect(table).toContainText("Aporte positivo");
   await table.getByRole("button", { name: "Ver cálculo de Latte" }).click();
   const explanation = page.getByRole("dialog", {
     name: "Cómo se calcula · Latte",
   });
   await expect(explanation).toContainText("Venta neta");
+  await expect(explanation).toContainText("Markup");
+  await expect(explanation).not.toContainText("Si le asignás");
   await expect(explanation).toContainText("29.234,00");
   await page.keyboard.press("Escape");
   await scenario();
@@ -735,9 +803,7 @@ test("admin simulates BOB, local costs and selling price before a single version
     name: "Comparación por unidad vendida",
   });
   await expect(comparison).toContainText("922,54");
-  await page
-    .getByLabel("Mostrar precios y márgenes con gastos fijos repartidos")
-    .check();
+  await action("Simulación de precios");
   await expect(comparison).toContainText("2.300,00");
   await comparison.getByRole("button", { name: "Ganancia" }).click();
   await expect(
