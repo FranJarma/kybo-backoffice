@@ -6,9 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import { money, quantity } from "@/lib/number-format";
-import { displayCost } from "@/modules/catalog/entry-units";
+import { replacement, displayCost } from "@/modules/pricing/replacement-impact";
+import { Input } from "@/components/ui/input";
+import { History, RotateCcw, Search, ArrowUpRight } from "lucide-react";
 import {
   purchaseItems,
+  importLabels,
   unitLabel,
   type CostSettings,
   type Ingredient,
@@ -315,108 +318,265 @@ export function CostOrders({ settings, items, change, quote }: Props) {
     </div>
   );
 }
-export function LocalInputs({ settings, items, change, quote }: Props) {
-  const { updateQuery } = useUrlQuery();
-  const [filter, setFilter] = useState("");
-  const [view, setView] = useState("all");
-  const local = settings.local ?? [];
+const localRow =
+  "grid grid-cols-2 items-center gap-x-3 gap-y-2 px-4 @min-[660px]:grid-cols-[minmax(130px,1.55fr)_minmax(125px,1.1fr)_minmax(96px,0.85fr)_minmax(120px,1fr)_92px] @min-[940px]:gap-x-6";
+
+export function LocalInputs({
+  settings,
+  items,
+  change,
+  quote,
+  savedQuote,
+}: Props & { savedQuote: Props["quote"] }) {
+  const { query, updateQuery } = useUrlQuery();
+  const local = new Map(settings.local?.map((l) => [l.itemId, l]));
   const options = items
     .filter((i) => !i.preparation && i.pack !== "cup" && i.pack !== "lid")
     .sort((a, b) => a.name.localeCompare(b.name, "es-AR"));
+  const [filter, setFilter] = useState(
+    () =>
+      options.find(
+        (i) =>
+          i.id === query.get("ingredient") &&
+          !savedQuote.importSources.has(i.id),
+      )?.name ?? "",
+  );
+  const [view, setView] = useState("all");
+  const term = filter.trim().toLocaleLowerCase("es-AR");
   const list = options.filter(
     (item) =>
-      item.name
-        .toLocaleLowerCase("es-AR")
-        .includes(filter.toLocaleLowerCase("es-AR")) &&
+      item.name.toLocaleLowerCase("es-AR").includes(term) &&
       (view === "all" ||
         (view === "missing" &&
-          (quote.unpriced.has(item.id) ||
-            !(quote.overrides.has(item.id)
-              ? quote.overrides.get(item.id)
-              : item.cost))) ||
-        (view === "edited" && local.some((l) => l.itemId === item.id))),
+          (savedQuote.unpriced.has(item.id) ||
+            replacement(item, savedQuote) == null)) ||
+        (view === "edited" && local.has(item.id))),
   );
   function patch(itemId: string, data: Partial<QuoteLine>) {
-    const previous = local.find((l) => l.itemId === itemId);
+    const previous = local.get(itemId);
     const next: QuoteLine = {
-      itemId,
-      quantity: "1",
-      amount: "",
-      currency: "ARS",
-      ...previous,
+      ...(previous ?? { itemId, quantity: "1", amount: "", currency: "ARS" }),
       ...data,
     };
-    change({ local: [...local.filter((l) => l.itemId !== itemId), next] });
+    const lines = settings.local ?? [];
+    change({
+      local: previous
+        ? lines.map((l) => (l.itemId === itemId ? next : l))
+        : [...lines, next],
+    });
   }
+
   return (
-    <section className={panel}>
-      <h2 className="text-lg font-bold">Costos locales de reposición</h2>
-      <p className="text-sm text-muted">
-        Cargá el precio total en pesos y el contenido. Por ejemplo, para seis
-        botellas de 1,5 L ingresá 9 L. Al guardar se actualizan los costos de
-        reposición de los ingredientes. Las compras y el valor contable del
-        stock se conservan.
-      </p>
-      <div className="flex flex-wrap gap-3">
-        <input
-          className="form-control min-w-0 flex-1"
-          type="search"
-          aria-label="Buscar insumo"
-          placeholder="Buscar leche, jugo, café…"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        <Select
-          className="form-control"
-          aria-label="Estado del insumo"
-          value={view}
-          onChange={(e) => setView(e.target.value)}
-        >
-          <option value="all">Todos</option>
-          <option value="missing">Sin costo en Kybo</option>
-          <option value="edited">Con precio de reposición</option>
-        </Select>
+    <section
+      className="@container rounded-[13px] border border-line bg-white text-sm"
+      aria-label="Costos locales de reposición"
+    >
+      <div className="space-y-3 p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 className="text-lg font-bold">Costo de reposición</h2>
+          <span className="text-[13px] text-muted tabular-nums" role="status">
+            {list.length} de {options.length} insumos
+          </span>
+        </div>
+        <p className="text-muted">
+          Ingresá el contenido y el precio total del paquete. Compará el nuevo
+          costo por kg, litro o unidad con el que usan las fichas técnicas.
+        </p>
+        <div className="grid items-end gap-3 @min-[340px]:grid-cols-[minmax(0,1fr)_140px] @min-[540px]:grid-cols-[minmax(0,1fr)_220px]">
+          <label className="grid gap-1 text-[13px] font-semibold">
+            Buscar insumo
+            <span className="relative">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 size-[18px] -translate-y-1/2 text-muted"
+              />
+              <Input
+                type="search"
+                className="h-11 rounded-[9px] pl-10 font-normal"
+                placeholder="Leche, café…"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </span>
+          </label>
+          <label className="grid gap-1 text-[13px] font-semibold">
+            Estado del insumo
+            <Select
+              className="form-control font-normal"
+              value={view}
+              onChange={(e) => setView(e.target.value)}
+            >
+              <option value="all">Todos</option>
+              <option value="missing">Sin confirmar</option>
+              <option value="edited">Precio local</option>
+            </Select>
+          </label>
+        </div>
+      </div>
+      <div
+        className={
+          localRow +
+          " sticky top-16 z-[1] hidden border-t border-line bg-surface py-3 text-[13px] font-bold lg:top-18 @min-[660px]:grid"
+        }
+        aria-hidden="true"
+      >
+        <span>Insumo</span>
+        <span>Reposición vigente</span>
+        <span>Contenido</span>
+        <span>Precio total ($)</span>
+        <span className="text-center">Acciones</span>
       </div>
       {!list.length && (
-        <p className="text-sm text-muted">No hay insumos con esos filtros.</p>
+        <div className="border-t border-line p-6 text-center text-muted">
+          <p>No hay insumos con esos filtros.</p>
+          <Button
+            variant="link"
+            onClick={() => {
+              setFilter("");
+              setView("all");
+            }}
+          >
+            Limpiar filtros
+          </Button>
+        </div>
       )}
       {list.map((item) => {
-        const line = local.find((l) => l.itemId === item.id);
+        const line = local.get(item.id);
         const imported =
           !line &&
           (quote.overrides.has(item.id) || quote.unpriced.has(item.id));
         const unit = unitLabel(item.unit);
-        const display = (n: string | null) =>
-          n === null
-            ? "Pendiente"
-            : money(
-                displayCost(
-                  unit === "L" ? "l" : unit === "kg" ? "kg" : "unit",
-                  n,
-                ).replace(",", "."),
-              ) +
-              " / " +
-              unit;
+        const display = (price: string | null) =>
+          price == null ? "Pendiente" : money(price) + " / " + unit;
+        const current = replacement(item, savedQuote);
+        const next = replacement(item, quote);
+        const method = savedQuote.importSources.get(item.id);
+        const source = method
+          ? importLabels[method]
+          : savedQuote.unpriced.has(item.id)
+            ? "Provisorio"
+            : savedQuote.overrides.has(item.id)
+              ? "Costo local"
+              : item.source === "inventory"
+                ? "Promedio de stock"
+                : "Referencia";
+        const restore =
+          "Restablecer " +
+          item.name +
+          " al valor de respaldo · " +
+          display(displayCost(item, item.cost));
         return (
           <div
             key={item.id}
-            className="grid grid-cols-2 items-end gap-3 border-t border-line py-3 sm:grid-cols-[minmax(150px,2fr)_1fr_1fr_1.2fr_auto]"
+            role="group"
+            aria-label={item.name}
+            className={
+              localRow +
+              " border-t border-line py-3 hover:bg-slate-50/60 focus-within:bg-blue-50/50 " +
+              (next !== current ? "bg-blue-50/40" : "")
+            }
           >
-            <div className="col-span-2 text-sm sm:col-span-1">
+            <div className="min-w-0">
               <Link
-                className="font-semibold text-blue underline underline-offset-4"
+                className="inline-flex min-h-11 max-w-full items-center gap-1 font-semibold [overflow-wrap:anywhere] text-brand hover:text-blue hover:underline"
                 href={"/inventory/items?record=" + item.id}
                 target="_blank"
                 rel="noopener"
               >
                 {item.name}
+                <ArrowUpRight
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted"
+                />
               </Link>
-              <p className="mt-1 text-xs text-muted">
-                Referencia · {display(item.cost)}
+            </div>
+            <div className="min-w-0 text-right tabular-nums @min-[660px]:text-left">
+              <p className="text-xs text-muted @min-[660px]:sr-only">
+                Reposición vigente
               </p>
-              <button
+              <p
+                className={
+                  "font-bold " +
+                  (current === null ? "text-amber-800" : "text-brand")
+                }
+              >
+                {display(current)}
+              </p>
+              {next !== current ? (
+                <p
+                  className="text-[13px] font-semibold text-blue"
+                  aria-live="polite"
+                >
+                  {next === null
+                    ? "Revisá el importe y el contenido"
+                    : "Nuevo · " + display(next)}
+                </p>
+              ) : (
+                current !== null && (
+                  <p className="text-xs text-muted">{source}</p>
+                )
+              )}
+            </div>
+            {imported ? (
+              <div className="col-span-2">
+                <Button
+                  type="button"
+                  className="px-0"
+                  variant="link"
+                  onClick={() =>
+                    updateQuery(
+                      { view: "imports", ingredient: item.id },
+                      "replace",
+                    )
+                  }
+                >
+                  Revisar pedido de Bolivia
+                </Button>
+              </div>
+            ) : (
+              <>
+                <label className="grid min-w-0 gap-1 text-[13px] font-semibold">
+                  <span className="@min-[660px]:sr-only">
+                    Contenido ({unit})
+                  </span>
+                  <span className="relative">
+                    <Input
+                      className="h-11 rounded-[9px] bg-white pr-10 font-normal tabular-nums"
+                      inputMode="decimal"
+                      maxLength={24}
+                      placeholder="1"
+                      value={line?.quantity ?? ""}
+                      onChange={(e) =>
+                        patch(item.id, { quantity: e.target.value })
+                      }
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted"
+                    >
+                      {unit}
+                    </span>
+                  </span>
+                </label>
+                <label className="grid min-w-0 gap-1 text-[13px] font-semibold">
+                  <span className="@min-[660px]:sr-only">Precio total ($)</span>
+                  <Input
+                    className="h-11 rounded-[9px] bg-white font-normal tabular-nums"
+                    maxLength={24}
+                    inputMode="decimal"
+                    placeholder="Sin cambio"
+                    value={line?.amount ?? ""}
+                    onChange={(e) => patch(item.id, { amount: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
+            <div className="col-span-2 flex flex-wrap items-center justify-between gap-1 @min-[660px]:col-span-1 @min-[660px]:justify-end">
+              <Button
                 type="button"
-                className="min-h-11 font-semibold text-blue hover:underline"
+                variant="ghost"
+                className="px-1 text-blue @min-[660px]:size-11"
+                title={"Ver histórico de " + item.name}
                 aria-label={"Ver histórico de " + item.name}
                 onClick={() =>
                   updateQuery(
@@ -425,57 +585,30 @@ export function LocalInputs({ settings, items, change, quote }: Props) {
                   )
                 }
               >
-                Ver histórico
-              </button>
-            </div>
-            {imported ? (
-              <p className="col-span-2 text-sm text-muted sm:col-span-4">
-                Reposición ·{" "}
-                <strong className="text-brand">
-                  {display(quote.overrides.get(item.id) ?? null)}
-                </strong>{" "}
-                <button
-                  type="button"
-                  className="min-h-11 font-semibold text-blue underline"
-                  onClick={() => updateQuery({ view: "imports" }, "replace")}
-                >
-                  Revisar pedido de Bolivia
-                </button>
-              </p>
-            ) : (
-              <>
-                <CostField
-                  label={"Contenido (" + unit + ")"}
-                  value={line?.quantity ?? ""}
-                  placeholder="1"
-                  onChange={(quantity) => patch(item.id, { quantity })}
-                />
-                <CostField
-                  label="Precio total ($)"
-                  value={line?.amount ?? ""}
-                  placeholder="Sin cambio"
-                  onChange={(amount) => patch(item.id, { amount })}
-                />
-                <div className="text-sm">
-                  <p className="text-xs text-muted">Reposición</p>
-                  <p className="mt-1 font-semibold tabular-nums">
-                    {display(
-                      line ? (quote.overrides.get(item.id) ?? null) : item.cost,
-                    )}
-                  </p>
-                </div>
+                <History aria-hidden="true" />
+                <span className="@min-[660px]:hidden">Ver histórico</span>
+              </Button>
+              {!imported && (
                 <Button
-                  size="sm"
+                  type="button"
                   variant="ghost"
+                  className="px-1 text-muted @min-[660px]:size-11"
                   disabled={!line}
+                  title={restore}
+                  aria-label={restore}
                   onClick={() =>
-                    change({ local: local.filter((l) => l.itemId !== item.id) })
+                    change({
+                      local: (settings.local ?? []).filter(
+                        (l) => l.itemId !== item.id,
+                      ),
+                    })
                   }
                 >
-                  Restablecer
+                  <RotateCcw aria-hidden="true" />
+                  <span className="@min-[660px]:hidden">Restablecer</span>
                 </Button>
-              </>
-            )}
+              )}
+            </div>
           </div>
         );
       })}

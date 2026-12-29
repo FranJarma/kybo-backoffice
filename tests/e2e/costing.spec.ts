@@ -2,7 +2,7 @@ import { replacementImpact } from "../../src/modules/pricing/replacement-impact"
 import { strToU8, zipSync } from "fflate";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import type { CostSnapshot } from "@/modules/pricing/recipe-analysis";
 const require = createRequire(import.meta.url);
 
@@ -710,6 +710,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await approval.getByRole("button", { name: "Cancelar" }).click();
   await expect(approval).toBeHidden();
   expect(writes).toHaveLength(0);
+  await action("Volver a comprobantes");
   await scenario();
   const observedBefore = await periodResult.textContent();
   await summary.getByLabel("Ticket promedio ($)").fill("12000");
@@ -755,7 +756,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(detail).toContainText("953,74");
   await action("Configuración del costeo");
   await action("Gestionar costos de ingredientes");
-  await action("Pedidos de Bolivia");
+  await tab("Pedidos de Bolivia").click();
   await expect(page.getByText(/1.179.600,00/)).toBeVisible();
   await expect(page.getByText(/1.236.000,00/)).toBeVisible();
   const cup = page.getByRole("group", { name: "Vaso de 500 ml con tapa" });
@@ -809,9 +810,13 @@ test("admin simulates BOB, local costs and selling price before a single version
   await approval.getByRole("button", { name: "Cancelar" }).click();
   expect(writes).toHaveLength(0);
   await cup.getByLabel("Cálculo").selectOption("shipment");
-  await action("Costos locales");
+  await tab("Costos locales").click();
   await page.getByLabel("Precio total ($)").fill("3000");
   await page.getByLabel("Contenido (L)").fill("1,5");
+  const milkRow = page.getByRole("group", { name: "Leche", exact: true });
+  await expect(milkRow).toContainText("1.350,00");
+  await expect(milkRow).toContainText(/Nuevo · .*2.000,00/);
+  await action("Volver a configuración");
   await showDetail();
   await expect(detail).toContainText("1.083,74");
   await tab("Plan de compras").click();
@@ -1025,12 +1030,76 @@ test("admin simulates BOB, local costs and selling price before a single version
       payments: { rows: [{ name: "Tarj. Débito" }, { name: "Qr" }] },
     },
   });
-  await page.goto("/products/ingredients/costs");
+  // Exercise the actual sticky controls with enough rows to scroll on tablet and phone.
+  const postcss = createRequire(require.resolve("@tailwindcss/postcss"))(
+    "postcss",
+  );
+  const { css } = await postcss([
+    require("@tailwindcss/postcss")({ base: process.cwd() + "/src" }),
+  ]).process(await readFile("src/app/globals.css", "utf8"), {
+    from: "src/app/globals.css",
+  });
+  snapshot.items.push(
+    ...Array.from({ length: 20 }, (_, i) => ({
+      ...snapshot.items[2],
+      id: "milk-" + i,
+      name: "Otro insumo " + i,
+    })),
+  );
+  await page.goto("/products/ingredients/costs?ingredient=milk");
+  await page.addStyleTag({ content: css });
   await page.addScriptTag({ path: file });
   await expect(
     page.getByRole("heading", { name: "Costos de ingredientes" }),
   ).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveText([
+    "Costos locales",
+    "Pedidos de Bolivia",
+    "Histórico de costos",
+  ]);
+  const search = page.getByRole("searchbox", { name: "Buscar insumo" });
+  await expect(search).toHaveValue("Leche");
+  await expect(saveCosts).toHaveCount(0);
+  await search.clear();
+  await milkRow.getByLabel("Precio total ($)").fill("0");
+  await expect(saveCosts).toBeDisabled();
+  await expect(
+    page.getByRole("link", { name: /antes de guardar/ }),
+  ).toBeInViewport();
+  await milkRow.getByRole("button", { name: /Restablecer Leche/ }).click();
+  await expect(saveCosts).toHaveCount(0);
+  await milkRow.getByLabel("Precio total ($)").fill("1690");
+  await expect(milkRow).toContainText(/Nuevo · .*1.690,00/);
+  for (const width of [1280, 768, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    ).toBe(true);
+    for (const fraction of [0, 0.5, 1]) {
+      await page.evaluate(
+        (f) =>
+          window.scrollTo(
+            0,
+            (document.documentElement.scrollHeight - innerHeight) * f,
+          ),
+        fraction,
+      );
+      await expect(saveCosts).toBeInViewport({ ratio: 1 });
+      if (fraction === 0.5)
+        expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    }
+  }
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await tab("Pedidos de Bolivia").click();
+  await expect(saveCosts).toBeInViewport();
+  await tab("Costos locales").click();
+  await expect(milkRow.getByLabel("Precio total ($)")).toHaveValue("1690");
+  await action("Descartar cambios");
+  await expect(saveCosts).toHaveCount(0);
+  await expect(milkRow.getByLabel("Precio total ($)")).toHaveValue("");
+  expect(writes).toHaveLength(1);
   await action("Ver histórico de Leche");
   await expect(history).toContainText("1.350,00");
   await history.getByText(/Productos que lo usan/).click();
@@ -1038,8 +1107,15 @@ test("admin simulates BOB, local costs and selling price before a single version
     "href",
     "/finance/costing?view=recipes&product=latte",
   );
-  await action("Pedidos de Bolivia");
+  await tab("Pedidos de Bolivia").click();
   await expect(cup).toContainText("652,54");
+  await page.goto("/products/ingredients/costs?ingredient=mango");
+  await page.addScriptTag({ path: file });
+  await expect(tab("Pedidos de Bolivia")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(pearls).toContainText("Incluye Perlas de mango");
   await page.goto("/__costing?view=frequency");
   await page.addScriptTag({ path: file });
   await expect(tab("Plan de compras")).toHaveAttribute("aria-selected", "true");

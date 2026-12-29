@@ -368,14 +368,20 @@ for (const width of [390, 768, 1280]) {
     await page.setViewportSize({ width, height: 990 });
     const c = await mount(page, "ingredients");
     await expect(
-      page.getByRole("link", { name: "Gestionar costos" }),
+      page.getByRole("link", { name: "Costos de ingredientes" }),
     ).toHaveAttribute("href", "/products/ingredients/costs");
     const row = page
       .getByRole(width < 768 ? "article" : "row")
       .filter({ hasText: "Leche" });
     await expect(row).toContainText("1.690,00 /L");
     await expect(row).toContainText("Costo local");
-    await expect(row.getByRole("link")).toHaveAttribute(
+    await expect(row.getByRole("link", { name: /1.690,00/ })).toHaveAttribute(
+      "href",
+      "/products/ingredients/costs?ingredient=" + milk,
+    );
+    await expect(
+      row.getByRole("link", { name: "Ver histórico de Leche" }),
+    ).toHaveAttribute(
       "href",
       "/products/ingredients/costs?view=history&ingredient=" + milk,
     );
