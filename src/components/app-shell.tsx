@@ -189,6 +189,7 @@ export function AppShell({
   }, []);
   const path = usePathname();
   const register = path === "/sales";
+  const trail = breadcrumbs(path, { role, catalogManager, accountKind });
   useLayoutEffect(() => {
     const nav = desktopSidebar.current?.querySelector("nav");
     if (!nav || register) return;
@@ -513,14 +514,14 @@ export function AppShell({
               >
                 <Menu size={21} />
               </Button>
-              <div className="hidden min-w-0 sm:block sm:max-w-48 xl:max-w-none">
-                <Breadcrumb
-                  items={breadcrumbs(path, {
-                    role,
-                    catalogManager,
-                    accountKind,
-                  })}
-                />
+              <div
+                className={
+                  trail.length > 3
+                    ? "hidden min-w-0 xl:block"
+                    : "hidden min-w-0 sm:block sm:max-w-48 xl:max-w-none"
+                }
+              >
+                <Breadcrumb items={trail} />
               </div>
             </div>
             <div className="contents sm:flex sm:w-auto sm:min-w-0 sm:flex-1 sm:flex-wrap sm:items-center sm:justify-end sm:gap-4">
@@ -558,6 +559,11 @@ export function AppShell({
                 : "page-container"
             }
           >
+            {trail.length > 3 && (
+              <div className="mb-4 xl:hidden">
+                <Breadcrumb items={trail} />
+              </div>
+            )}
             {accountKind !== "store" && <PasswordNotice />}
             {children}
           </main>

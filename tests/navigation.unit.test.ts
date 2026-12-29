@@ -50,7 +50,14 @@ describe("navegación por áreas", () => {
     expect(breadcrumbs(edit, { role: "admin" }).map((b) => b.label)).toEqual([
       "Inicio",
       "Productos",
+      "Ingredientes",
       "Costos de ingredientes",
+    ]);
+    expect(breadcrumbs(edit, { role: "admin" }).map((c) => c.href)).toEqual([
+      "/",
+      "/products",
+      "/products/ingredients",
+      undefined,
     ]);
     const entry = resolveNavigation(edit)!;
     expect(canNavigate(entry, { role: "admin" })).toBe(true);

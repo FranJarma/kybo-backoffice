@@ -65,6 +65,8 @@ import {
   Box,
   CreditCard,
   CupSoda,
+  History,
+  Calculator,
   Package,
   Pencil,
   Plus,
@@ -256,47 +258,62 @@ function RecordStatus({ row }: { row: CatalogRow }) {
 function ReplacementValue({ row }: { row: CatalogRow }) {
   const price = row.replacementCost;
   const unit = unitLabel(String(row.baseUnit));
-  if (row.includedIn)
+  const id = encodeURIComponent(String(row.includedIn || row.id));
+  const value = row.includedIn
+    ? "Incluida en el vaso"
+    : price == null
+      ? "Pendiente"
+      : money(String(price)) + " /" + unit;
+  const amount = (
+    <span
+      className={
+        price == null && !row.includedIn
+          ? "font-medium text-amber-800"
+          : "font-bold tabular-nums"
+      }
+    >
+      {value}
+    </span>
+  );
+  const source = price != null && (
+    <span className="block text-xs font-medium text-muted">
+      {row.replacementSource}
+    </span>
+  );
+  if (row.prepared)
     return (
-      <a
-        href={
-          "/products/ingredients/costs?view=history&ingredient=" +
-          encodeURIComponent(String(row.includedIn))
-        }
-        className="font-medium text-blue underline-offset-4 hover:underline"
-      >
-        Incluida en el vaso
-      </a>
-    );
-  const value =
-    price == null ? (
-      <span className="font-medium text-amber-800">Pendiente</span>
-    ) : (
-      <span className="block font-semibold tabular-nums">
-        {money(String(price))} /{unit}
+      <span className="text-brand">
+        {amount}
+        {source}
       </span>
     );
   return (
-    <span className="block text-brand">
-      {row.prepared ? (
-        value
-      ) : (
-        <a
-          href={
-            "/products/ingredients/costs?view=history&ingredient=" +
-            encodeURIComponent(row.id)
-          }
+    <span className="inline-flex max-w-full items-center gap-1">
+      <Link
+        prefetch={false}
+        href={"/products/ingredients/costs?ingredient=" + id}
+        title={"Editar costo de reposición de " + row.name}
+        aria-label={"Editar costo de reposición de " + row.name + " · " + value}
+        className="group flex min-h-11 min-w-0 flex-col justify-center rounded text-blue underline-offset-4 focus-visible:outline-2 focus-visible:outline-blue"
+      >
+        <span className="group-hover:underline">{amount}</span>
+        {source}
+      </Link>
+      <Button
+        size="icon"
+        variant="ghost"
+        className="shrink-0 text-muted hover:bg-blue-50 hover:text-blue"
+        asChild
+      >
+        <Link
+          prefetch={false}
+          href={"/products/ingredients/costs?view=history&ingredient=" + id}
+          aria-label={"Ver histórico de " + row.name}
           title={"Ver histórico de " + row.name}
-          className="block text-blue underline-offset-4 hover:underline focus-visible:underline"
         >
-          {value}
-        </a>
-      )}
-      {price != null && (
-        <span className="block text-xs text-muted">
-          {row.replacementSource}
-        </span>
-      )}
+          <History aria-hidden="true" />
+        </Link>
+      </Button>
     </span>
   );
 }
@@ -1330,13 +1347,39 @@ export function CatalogManager({
             {definition.title}
           </h1>
           <p className="page-description mt-1.5 text-sm leading-relaxed text-muted">
-            {definition.description}
+            {priceBranch ? (
+              <>
+                Las fichas técnicas usan el{" "}
+                <strong className="font-semibold text-brand">
+                  costo de reposición
+                </strong>
+                . Tocá el importe para editarlo o el reloj para ver el
+                histórico.
+              </>
+            ) : (
+              definition.description
+            )}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div
+          className={
+            ingredientsOnly && costingBranchId
+              ? "flex shrink-0 flex-wrap gap-2 max-sm:[&_a]:px-3 max-sm:[&_button]:px-3"
+              : "flex flex-wrap gap-2"
+          }
+        >
           {ingredientsOnly && costingBranchId && (
             <Button size="lg" variant="outline" asChild>
-              <Link href="/products/ingredients/costs">Gestionar costos</Link>
+              <Link
+                href="/products/ingredients/costs"
+                aria-label="Costos de ingredientes"
+              >
+                <Calculator aria-hidden="true" />
+                <span>
+                  Costos
+                  <span className="hidden sm:inline"> de ingredientes</span>
+                </span>
+              </Link>
             </Button>
           )}
           <Button
@@ -2211,9 +2254,9 @@ export function CatalogManager({
                             </div>
                           )}
                           <p className="text-sm text-muted">
-                            La referencia manual sirve como respaldo. Para
-                            cambiar una cotización vigente, revisá el impacto y
-                            confirmala en Costeo.
+                            La referencia manual se usa como respaldo. Para
+                            modificar la reposición, abrí el importe vigente y
+                            revisá el impacto antes de guardar.
                           </p>
                         </div>
                       ) : (

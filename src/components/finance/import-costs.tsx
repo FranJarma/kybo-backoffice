@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { useUrlQuery } from "@/components/ui/use-query-state";
 import { Button } from "@/components/ui/button";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import { Select } from "@/components/ui/select";
@@ -30,6 +31,14 @@ export function ImportCosts({
   change: (patch: Partial<CostSettings>) => void;
   quote: ReturnType<typeof quoteShipments>;
 }) {
+  const { query } = useUrlQuery();
+  const selected = items.find((i) => i.id === query.get("ingredient"));
+  const priority = (item: Ingredient) =>
+    selected && importMatches(selected, item.id)
+      ? 2
+      : item.id === "all-pearls"
+        ? 1
+        : 0;
   const costs = settings.importCosts ?? [];
   const drafts = useRef(new Map<string, string>());
   const boxDraft = useRef<Extract<ImportCost, { mode: "box" }> | null>(null);
@@ -63,9 +72,7 @@ export function ImportCosts({
   );
   const rows = choices
     .filter((o) => keys.has(o.id))
-    .sort(
-      (a, b) => Number(b.id === "all-pearls") - Number(a.id === "all-pearls"),
-    );
+    .sort((a, b) => priority(b) - priority(a));
   function update(id: string, entry?: ImportCost) {
     const rest = costs.filter((c) => c.itemId !== id);
     change({ importCosts: entry ? [...rest, entry] : rest });
@@ -112,6 +119,14 @@ export function ImportCosts({
           >
             <div>
               <h3 className="font-bold">{option.name}</h3>
+              {selected &&
+                id === "all-pearls" &&
+                selected.pack === "pearls" && (
+                  <p className="mt-1 text-sm text-muted">
+                    Incluye {selected.name}. Los cambios se aplican a todos los
+                    sabores.
+                  </p>
+                )}
               {order && mode !== "box" && (
                 <a
                   className="text-sm font-medium text-blue underline underline-offset-4"

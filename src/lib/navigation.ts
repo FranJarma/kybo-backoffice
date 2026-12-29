@@ -142,7 +142,7 @@ export const navigation = [
     area: "Productos",
     label: "Costos de ingredientes",
     href: "/products/ingredients/costs",
-    parent: "products",
+    parent: "ingredients",
     icon: "Boxes",
     access: "admin",
     sidebar: false,
@@ -383,6 +383,12 @@ export function breadcrumbs(path: string, actor: NavigationAccess): Crumb[] {
     actor.role === "staff" ? [] : [{ label: "Inicio", href: paths.home }];
   if ("parent" in current) {
     const parent = navigation.find((n) => n.id === current.parent)!;
+    if ("parent" in parent) {
+      const ancestors = breadcrumbs(parent.href, actor);
+      const last = ancestors[ancestors.length - 1];
+      if (canNavigate(parent, actor)) last.href = parent.href;
+      return [...ancestors, { label: current.label }];
+    }
     result.push({
       label: current.area,
       ...(canNavigate(parent, actor) ? { href: parent.href } : {}),
