@@ -68,12 +68,24 @@ export function marginSignal({
       ? "negative"
       : "zero";
 }
+
+// Coverage compares the amounts per sale, independent of the target percentage.
+// A negative contribution is conclusive even when the monthly budget is missing.
+export function coverageSignal({
+  contribution,
+  margin,
+}: Pick<RecipeResult["advice"], "contribution" | "margin">) {
+  if (contribution === null) return "pending";
+  if (integer(contribution) < 0n) return "negative";
+  if (margin === null) return "pending";
+  return integer(margin) < 0n ? "short" : "covered";
+}
+
 export function targetSignal(
-  a: Pick<RecipeResult["advice"], "status" | "margin">,
+  a: Pick<RecipeResult["advice"], "status" | "suggestedFinal">,
 ) {
-  if (a.margin === null || a.status === "pending") return "pending";
   if (a.status === "unreachable") return "unreachable";
-  if (a.status === "loss") return "loss";
+  if (a.suggestedFinal === null) return "pending";
   return a.status === "keep" ? "meets" : "below";
 }
 

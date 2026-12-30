@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
   compareResults,
+  coverageSignal,
   marginSignal,
   targetSignal,
   type PriceScenario,
@@ -32,44 +33,107 @@ const commercialColumns: [SortColumn, string][] = [
 const simulationColumns: [SortColumn, string][] = [
   ["name", "Producto"],
   ["price", "Precio a probar ($)"],
+  ["contribution", "Aporte por venta"],
   ["overhead", "Fijos asignados"],
-  ["margin", "Ganancia con reparto"],
+  ["margin", "Resultado tras fijos"],
   ["marginPercent", "Margen tras fijos"],
   ["floor", "Precio de equilibrio"],
   ["suggestedFinal", "Precio con objetivo"],
 ];
 const signals = {
   positive: ["Aporte positivo", "text-emerald-800", "bg-emerald-50"],
-  loss: ["Pérdida con reparto", "text-red-800", "bg-red-50"],
-  unreachable: ["Meta inalcanzable", "text-red-800", "bg-red-50"],
-  meets: ["Cumple objetivo", "text-emerald-800", "bg-emerald-50"],
-  below: ["Bajo objetivo", "text-amber-900", "bg-amber-50"],
+  short: ["Aporte insuficiente", "text-amber-900", "bg-amber-50"],
+  covered: ["Cubre su parte", "text-emerald-800", "bg-emerald-50"],
   zero: ["Aporte cero", "text-amber-900", "bg-amber-50"],
-  negative: ["Pierde por venta", "text-red-800", "bg-red-50"],
+  negative: ["Aporte negativo", "text-red-800", "bg-red-50"],
   pending: ["Faltan datos", "text-muted", "bg-surface"],
+};
+const coverageHelp = {
+  negative: "Cada venta pierde dinero antes de pagar los gastos fijos.",
+  short:
+    "La venta cubre los costos variables y queda corta para pagar su parte de los fijos.",
+  covered:
+    "El aporte cubre los fijos asignados. El excedente es la ganancia estimada.",
 };
 const filters = {
   all: "Todos",
+  loss: "Aporte negativo",
   missing: "Sin costo",
   reference: "Costo provisorio",
-  loss: "Aporte negativo",
+};
+const simulationFilters = {
+  ...filters,
+  short: signals.short[0],
+  covered: signals.covered[0],
+  pending: signals.pending[0],
   review: "Debajo del objetivo",
 };
 function matches(row: RecipeResult, filter: string) {
   if (filter === "missing") return row.advice.cost === null;
   if (filter === "reference")
     return row.advice.cost !== null && row.recipe.references.length > 0;
-  if (filter === "loss")
+  if (filter === "loss") return marginSignal(row.advice) === "negative";
+  if (filter === "review") {
+    const target = targetSignal(row.advice);
+    return target === "below" || target === "unreachable";
+  }
+  return filter === "all" || coverageSignal(row.advice) === filter;
+}
+
+function CoverageGuide() {
+  return (
+    <ul
+      aria-label="Qué significa cada estado"
+      className="grid gap-x-5 gap-y-2 border-y border-line py-3 text-sm md:grid-cols-3"
+    >
+      {(["negative", "short", "covered"] as const).map((id) => {
+        const [label, tone] = signals[id];
+        return (
+          <li key={id}>
+            <strong className={"flex items-center gap-2 " + tone}>
+              <span
+                aria-hidden="true"
+                className="size-2 shrink-0 rounded-full bg-current"
+              />
+              {label}
+            </strong>
+            <p className="mt-1 text-muted">{coverageHelp[id]}</p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TargetPrice({
+  advice,
+  goal,
+}: {
+  advice: RecipeResult["advice"];
+  goal: string | null;
+}) {
+  const state = targetSignal(advice);
+  if (state === "unreachable")
     return (
-      row.advice.contribution !== null && Number(row.advice.contribution) < 0
+      <span className="block whitespace-normal text-sm font-medium text-muted">
+        Meta inalcanzable
+      </span>
     );
-  if (filter === "review")
+  if (state === "pending" || goal === null)
     return (
-      row.advice.status === "review" ||
-      row.advice.status === "loss" ||
-      row.advice.status === "unreachable"
+      <span aria-label="Pendiente" title={advice.pending.join(" · ")}>
+        —
+      </span>
     );
-  return true;
+  return (
+    <>
+      {money(advice.suggestedFinal)}
+      <span className="mt-0.5 block text-xs font-normal whitespace-normal text-muted">
+        {state === "meets" ? "Ya alcanza el " : "Para lograr el "}
+        {quantity(goal)} %
+      </span>
+    </>
+  );
 }
 
 export function CostComparison({
@@ -117,8 +181,8 @@ export function CostComparison({
   const [search, setSearch] = useState("");
   const [choice, setFilter] = useState("all");
   const [editing, setEditing] = useState<{ id: string; index: number }>();
-  const excluded = simulation ? "loss" : "review";
-  const filter = choice === excluded ? "all" : choice;
+  const options = simulation ? simulationFilters : filters;
+  const filter = Object.hasOwn(options, choice) ? choice : "all";
 
   const term = nameOrderKey(search.trim());
   const rows = current
@@ -172,15 +236,16 @@ export function CostComparison({
             className="form-control max-w-full"
             aria-label="Estado de rentabilidad"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => {
+              setEditing(undefined);
+              setFilter(e.target.value);
+            }}
           >
-            {Object.entries(filters)
-              .filter(([id]) => id !== excluded)
-              .map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label} ({current.filter((r) => matches(r, id)).length})
-                </option>
-              ))}
+            {Object.entries(options).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label} ({current.filter((r) => matches(r, id)).length})
+              </option>
+            ))}
           </Select>
           <Select
             className="form-control max-w-full sm:col-span-2 md:hidden"
@@ -203,10 +268,11 @@ export function CostComparison({
         </div>
       </div>
 
+      {simulation && <CoverageGuide />}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm leading-relaxed">
         <p className="text-muted">
           {simulation
-            ? "La meta se compara con la ganancia después de asignar los gastos fijos."
+            ? "El color indica si el aporte cubre los fijos asignados. La meta solo afecta el precio sugerido."
             : "El aporte es lo que queda de la venta sin IVA después de insumos, envases, IIBB y comisiones."}
         </p>
         <details className="open:w-full">
@@ -218,9 +284,11 @@ export function CostComparison({
           {simulation ? (
             <div className="space-y-1">
               <p>
-                Dividimos los gastos del mes entre los productos previstos.
-                Restamos esa parte del aporte unitario y comparamos la ganancia
-                con el precio sin IVA.
+                El aporte por venta es lo que queda del precio sin IVA después
+                de insumos, envases, comisiones e IIBB. Dividimos los gastos
+                fijos mensuales entre los productos previstos y restamos esa
+                parte del aporte. El margen tras fijos expresa el resultado como
+                porcentaje de la venta sin IVA.
               </p>
               <p>
                 El precio de equilibrio cubre los costos y los fijos asignados.
@@ -229,8 +297,9 @@ export function CostComparison({
                 redondeando la base hacia arriba de a $100.
               </p>
               <p>
-                Podés tener aporte positivo y quedar bajo el objetivo. El
-                resultado del local depende de la suma de todos los aportes.
+                Si aumentás las unidades previstas, a cada una le corresponden
+                menos gastos fijos. Para saber si el local cubre el total, mirá
+                la suma de los aportes en Rentabilidad.
               </p>
             </div>
           ) : (
@@ -308,7 +377,7 @@ export function CostComparison({
                 const pending = [...issues, ...recipe.missing].join(" · ");
                 const selected = [...new Set(labels)].join(" · ");
                 const [label, tone, tint] =
-                  signals[simulation ? targetSignal(a) : marginSignal(a)];
+                  signals[simulation ? coverageSignal(a) : marginSignal(a)];
                 return (
                   <tr
                     key={product.id}
@@ -388,10 +457,10 @@ export function CostComparison({
                         ? tint + " " + tone + " font-bold"
                         : value === null
                           ? "text-muted"
-                          : Number(value) < 0
-                            ? "font-bold text-red-800"
-                            : key === "margin" || key === "contribution"
-                              ? "font-bold " + tone
+                          : key === "margin" || key === "contribution"
+                            ? "font-bold " + tone
+                            : Number(value) < 0
+                              ? "font-bold text-red-800"
                               : key === "suggestedFinal"
                                 ? "font-bold"
                                 : "";
@@ -411,6 +480,8 @@ export function CostComparison({
                           </span>
                           {key === "price" && simulation ? (
                             simulation.priceField(row)
+                          ) : key === "suggestedFinal" && simulation ? (
+                            <TargetPrice advice={a} goal={simulation.goal} />
                           ) : statusCell ? (
                             <>
                               <span>

@@ -6,6 +6,7 @@ import {
   scenarioTaxes,
   marginSignal,
   commercialTotals,
+  coverageSignal,
   targetSignal,
   trialPrice,
   type PriceScenario,
@@ -233,6 +234,22 @@ it("preserva alícuotas mixtas, admite coma y 0 explícito y no modifica el cat�
   ])
     expect(scenarioTaxes(products, "4", draft).error).not.toBe("");
 });
+it.each([
+  [null, null, "pending"],
+  ["35.10", null, "pending"],
+  ["-0.01", null, "negative"],
+  ["-0.01", "-500.01", "negative"],
+  ["0.00", "-500.00", "short"],
+  ["499.99", "-0.01", "short"],
+  ["500.00", "0.00", "covered"],
+  ["500.01", "0.01", "covered"],
+] as const)(
+  "muestra la cobertura con aporte %s y saldo %s",
+  (contribution, margin, signal) => {
+    expect(coverageSignal({ contribution, margin })).toBe(signal);
+  },
+);
+
 it("distingue el aporte comercial de la meta tras repartir fijos", () => {
   expect(marginSignal({ contribution: null })).toBe("pending");
   expect(marginSignal({ contribution: "0.00" })).toBe("zero");
@@ -269,7 +286,11 @@ it("distingue el aporte comercial de la meta tras repartir fijos", () => {
     suggestedFinal: "6000.00",
   });
   expect(marginSignal(current)).toBe("positive");
+  expect(coverageSignal(current)).toBe("covered");
   expect(targetSignal(current)).toBe("below");
+  const highTarget = trialPrice(row, { ...scenario, goal: "99.00" }, "5400.00");
+  expect(coverageSignal(highTarget)).toBe("covered");
+  expect(targetSignal(highTarget)).toBe("unreachable");
   const higher = trialPrice(row, scenario, "6000.00");
   expect(higher.marginPercent).toBe("11.30");
   expect(targetSignal(higher)).toBe("meets");
@@ -278,7 +299,19 @@ it("distingue el aporte comercial de la meta tras repartir fijos", () => {
     { ...scenario, overhead: { ...scenario.overhead, expectedUnits: 4073 } },
     "5400.00",
   );
-  expect(targetSignal(few)).toBe("loss");
+  expect(coverageSignal(few)).toBe("short");
+  expect(targetSignal(few)).toBe("below");
+  const withoutGoal = trialPrice(
+    row,
+    {
+      ...scenario,
+      goal: null,
+      overhead: { ...scenario.overhead, expectedUnits: 4073 },
+    },
+    "5400.00",
+  );
+  expect(coverageSignal(withoutGoal)).toBe("short");
+  expect(targetSignal(withoutGoal)).toBe("pending");
   expect(marginSignal(few)).toBe("positive");
   expect(few.contribution).toBe(current.contribution);
   expect(targetSignal(trialPrice(row, scenario, null))).toBe("pending");
