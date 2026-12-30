@@ -146,5 +146,5 @@ export function usePriceSimulation(
       </div>
     );
   }
-  return { rows, controls, priceField };
+  return { rows, controls, priceField, goal: scenario.goal };
 }

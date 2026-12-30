@@ -7,7 +7,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ProductSales } from "@/modules/fudo/break-even";
-import type { RecipeResult } from "@/modules/pricing/comparison";
+import {
+  coverageSignal,
+  type RecipeResult,
+} from "@/modules/pricing/comparison";
 
 const pct = (v: string | null) =>
   v === null ? "Pendiente" : quantity(v) + " %";
@@ -25,6 +28,7 @@ export function ProfitabilityBreakdown({
   close: () => void;
 }) {
   const { advice: a, recipe } = row;
+  const coverage = coverageSignal(a);
   const pending = simulation || a.contribution === null ? a.pending : [];
   const line = (
     title: string,
@@ -120,15 +124,46 @@ export function ProfitabilityBreakdown({
               </p>
             </div>
           )}
-          {simulation && a.overhead !== null && a.margin !== null && (
-            <p className="border-t border-line pt-3">
-              Si le asignás {money(a.overhead)} de gastos fijos a esta unidad,
-              el resultado estimado es{" "}
-              <strong>
-                {money(a.margin)} ({pct(a.marginPercent)})
-              </strong>
-              . En la proyección mensual los fijos se restan una sola vez.
-            </p>
+          {simulation && a.contribution !== null && (
+            <div className="space-y-1 border-t border-line pt-3">
+              <p className="font-bold">¿Qué deja esta venta?</p>
+              {coverage === "negative" ? (
+                <p>
+                  Perdés <strong>{money(a.contribution.slice(1))}</strong> por
+                  venta antes de pagar los gastos fijos.
+                </p>
+              ) : a.margin === null || a.overhead === null ? (
+                <p>
+                  Completá los gastos fijos y la cantidad de productos previstos
+                  para calcular cuánto cubre esta venta.
+                </p>
+              ) : (
+                <p>
+                  La venta aporta <strong>{money(a.contribution)}</strong> y
+                  tiene asignados <strong>{money(a.overhead)}</strong> de gastos
+                  fijos.{" "}
+                  {coverage === "short" ? (
+                    <>
+                      Faltan <strong>{money(a.margin.slice(1))}</strong> para
+                      cubrir su parte.
+                    </>
+                  ) : Number(a.margin) === 0 ? (
+                    "Cubre justo su parte."
+                  ) : (
+                    <>
+                      Quedan <strong>{money(a.margin)}</strong> después de
+                      cubrir su parte.
+                    </>
+                  )}
+                </p>
+              )}
+              {a.margin !== null && (
+                <p className="text-muted">
+                  Resultado tras fijos · {money(a.margin)} (
+                  {pct(a.marginPercent)})
+                </p>
+              )}
+            </div>
           )}
           {recipe.lines.length > 0 && (
             <details>
