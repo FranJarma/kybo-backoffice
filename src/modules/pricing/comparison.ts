@@ -69,6 +69,26 @@ export function marginSignal({
       : "zero";
 }
 
+// Commercial bands use the same percentage shown in the table, before fixed costs.
+export const contributionLimits = {
+  improving: 30,
+  acceptable: 45,
+  good: 55,
+  excellent: 65,
+} as const;
+
+export function contributionBand({
+  contributionPercent,
+}: Pick<RecipeResult["advice"], "contributionPercent">) {
+  if (contributionPercent === null) return "pending";
+  const percent = Number(contributionPercent);
+  if (percent < contributionLimits.improving) return "low";
+  if (percent < contributionLimits.acceptable) return "improving";
+  if (percent < contributionLimits.good) return "acceptable";
+  if (percent <= contributionLimits.excellent) return "good";
+  return "excellent";
+}
+
 // Coverage compares the amounts per sale, independent of the target percentage.
 // A negative contribution is conclusive even when the monthly budget is missing.
 export function coverageSignal({

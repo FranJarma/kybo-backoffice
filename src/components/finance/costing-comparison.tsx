@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
   compareResults,
+  contributionBand,
+  contributionLimits,
   coverageSignal,
   marginSignal,
   targetSignal,
@@ -41,13 +43,25 @@ const simulationColumns: [SortColumn, string][] = [
   ["suggestedFinal", "Precio con objetivo"],
 ];
 const signals = {
-  positive: ["Aporte positivo", "text-emerald-800", "bg-emerald-50"],
+  low: ["Bajo", "text-red-800", "bg-red-50"],
+  improving: ["Mejorable", "text-orange-900", "bg-orange-100"],
+  acceptable: ["Aceptable", "text-yellow-950", "bg-yellow-100"],
+  good: ["Bueno", "text-green-900", "bg-green-100"],
+  excellent: ["Excelente", "text-white", "bg-emerald-800"],
   short: ["Aporte insuficiente", "text-amber-900", "bg-amber-50"],
   covered: ["Cubre su parte", "text-emerald-800", "bg-emerald-50"],
   zero: ["Aporte cero", "text-amber-900", "bg-amber-50"],
   negative: ["Aporte negativo", "text-red-800", "bg-red-50"],
   pending: ["Faltan datos", "text-muted", "bg-surface"],
 };
+const { improving, acceptable, good, excellent } = contributionLimits;
+const bandRanges = [
+  ["low", `Menos de ${improving} %`],
+  ["improving", `${improving} a ${acceptable - 1},99 %`],
+  ["acceptable", `${acceptable} a ${good - 1},99 %`],
+  ["good", `${good} a ${excellent} %`],
+  ["excellent", `Más de ${excellent} %`],
+] as const;
 const coverageHelp = {
   negative: "Cada venta pierde dinero antes de pagar los gastos fijos.",
   short:
@@ -60,6 +74,10 @@ const filters = {
   loss: "Aporte negativo",
   missing: "Sin costo",
   reference: "Costo provisorio",
+};
+const commercialFilters = {
+  ...filters,
+  ...Object.fromEntries(bandRanges.map(([id]) => [id, signals[id][0]])),
 };
 const simulationFilters = {
   ...filters,
@@ -77,7 +95,31 @@ function matches(row: RecipeResult, filter: string) {
     const target = targetSignal(row.advice);
     return target === "below" || target === "unreachable";
   }
-  return filter === "all" || coverageSignal(row.advice) === filter;
+  if (filter === "short" || filter === "covered" || filter === "pending")
+    return coverageSignal(row.advice) === filter;
+  return filter === "all" || contributionBand(row.advice) === filter;
+}
+
+function MarginGuide() {
+  return (
+    <ul
+      aria-label="Rangos de margen de aporte"
+      className="grid gap-px overflow-hidden rounded-lg text-xs tabular-nums sm:grid-cols-5"
+    >
+      {bandRanges.map(([id, range]) => {
+        const [label, tone, tint] = signals[id];
+        return (
+          <li
+            key={id}
+            className={`flex items-center justify-between gap-x-2 px-3 py-1 sm:flex-col sm:py-2 ${tone} ${tint}`}
+          >
+            <strong>{label}</strong>
+            <span>{range}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function CoverageGuide() {
@@ -181,7 +223,7 @@ export function CostComparison({
   const [search, setSearch] = useState("");
   const [choice, setFilter] = useState("all");
   const [editing, setEditing] = useState<{ id: string; index: number }>();
-  const options = simulation ? simulationFilters : filters;
+  const options = simulation ? simulationFilters : commercialFilters;
   const filter = Object.hasOwn(options, choice) ? choice : "all";
 
   const term = nameOrderKey(search.trim());
@@ -268,7 +310,7 @@ export function CostComparison({
         </div>
       </div>
 
-      {simulation && <CoverageGuide />}
+      {simulation ? <CoverageGuide /> : <MarginGuide />}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm leading-relaxed">
         <p className="text-muted">
           {simulation
@@ -318,9 +360,9 @@ export function CostComparison({
                 </p>
               )}
               <p>
-                Verde indica que la venta suma para cubrir gastos fijos. Ámbar
-                indica aporte cero y rojo significa que cada venta genera una
-                pérdida antes de los fijos.
+                El color compara el margen de aporte con los rangos de
+                referencia. Un margen bajo puede sumar para pagar gastos fijos.
+                Si el aporte unitario es negativo, perdés dinero en cada venta.
               </p>
             </div>
           )}
@@ -377,7 +419,8 @@ export function CostComparison({
                 const pending = [...issues, ...recipe.missing].join(" · ");
                 const selected = [...new Set(labels)].join(" · ");
                 const [label, tone, tint] =
-                  signals[simulation ? coverageSignal(a) : marginSignal(a)];
+                  signals[simulation ? coverageSignal(a) : contributionBand(a)];
+                const sign = marginSignal(a);
                 return (
                   <tr
                     key={product.id}
@@ -457,11 +500,13 @@ export function CostComparison({
                         ? tint + " " + tone + " font-bold"
                         : value === null
                           ? "text-muted"
-                          : key === "margin" || key === "contribution"
+                          : key === "margin" ||
+                              (key === "contribution" && simulation)
                             ? "font-bold " + tone
                             : Number(value) < 0
                               ? "font-bold text-red-800"
-                              : key === "suggestedFinal"
+                              : key === "suggestedFinal" ||
+                                  key === "contribution"
                                 ? "font-bold"
                                 : "";
                       return (
@@ -475,7 +520,12 @@ export function CostComparison({
                               : "")
                           }
                         >
-                          <span className="block text-xs font-normal whitespace-normal text-muted md:hidden">
+                          <span
+                            className={
+                              "block text-xs font-normal whitespace-normal md:hidden" +
+                              (statusCell ? "" : " text-muted")
+                            }
+                          >
                             {heading}
                           </span>
                           {key === "price" && simulation ? (
@@ -502,6 +552,20 @@ export function CostComparison({
                             >
                               —
                             </span>
+                          ) : key === "contribution" &&
+                            !simulation &&
+                            (sign === "negative" || sign === "zero") ? (
+                            <>
+                              {money(value)}
+                              <span
+                                className={
+                                  "mt-0.5 block text-xs whitespace-normal " +
+                                  signals[sign][1]
+                                }
+                              >
+                                {signals[sign][0]}
+                              </span>
+                            </>
                           ) : key === "sold" ? (
                             quantity(value)
                           ) : key === "total" ? (

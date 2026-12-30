@@ -6,6 +6,7 @@ import {
   scenarioTaxes,
   marginSignal,
   commercialTotals,
+  contributionBand,
   coverageSignal,
   targetSignal,
   trialPrice,
@@ -250,6 +251,25 @@ it.each([
   },
 );
 
+it.each([
+  [null, "pending"],
+  ["-1.00", "low"],
+  ["0.00", "low"],
+  ["29.99", "low"],
+  ["30.00", "improving"],
+  ["44.99", "improving"],
+  ["45.00", "acceptable"],
+  ["54.99", "acceptable"],
+  ["55.00", "good"],
+  ["65.00", "good"],
+  ["65.01", "excellent"],
+] as const)(
+  "clasifica el margen de aporte %s como %s",
+  (contributionPercent, band) => {
+    expect(contributionBand({ contributionPercent })).toBe(band);
+  },
+);
+
 it("distingue el aporte comercial de la meta tras repartir fijos", () => {
   expect(marginSignal({ contribution: null })).toBe("pending");
   expect(marginSignal({ contribution: "0.00" })).toBe("zero");
@@ -285,6 +305,7 @@ it("distingue el aporte comercial de la meta tras repartir fijos", () => {
     floor: "5300.00",
     suggestedFinal: "6000.00",
   });
+  expect(contributionBand(current)).toBe("acceptable");
   expect(marginSignal(current)).toBe("positive");
   expect(coverageSignal(current)).toBe("covered");
   expect(targetSignal(current)).toBe("below");
@@ -299,6 +320,7 @@ it("distingue el aporte comercial de la meta tras repartir fijos", () => {
     { ...scenario, overhead: { ...scenario.overhead, expectedUnits: 4073 } },
     "5400.00",
   );
+  expect(contributionBand(few)).toBe("acceptable");
   expect(coverageSignal(few)).toBe("short");
   expect(targetSignal(few)).toBe("below");
   const withoutGoal = trialPrice(
