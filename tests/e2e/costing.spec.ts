@@ -585,7 +585,19 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(table).toHaveCount(0);
   await list();
   await expect(table).toContainText("292,34");
-  await expect(table).toContainText("Aporte positivo");
+  const bands = page.getByRole("list", { name: "Rangos de margen de aporte" });
+  await expect(bands.getByRole("listitem")).toHaveCount(5);
+  await expect(bands).toContainText("Más de 65 %");
+  const statusCell = (name: string) =>
+    table.getByRole("cell", { name: new RegExp(name) });
+  await expect(statusCell("Bajo")).toHaveClass(/bg-red-50/);
+  await expect(table).not.toContainText("Aporte negativo");
+  const stateFilter = page.getByLabel("Estado de rentabilidad");
+  await stateFilter.selectOption("good");
+  await expect(table).toHaveCount(0);
+  await stateFilter.selectOption("low");
+  await expect(table).toContainText("292,34");
+  await stateFilter.selectOption("all");
   await expect(table).not.toContainText("objetivo");
   await expect(
     table.getByRole("columnheader", { name: "Aporte total" }),
@@ -604,12 +616,11 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(page).toHaveURL(/pricing=simulation/);
   await expect(coverage).toHaveCount(0);
   await expect(table).not.toContainText("Aporte total");
+  await expect(bands).toHaveCount(0);
   await expect(table).not.toContainText("Pérdida con reparto");
   const guide = page.getByRole("list", { name: "Qué significa cada estado" });
   await expect(guide.getByRole("listitem")).toHaveCount(3);
   await expect(guide).toContainText("Aporte insuficiente");
-  const statusCell = (name: string) =>
-    table.getByRole("cell", { name: new RegExp(name) });
   await expect(statusCell("Aporte insuficiente")).toHaveClass(/bg-amber-50/);
   await expect(table).toContainText("292,34");
   await expect(table).toContainText("207,66");
@@ -622,7 +633,6 @@ test("admin simulates BOB, local costs and selling price before a single version
   const trial = page.getByLabel("Precio a probar de Latte");
   await trial.fill("500");
   await expect(statusCell("Aporte negativo")).toHaveClass(/bg-red-50/);
-  const stateFilter = page.getByLabel("Estado de rentabilidad");
   await stateFilter.selectOption("short");
   await expect(
     page.getByText("No hay productos con esos filtros."),
@@ -657,7 +667,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await trial.fill("2500");
   await action("Rentabilidad comercial");
   await expect(coverage).toContainText("35.282,13");
-  await expect(table).toContainText("Aporte positivo");
+  await expect(statusCell("Bajo")).toHaveClass(/bg-red-50/);
   await table.getByRole("button", { name: "Ver cálculo de Latte" }).click();
   const explanation = page.getByRole("dialog", {
     name: "Cómo se calcula · Latte",
@@ -674,6 +684,7 @@ test("admin simulates BOB, local costs and selling price before a single version
   await expect(summary).not.toContainText("IIBB estimado");
   await list();
   await expect(table).toContainText("577,46");
+  await expect(statusCell("Mejorable")).toHaveClass(/bg-orange-100/);
   await expect(table).toContainText("57.746,00");
   await scenario();
   await summary.getByLabel("IVA simulado (%)").fill("10,5");
